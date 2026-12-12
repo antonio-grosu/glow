@@ -242,6 +242,7 @@ def test_cli_migrate(tmp_path, monkeypatch, capsys):
                                                     f"{db.path()}: up to date, nothing to apply"]
 
 
+@pytest.mark.usefixtures("db")   # migrated: once glow/migrations/ has files, an empty database is behind
 def test_doctor_database_ok():
     check = doctor.database_check()
     assert (check.name, check.status) == ("database", "OK")
