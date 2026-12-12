@@ -34,3 +34,6 @@ models/**/*.tflite
 
 # TikTok test clips + manifest (real people, internal tests only)
 footage/tiktok/
+
+# Database (runs/glow.sqlite3 by default; GLOW_DB may point elsewhere): never commit it or its -wal/-shm files
+*.sqlite3*
