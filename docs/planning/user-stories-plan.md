@@ -9,9 +9,9 @@ How to read this file:
 
 1. [System map](#1-system-map): what the code is today
 2. [Gap analysis](#2-gap-analysis-per-story): what each story already has and what is missing
-3. [Enhanced user stories](#3-enhanced-user-stories) US-01 … US-25
-4. [Backend tickets](#4-backend-tickets) BE-01 … BE-29, API contract first
-5. [Frontend tickets](#5-frontend-tickets) FE-01 … FE-23
+3. [Enhanced user stories](#3-enhanced-user-stories) US-01 … US-26
+4. [Backend tickets](#4-backend-tickets) BE-01 … BE-31, API contract first
+5. [Frontend tickets](#5-frontend-tickets) FE-01 … FE-24
 6. [Assignments and Planka placement](#6-assignments-and-planka-placement)
 7. [Assumptions, open questions and risks](#7-assumptions-open-questions-and-risks)
 
@@ -44,12 +44,13 @@ How they map to the stories below:
 | 11. *(added 2026-12-12)* CHOIR, step 4 of the stage demo (CLAUDE.md §10), left out of the first plan | **US-20** One CHOIR clip from many phones at the same chorus |
 | 12. *(added 2026-12-12)* GLOW's LLM planning step (CLAUDE.md §5, milestone 6), left out of the first plan | **US-21** GLOW plans the edit with an LLM, inside the rules |
 | 13. *(added 2026-12-13)* The remaining milestones 7, 9 and 10 (CLAUDE.md §9) | **US-22** CHOIR in the app · **US-23** DIRECTOR highlights · **US-24** ECHO applies edit settings · **US-25** Backups and timings for the demo |
+| 14. *(added 2026-12-13)* CI/CD: no workflows existed, deploys were manual | **US-26** Every change tested before it merges, one-click deploy with a smoke test |
 
 Stories were split wherever a team story was over 8 points (INVEST). US-01 is the only story the team did not write. It is
 a technical enabler (accounts and roles) that five of the team's stories need, and it is marked as such.
 
-> **Timing.** The hackathon is today and tomorrow (12–13 Dec 2026, 24 h). The whole plan is 156 ticket points; the
-> **Must** stories are 60. Section 6 proposes the cut line. Every milestone of CLAUDE.md §9 now has cards: CHOIR (US-20,
+> **Timing.** The hackathon is today and tomorrow (12–13 Dec 2026, 24 h). The whole plan is 162 ticket points; the
+> **Must** stories are 66. Section 6 proposes the cut line. Every milestone of CLAUDE.md §9 now has cards: CHOIR (US-20,
 > US-22), the LLM planning step (US-21), DIRECTOR (US-23), ECHO's learning (US-24) and the demo hardening (US-25).
 
 ### Team decisions (2026-12-12)
@@ -1339,6 +1340,43 @@ network, the server or a run fails, the demo goes on and we know how long each s
 
 ---
 
+### US-26 · Every change is tested before it merges, and deploys are one click with a smoke test *(CI/CD)*
+
+**Where it comes from:** the repo has no `.github/workflows/`. The tests and the web build run only when someone runs
+them locally, and deploys are manual (`docs/deploy.md`). With several workers merging in parallel before the stage demo,
+a broken merge would only show up on the server. Added on 2026-12-13.
+
+**Story:** As the **team**, I want every pull request tested automatically and the server deployed with one click and
+checked right after, so that nothing broken reaches `main` or the demo server.
+
+**Priority:** Must (it protects the stage demo) · **Estimate:** 8 (6) · **Tickets:** BE-30, FE-24, BE-31
+
+**Acceptance criteria**
+
+1. **Given** a pull request, **when** it is opened or updated, **then** the backend tests run in the Docker image and the web app is built and tested, and the PR shows a pass or fail for each.
+2. **Given** a failing check, **then** the PR cannot be merged into `main` (branch protection requires the checks).
+3. **Given** a push to `main`, **then** the same checks run on `main`.
+4. **Given** a team member starts "Deploy" in GitHub Actions, **then** the server pulls `main`, rebuilds the image only when it changed, restarts the API, and runs the smoke test against the live address.
+5. **Given** the smoke test fails, **then** the deploy run fails with the failing step, and its log shows the previous commit and the command to go back to it.
+6. **Given** the server, **then** it runs a production setup: no `--reload`, and the code baked into the image instead of the repo folder mounted live.
+
+**Edge cases and validation**
+
+- Tests that need footage are skipped in CI, as they are locally (`tests/conftest.py` `needs_footage`); the CI summary lists how many were skipped.
+- The smoke test's throwaway account and clip are marked as test data, so they never land in the staff queue, perks or ECHO.
+- Two deploys at once: the second waits (one deploy at a time).
+
+**Non-functional**
+
+- Speed: the CI finishes in under 10 minutes, thanks to the Docker layer and npm caches.
+- Security: the server's SSH key is a GitHub secret, scoped to a deploy user that can only update the GLOW folder and restart its container. No secret is printed in a log.
+
+**Out of scope:** deploying every merge automatically (the team decides, Q22), preview servers per PR, rolling back with one click.
+
+**Dependencies:** none. External: an SSH deploy key for the server, added as a GitHub secret (Q22).
+
+---
+
 ## 4. Backend tickets
 
 ### API conventions (apply to every ticket)
@@ -2293,6 +2331,52 @@ network, the server or a run fails, the demo goes on and we know how long each s
   - [ ] Note on the card while the footage is still with Steze
 - **Done when:** `docs/timings.md` has real numbers from both machines, and any clip over 2 minutes is named with its slowest step.
 
+### BE-30 · CI for the backend: tests in the Docker image on every PR and push to main
+
+- **Parent:** US-26 · **Assignee:** Razvan Pica · **Estimate:** 2 · **Depends on:** none
+- **Description:** a GitHub Actions workflow that builds the Docker image (cached) and runs `pytest` and the doctor
+  check in it, on every pull request and every push to `main`. Then require it before merging.
+- **Start from:** `.github/workflows/backend.yml` (new), `Dockerfile`, `docker-compose.yml`, `pytest.ini`, `tests/conftest.py` (`needs_footage`), `glow/doctor.py`, `README.md` (add the badge and how CI works)
+- **Contract:**
+  - Triggers: `pull_request`, and `push` to `main`.
+  - Job `backend`: build the image with the GitHub Actions cache, then `docker compose run --rm glow pytest -q` and `docker compose run --rm glow python -m glow.doctor`.
+  - The doctor's `footage` warning is allowed in CI (there is no footage); any other failure fails the job.
+  - The job summary shows the counts of passed, skipped and failed tests.
+- **Subtasks:**
+  - [ ] Workflow with the cached image build
+  - [ ] `pytest` and `glow.doctor` in the container; the footage warning allowed, everything else fatal
+  - [ ] Test counts in the job summary
+  - [ ] Branch protection on `main`: require the `backend` check (a repo admin does this; Antonio)
+  - [ ] README: the badge, and what CI does and does not cover (footage tests)
+- **Done when:** a test PR with a deliberately failing test is red and cannot be merged; reverted, it goes green; the run takes under 10 minutes with a warm cache.
+
+### BE-31 · One-click deploy to the server, with the smoke test and a production setup
+
+- **Parent:** US-26 · **Assignee:** Razvan Pica · **Estimate:** 3 · **Depends on:** BE-30
+- **Description:** a manual "Deploy" workflow that updates the server over SSH, restarts GLOW and runs the smoke test
+  against the live address. It also adds a production compose setup, so the server stops running the development
+  setup (`--reload`, the repo folder mounted live).
+- **Start from:** `.github/workflows/deploy.yml` (new), `docker-compose.yml`, `docker-compose.prod.yml` (new), `Dockerfile`, `scripts/smoke_test.sh`, `docs/deploy.md`, `glow/users.py` and `glow/assign.py` (test accounts kept out of the staff queue)
+- **Contract:**
+  - Trigger: `workflow_dispatch` (a "Run workflow" button), with a `ref` input (default `main`). One deploy at a time (`concurrency`).
+  - Steps:
+    1. SSH with the deploy key from GitHub secrets;
+    2. note the current commit;
+    3. `git fetch` and check out the ref;
+    4. `docker compose -f docker-compose.yml -f docker-compose.prod.yml build` only when the Dockerfile or `requirements.txt` changed, then `up -d`;
+    5. wait for `/health`;
+    6. run `scripts/smoke_test.sh https://glow.grosu-development.com`.
+  - On failure, the log ends with the previous commit and the exact command to go back to it.
+  - `docker-compose.prod.yml`: uvicorn without `--reload`, the code from the image (no source mount), only `runs/` and `footage/` mounted, and the server's own override for environment switches (`docs/deploy.md` §2).
+  - Smoke data: the smoke test's account is marked as a test account (an email pattern, or a flag set by the CLI). Its clips are never assigned to staff and never count for perks or ECHO.
+- **Subtasks:**
+  - [ ] `docker-compose.prod.yml` (no reload, no source mount) and its section in `docs/deploy.md`
+  - [ ] Deploy workflow: SSH secret, previous commit noted, conditional build, `up -d`, wait for `/health`, smoke test
+  - [ ] One deploy at a time; a clear failure message with the commit to go back to
+  - [ ] Smoke test data kept out of the staff queue, perks and ECHO
+  - [ ] `docs/deploy.md`: how to deploy from GitHub, how to go back, how to set up the deploy key (Q22)
+- **Done when:** a deploy of `main` from the GitHub button passes the smoke test on the live server; a deploy of a deliberately broken commit fails at the smoke test and its log shows how to go back; the smoke clip is not in any staff queue.
+
 ---
 
 ## 5. Frontend tickets
@@ -2687,6 +2771,18 @@ network, the server or a run fails, the demo goes on and we know how long each s
   - [ ] Tests: fallback picks the right backup; the label always shows
 - **Done when:** in Chrome, with the backend stopped, each demo step plays its real backup with the label, and with no backups the placeholder still works.
 
+### FE-24 · CI for the web app: type check, build and tests on every PR
+
+- **Parent:** US-26 · **Assignee:** Steze Stez · **Estimate:** 1 · **API:** none
+- **Description:** a GitHub Actions job that installs the web app's dependencies (cached) and runs the type check, the
+  production build and the Vitest tests on every pull request and push to `main`.
+- **Start from:** `.github/workflows/web.yml` (new), `web/package.json` (`build`: `tsc --noEmit && vite build`; `test`: `vitest run`), `web/package-lock.json`
+- **Subtasks:**
+  - [ ] Workflow: `npm ci` with the npm cache, in `web/`
+  - [ ] `npm run build` and `npm test`; any failure fails the job
+  - [ ] Branch protection: also require the `web` check (with BE-30's)
+- **Done when:** a test PR with a TypeScript error is red and cannot be merged; fixed, it goes green.
+
 ---
 
 ## 6. Assignments and Planka placement
@@ -2747,6 +2843,8 @@ Each person owns one coherent area, so nobody alternates between unrelated ticke
 | BE-27 ECHO proposals, apply and revert | 5 | | ✔ | | |
 | BE-28 Demo backups, manifest, runbook | 3 | | ✔ | | |
 | BE-29 Timings on real footage | 2 | | ✔ | | |
+| BE-30 CI for the backend | 2 | | ✔ | | |
+| BE-31 One-click deploy + smoke test + production setup | 3 | | ✔ | | |
 | FE-17 Forgot-password and reset screens | 2 | | | ✔ | |
 | FE-18 Licu, the mascot | 3 | | | ✔ | |
 | FE-19 Glow levels, quests, celebration, share card | 3 | | | | ✔ |
@@ -2754,15 +2852,16 @@ Each person owns one coherent area, so nobody alternates between unrelated ticke
 | FE-21 Staff CHOIR screen | 3 | | | | ✔ |
 | FE-22 "ECHO recomandă" on the dashboard | 3 | | | | ✔ |
 | FE-23 Backup playback on stage | 2 | | | | ✔ |
-| **Total** | **156** | **49** | **44** | **26** | **37** |
+| FE-24 CI for the web app | 1 | | | | ✔ |
+| **Total** | **162** | **49** | **49** | **26** | **38** |
 
-Backend 93 points, frontend 63. Antonio has 5 more than Razvan: the milestone 7–10 backend cards went mostly to Razvan (CHOIR in the app, ECHO's learning, backups, timings) to close the gap. Frontend cards are Steze's since 12 Dec, so Steze has 11 more than David.
+Backend 98 points, frontend 64. Antonio and Razvan have 49 each: most milestone 7–10 and CI/CD backend cards went to Razvan to close the gap. Frontend cards are Steze's since 12 Dec, so Steze has 12 more than David.
 
 ### Priority and the cut line (24-hour hackathon)
 
 | Order | Stories | Points | Why |
 | --- | --- | --- | --- |
-| **1 · Must** | US-01, US-17, US-14, US-02, US-03, US-11, US-20, US-21, US-25 | 60 | The demo flow (CLAUDE.md §10: upload → live agents → before/after) on real accounts. Fans accept the terms, and a staff member uploads the event's reference first, because no fan upload works without one. Plus the ECHO panel the demo script requires. |
+| **1 · Must** | US-01, US-17, US-14, US-02, US-03, US-11, US-20, US-21, US-25, US-26 | 66 | The demo flow (CLAUDE.md §10: upload → live agents → before/after) on real accounts. Fans accept the terms, and a staff member uploads the event's reference first, because no fan upload works without one. Plus the ECHO panel the demo script requires. |
 | **2 · Should** | US-04, US-05 (simulated provider), US-13, US-15, US-18, US-08, US-09, US-10, US-12, US-22, US-24 | 64 | Measurable reach on stage (link + stats, GLOW vs posts without GLOW), speed at scale (cache), CREW (milestone 7), and the staff queue the festival can use right away |
 | **3 · Could** | US-06, US-07, US-19, US-16, US-23 | 32 | Need TikTok's sandbox or review (US-06), and the festival's approval of real perks (US-07, US-16). US-19 (Licu) builds on US-07, but Licu alone is a good pitch moment: worth a slot if the Must work is done early. |
 
@@ -2775,9 +2874,9 @@ Backend 93 points, frontend 63. Antonio has 5 more than Razvan: the milestone 7�
 
 | Board | Cards | List |
 | --- | --- | --- |
-| **User Stories** | US-01 … US-25 (25 cards, unassigned) | **Backlog** |
-| **Backend** | BE-01 … BE-29 (29 cards) | **Backlog** |
-| **Frontend** | FE-01 … FE-23 (23 cards) | **Backlog** |
+| **User Stories** | US-01 … US-26 (26 cards, unassigned) | **Backlog** |
+| **Backend** | BE-01 … BE-31 (31 cards) | **Backlog** |
+| **Frontend** | FE-01 … FE-24 (24 cards) | **Backlog** |
 
 - Story cards hold: the story, acceptance criteria (also as card tasks), edge cases, non-functional requirements, out of scope, assumptions and open questions, and a "Tickets" section linking the BE/FE cards.
 - Ticket cards hold: the parent story link, priority, estimate, assignee, description, contract, start-from paths, and the common and specific Definition of Done; subtasks as card tasks.
@@ -2788,7 +2887,7 @@ Backend 93 points, frontend 63. Antonio has 5 more than Razvan: the milestone 7�
 
 Planka was synced with this plan on 2026-12-12 (all story and ticket cards checked one by one against this file).
 The team's own additions on the boards (the "In progress", "In Review" and "Done" lists, and notes) are left alone.
-US-19, FE-18 and FE-19 (Licu and the gamified perks), the new FE-07, US-20 with BE-22 (CHOIR), and US-21 with BE-23 and FE-20 (the LLM planning step) were added after that sync, the same day; US-22 … US-25 (milestones 7, 9 and 10) on 2026-12-13.
+US-19, FE-18 and FE-19 (Licu and the gamified perks), the new FE-07, US-20 with BE-22 (CHOIR), and US-21 with BE-23 and FE-20 (the LLM planning step) were added after that sync, the same day; US-22 … US-25 (milestones 7, 9 and 10) and US-26 (CI/CD) on 2026-12-13.
 
 ---
 
@@ -2845,6 +2944,7 @@ US-19, FE-18 and FE-19 (Licu and the gamified perks), the new FE-07, US-20 with 
 | Q18 | Will references always be files uploaded during or after the night, or do we later need to ingest a live stream? Who uploads them, and how soon after a set? | US-14 |
 | Q19 | Who writes the terms' legal text, including the usage clause? | US-17 |
 | Q21 | CHOIR shows many fans' clips on the festival's accounts. Do the terms (US-17) cover using the uploaded clips, not only GLOW's edits, in a CHOIR montage? | US-20 |
+| Q22 | CI/CD: who creates the server's deploy user and SSH key and adds it as a GitHub secret? Should deploys stay a manual button during the hackathon (the plan's default), or run on every merge to `main`? | US-26 |
 | Q20 | Licu the firefly: does the team like the name and the look (US-19)? Does the festival allow its name and colours on the share cards? | US-19 |
 
 ### Risks
