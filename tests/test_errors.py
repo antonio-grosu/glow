@@ -2,11 +2,13 @@
 
 The upload errors are produced by real requests to the API; the detail texts are the ones the web app already shows.
 """
+import logging
 import subprocess
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from glow import api
 from glow.errors import ApiError, install
@@ -91,6 +93,22 @@ def small_app():
     def slow_down():
         raise ApiError(429, "too_many_attempts", "too many attempts", retry_after_s=120, headers={"Retry-After": "120"})
 
+    @app.get("/teapot")
+    def teapot():
+        raise HTTPException(418, "short and stout")
+
+    @app.get("/down")
+    def down():
+        raise StarletteHTTPException(503)
+
+    @app.get("/count")
+    def count(n: int):
+        return {"n": n}
+
+    @app.get("/bug")
+    def bug():
+        return 1 / 0
+
     @app.get("/sneaky")
     def sneaky():
         error = ApiError(400, "bad_type", "the real text")
@@ -123,3 +141,45 @@ def test_extra_fields_never_replace_detail_or_code(small_app):
 def test_codes_are_snake_case(code):
     with pytest.raises(ValueError, match="snake_case"):
         ApiError(400, code, "text")
+
+
+def test_a_request_fastapi_cannot_read_is_400_invalid_request(client, small_app):
+    r = client.post("/api/runs", content=b"x")  # no ?name=
+    assert r.status_code == 400
+    assert r.json() == {"detail": "query.name: Field required", "code": "invalid_request"}
+    r = small_app.get("/count", params={"n": "many"})
+    assert r.status_code == 400
+    assert r.json() == {"detail": "query.n: Input should be a valid integer, unable to parse string as an integer",
+                        "code": "invalid_request"}
+
+
+def test_an_unknown_route_is_not_found(client):
+    r = client.get("/api/nothing")
+    assert r.status_code == 404
+    assert r.json() == {"detail": "Not Found", "code": "not_found"}
+
+
+def test_a_wrong_method_is_method_not_allowed(client):
+    r = client.delete("/health")
+    assert r.status_code == 405
+    assert r.json() == {"detail": "Method Not Allowed", "code": "method_not_allowed"}
+    assert r.headers["Allow"] == "GET"
+
+
+def test_other_http_errors_get_their_code_from_the_status(small_app):
+    r = small_app.get("/teapot")
+    assert (r.status_code, r.json()) == (418, {"detail": "short and stout", "code": "i_m_a_teapot"})
+    r = small_app.get("/down")
+    assert (r.status_code, r.json()) == (503, {"detail": "Service Unavailable", "code": "service_unavailable"})
+
+
+def test_a_bug_is_500_internal_error_and_its_traceback_is_logged(small_app, caplog):
+    client = TestClient(small_app.app, raise_server_exceptions=False)
+    with caplog.at_level(logging.ERROR, logger="glow.errors"):
+        r = client.get("/bug")
+    assert r.status_code == 500
+    assert r.headers["content-type"] == "application/json"
+    assert r.json() == {"detail": "something went wrong on the GLOW server", "code": "internal_error"}
+    [record] = [rec for rec in caplog.records if rec.name == "glow.errors"]
+    assert record.getMessage() == "unhandled error in GET /bug"
+    assert record.exc_info[0] is ZeroDivisionError

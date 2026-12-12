@@ -2,10 +2,12 @@
 
 Every test runs on its own temporary database (tests/conftest.py) and its own temporary migrations folder.
 """
+import asyncio
 import os
 import re
 import sqlite3
 import threading
+import time
 from contextlib import closing
 
 import pytest
@@ -75,6 +77,20 @@ def test_one_connection_per_thread_and_per_file(tmp_path, monkeypatch):
     assert db.connect() is not first
 
 
+def test_async_code_cannot_use_the_database():
+    """Every async request runs on the event loop's thread: one shared connection would mix their transactions."""
+    async def from_async_code():
+        db.connect()
+
+    with pytest.raises(RuntimeError, match="cannot be used from async code"):
+        asyncio.run(from_async_code())
+
+    async def through_a_thread():
+        return await asyncio.to_thread(lambda: db.connect().execute("SELECT 1 AS one").fetchone())
+
+    assert asyncio.run(through_a_thread()) == {"one": 1}
+
+
 def test_transaction_saves_everything_or_nothing():
     conn = db.connect()
     conn.execute("CREATE TABLE t (x INTEGER)")
@@ -137,11 +153,67 @@ def test_a_failing_migration_is_rolled_back_completely(tmp_path):
     assert {"good", "half", "after"} <= tables()
 
 
-def test_a_migration_may_not_end_the_transaction(tmp_path):
-    folder = write_migrations(tmp_path / "migrations", {"001_commits.sql": "CREATE TABLE t (x);\nCOMMIT;"})
-    with pytest.raises(RuntimeError, match="must not contain BEGIN, COMMIT or ROLLBACK"):
+@pytest.mark.parametrize("sql", [
+    "CREATE TABLE t (x);\nCOMMIT;",
+    "CREATE TABLE t (x);\nCOMMIT;\nBEGIN;\nCREATE TABLE u (x);",
+    "CREATE TABLE t (x);\nROLLBACK;\nCREATE TABLE u (x);",
+    "BEGIN;\nCREATE TABLE t (x);",
+])
+def test_a_migration_may_not_control_the_transaction(tmp_path, sql):
+    """BEGIN, COMMIT and ROLLBACK are refused before they run: nothing of the migration is saved."""
+    folder = write_migrations(tmp_path / "migrations", {"001_a.sql": "CREATE TABLE a (x);", "002_commits.sql": sql})
+    for _ in range(2):  # the next run fails the same clear way, not with "table t already exists"
+        with pytest.raises(RuntimeError, match="002_commits.sql must not contain BEGIN, COMMIT or ROLLBACK"):
+            db.migrate(folder)
+        assert "t" not in tables() and "u" not in tables()
+        assert [r["name"] for r in schema_migrations()] == ["001_a.sql"]
+    (folder / "002_commits.sql").write_text("CREATE TABLE t (x);")
+    assert db.migrate(folder) == ["002_commits.sql"]
+
+
+AUTH = """
+CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT NOT NULL);
+CREATE TABLE sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE);
+CREATE TABLE clips (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users (id));
+INSERT INTO users VALUES ('u1', 'a@x.ro'), ('u2', 'b@x.ro');
+INSERT INTO sessions VALUES ('s1', 'u1'), ('s2', 'u2');
+INSERT INTO clips VALUES ('c1', 'u1');
+"""
+
+
+def test_a_table_rebuild_keeps_the_rows_that_point_at_it(tmp_path):
+    """SQLite's way to change a table (new table, copy, DROP, RENAME): the sessions (ON DELETE CASCADE) and the clips
+    (no action) that point at users must neither be deleted nor block the DROP."""
+    folder = write_migrations(tmp_path / "migrations", {"001_auth.sql": AUTH, "002_rebuild_users.sql": """
+PRAGMA foreign_keys = OFF;  -- what SQLite's procedure says; ignored inside the migration's transaction
+CREATE TABLE users_new (id TEXT PRIMARY KEY, email TEXT NOT NULL CHECK (email = lower(email)), terms TEXT);
+INSERT INTO users_new (id, email) SELECT id, email FROM users;
+DROP TABLE users;
+ALTER TABLE users_new RENAME TO users;
+"""})
+    assert db.migrate(folder) == ["001_auth.sql", "002_rebuild_users.sql"]
+    conn = db.connect()
+    assert conn.execute("SELECT count(*) AS n FROM users").fetchone() == {"n": 2}
+    assert conn.execute("SELECT token FROM sessions ORDER BY token").fetchall() == [{"token": "s1"}, {"token": "s2"}]
+    assert conn.execute("SELECT id FROM clips").fetchall() == [{"id": "c1"}]
+    assert conn.execute("PRAGMA foreign_keys").fetchone() == {"foreign_keys": 1}
+    with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
+        conn.execute("INSERT INTO sessions VALUES ('s3', 'nobody')")
+
+
+def test_a_migration_that_breaks_a_reference_is_rolled_back(tmp_path):
+    folder = write_migrations(tmp_path / "migrations", {
+        "001_auth.sql": AUTH,
+        "002_drop_u1.sql": "CREATE TABLE extra (x);\nDELETE FROM users WHERE id = 'u1';",  # s1 and c1 point at u1
+    })
+    with pytest.raises(sqlite3.IntegrityError, match=r"002_drop_u1.sql leaves 2 broken reference\(s\): "
+                                                     r"clips -> users, sessions -> users"):
         db.migrate(folder)
-    assert schema_migrations() == []
+    conn = db.connect()
+    assert conn.execute("SELECT id FROM users ORDER BY id").fetchall() == [{"id": "u1"}, {"id": "u2"}]
+    assert "extra" not in tables()
+    assert [r["name"] for r in schema_migrations()] == ["001_auth.sql"]
+    assert conn.execute("PRAGMA foreign_keys").fetchone() == {"foreign_keys": 1}
 
 
 @pytest.mark.parametrize("files, problem", [
@@ -210,3 +282,41 @@ def test_doctor_reports_a_read_only_database_file():
     check = doctor.database_check()
     assert check.status == "ERROR"
     assert "attempt to write a readonly database" in check.detail
+
+
+def test_doctor_does_not_wait_for_a_busy_database():
+    """Someone else's write that lasts: the check answers at once with a WARN, from a new thread's new connection too."""
+    db.migrate()
+    with closing(sqlite3.connect(db.path(), isolation_level=None)) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        writer.execute("CREATE TABLE long_write (x)")
+        result = {}
+
+        def check():
+            start = time.monotonic()
+            result["check"] = doctor.database_check()
+            result["seconds"] = time.monotonic() - start
+            db.close()
+
+        thread = threading.Thread(target=check)
+        thread.start()
+        thread.join()
+        writer.execute("ROLLBACK")
+    assert result["seconds"] < 1
+    assert result["check"].status == "WARN" and "busy" in result["check"].detail
+    assert doctor.database_check().status == "OK"
+    assert db.connect().execute("PRAGMA busy_timeout").fetchone() == {"timeout": 5000}  # restored after the check
+
+
+def test_pending_migrations_are_an_error_on_the_command_line_and_a_warn_for_health(tmp_path, monkeypatch, capsys):
+    folder = write_migrations(tmp_path / "migrations", {"001_a.sql": "CREATE TABLE a (x);"})
+    monkeypatch.setattr(db, "MIGRATIONS", folder)
+    health = {c.name: c for c in doctor.run_checks()}  # what /health returns
+    assert health["database"].status == "WARN" and "001_a.sql" in health["database"].detail
+
+    monkeypatch.setattr("sys.argv", ["glow.doctor"])
+    with pytest.raises(SystemExit) as exit_code:
+        doctor.main()
+    assert exit_code.value.code == 1
+    assert "ERROR  database" in capsys.readouterr().out
+    assert db.pending() == ["001_a.sql"]

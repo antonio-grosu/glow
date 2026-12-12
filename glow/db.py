@@ -3,11 +3,16 @@
     python -m glow.db migrate     apply the migrations that are missing (the API also does it when it starts)
 
 The file is runs/glow.sqlite3, or the path in the GLOW_DB environment variable (the tests use a temporary file).
-A migration is glow/migrations/NNN_<name>.sql: plain SQL, without BEGIN or COMMIT. It runs once, in one transaction
-together with its row in schema_migrations, so it is applied completely or not at all.
+A migration is glow/migrations/NNN_<name>.sql: plain SQL, without BEGIN, COMMIT or ROLLBACK (they are refused). It runs
+once, in one transaction together with its row in schema_migrations, so it is applied completely or not at all.
+
+Rule: never use the database from `async def` code. Every async request runs on the event loop's one thread, so they
+would all share one connection and one transaction. Use it from `def` endpoints (FastAPI runs them in worker threads)
+or through `await asyncio.to_thread(...)`; connect() refuses to run on the event loop.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import sqlite3
@@ -40,10 +45,22 @@ def _row_as_dict(cursor: sqlite3.Cursor, row: tuple) -> dict:
     return {column[0]: value for column, value in zip(cursor.description, row)}
 
 
+def _on_event_loop() -> bool:
+    """True in async code: an event loop is running on this thread."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
+
+
 def connect() -> sqlite3.Connection:
     """This thread's connection to the database, opened on first use: WAL mode, foreign keys on, rows as dicts.
 
     Every statement is saved on its own; statements that belong together go in `transaction()`."""
+    if _on_event_loop():
+        raise RuntimeError("glow.db cannot be used from async code: every async request would share this thread's "
+                           "connection and transaction. Use a `def` endpoint, or `await asyncio.to_thread(...)`.")
     file = path()
     if not hasattr(_local, "conns"):
         _local.conns = {}
@@ -109,22 +126,60 @@ def pending(folder: Path | str | None = None) -> list[str]:
     return [file.name for number, file in migration_files(folder) if number not in done]
 
 
+def _run_script(conn: sqlite3.Connection, file: Path) -> None:
+    """Run a migration's SQL inside the open transaction. BEGIN, COMMIT and ROLLBACK are refused before they run, so a
+    migration can never save part of itself."""
+    refused = []
+
+    def no_transaction_control(action: int, *_) -> int:
+        if action == sqlite3.SQLITE_TRANSACTION:
+            refused.append(action)
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    conn.set_authorizer(no_transaction_control)
+    try:
+        conn.executescript(file.read_text())
+    except sqlite3.DatabaseError as e:
+        if refused:
+            raise RuntimeError(f"migration {file.name} must not contain BEGIN, COMMIT or ROLLBACK") from e
+        raise
+    finally:
+        conn.set_authorizer(None)
+
+
+def _check_references(conn: sqlite3.Connection, file: Path) -> None:
+    """Refuse a migration that leaves a row pointing at a row that does not exist."""
+    broken = conn.execute("PRAGMA foreign_key_check").fetchall()
+    if broken:
+        where = sorted({f"{row['table']} -> {row['parent']}" for row in broken})
+        raise sqlite3.IntegrityError(
+            f"migration {file.name} leaves {len(broken)} broken reference(s): {', '.join(where)}")
+
+
 def migrate(folder: Path | str | None = None) -> list[str]:
     """Apply the migrations that are missing, in order, each in its own transaction. Returns the names applied.
 
     A migration that fails is undone completely (its tables and its schema_migrations row) and stops the run with its
-    error; the migrations before it stay applied."""
+    error; the migrations before it stay applied.
+
+    Foreign keys are off while a migration runs, as SQLite's way to change a table requires
+    (https://www.sqlite.org/lang_altertable.html#otheralter): a table rebuild's DROP TABLE then neither deletes nor
+    blocks the rows that point at the table. Every reference is checked before the migration is saved."""
     conn = connect()
     conn.execute(SCHEMA_MIGRATIONS)
     applied = []
     for number, file in migration_files(folder):
-        with transaction():
-            if number in _applied(conn):  # checked under the write lock: another process may have just applied it
-                continue
-            conn.executescript(file.read_text())
-            if not conn.in_transaction:
-                raise RuntimeError(f"migration {file.name} must not contain BEGIN, COMMIT or ROLLBACK")
-            conn.execute("INSERT INTO schema_migrations (version, name) VALUES (?, ?)", (number, file.name))
+        conn.execute("PRAGMA foreign_keys = OFF")  # before BEGIN: SQLite ignores it inside a transaction
+        try:
+            with transaction():
+                if number in _applied(conn):  # checked under the write lock: another process may have just applied it
+                    continue
+                _run_script(conn, file)
+                _check_references(conn, file)
+                conn.execute("INSERT INTO schema_migrations (version, name) VALUES (?, ?)", (number, file.name))
+        finally:
+            conn.execute("PRAGMA foreign_keys = ON")
         applied.append(file.name)
     return applied
 

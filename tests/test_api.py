@@ -26,3 +26,17 @@ def test_startup_applies_the_migrations(tmp_path, monkeypatch):
     assert db.path().exists()
     assert db.pending() == []
     assert db.connect().execute("SELECT name FROM schema_migrations").fetchall() == [{"name": "001_test.sql"}]
+
+
+def test_health_stays_ok_with_a_migration_added_after_startup(tmp_path, monkeypatch):
+    """The web app reads `ok: false` as "backend unreachable": a pending migration is reported, as a WARN."""
+    folder = tmp_path / "migrations"
+    folder.mkdir()
+    monkeypatch.setattr(db, "MIGRATIONS", folder)
+    with TestClient(app) as client:
+        (folder / "001_late.sql").write_text("CREATE TABLE late (x);")
+        body = client.get("/health").json()
+    database = next(c for c in body["checks"] if c["name"] == "database")
+    assert body["ok"] is True
+    assert database["status"] == "WARN" and database["detail"] == "1 migration(s) not applied: 001_late.sql"
+    assert "python -m glow.db migrate" in database["fix"]
