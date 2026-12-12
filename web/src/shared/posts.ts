@@ -14,6 +14,7 @@ export interface Post {
   title: string | null;
   thumbnail_url: string | null;
   verified: boolean;
+  demo_verified: boolean;
   checked: boolean;
   status: 'active' | 'gone';
   linked_at: string;

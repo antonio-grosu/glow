@@ -5,6 +5,7 @@
  */
 import type { User } from '../auth';
 import { mockBadges } from './perks';
+import { mockTikTok } from './tiktok';
 import type { MockAnswer, MockRoute } from '.';
 import { acceptTermsFor, isCurrentTerms, termsMocks, termsOf } from './terms';
 
@@ -70,7 +71,7 @@ const sessionAccount = () => accounts.find((a) => a.user.id === sessionStorage.g
 
 function me(): MockAnswer {
   const found = sessionAccount();
-  return found ? { body: { user: withTerms(found.user), badges: mockBadges() } } : error(401, 'not_signed_in', 'sign in first');
+  return found ? { body: { user: withTerms(found.user), badges: mockBadges(), tiktok: mockTikTok() } } : error(401, 'not_signed_in', 'sign in first');
 }
 
 /**

@@ -11,7 +11,7 @@ from tests.test_posts import (BARE_OEMBED, CANONICAL, FOUND_PAGE, MISSING_PAGE, 
 from glow.posts import Reply
 
 POST_KEYS = {"id", "clip_id", "origin", "festival", "platform", "url", "video_id", "author_name", "title",
-             "thumbnail_url", "checked", "verified", "status", "linked_at"}
+             "thumbnail_url", "checked", "verified", "status", "linked_at", "demo_verified"}
 OTHER_VIDEO = "https://www.tiktok.com/@ana.pop/video/7399999999999999999"
 
 
@@ -44,7 +44,7 @@ def test_a_desktop_link_is_linked_and_shown_on_the_clip(owned, monkeypatch, tikt
         "clip_id": clip_id, "origin": "glow", "festival": clips.get(clip_id)["festival"],
         "platform": "tiktok", "url": CANONICAL, "video_id": VIDEO_ID, "author_name": "Ana Pop",
         "title": OEMBED_ANSWER["title"], "thumbnail_url": OEMBED_ANSWER["thumbnail_url"], "checked": True,
-        "verified": False, "status": "active"}
+        "verified": False, "status": "active", "demo_verified": False}
     row, = saved_posts()
     assert (row["clip_id"], row["user_id"], row["author_url"]) == (clip_id, clips.get(clip_id)["user_id"],
                                                                    "https://www.tiktok.com/@ana.pop")

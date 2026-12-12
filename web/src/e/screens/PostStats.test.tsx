@@ -7,7 +7,7 @@ import { PostStats } from './PostStats';
 const CLIP = 'fan_02_20261212-185600_6a7b8c';
 const post = (videoId: string): Post => ({
   id: `p_${videoId}`, platform: 'tiktok', url: `https://www.tiktok.com/@ana/video/${videoId}`, video_id: videoId, author_name: 'ana', title: null,
-  thumbnail_url: null, verified: false, checked: true, status: 'active', linked_at: new Date().toISOString(),
+  thumbnail_url: null, verified: false, demo_verified: false, checked: true, status: 'active', linked_at: new Date().toISOString(),
 });
 const linked = (videoId: string) => { const p = post(videoId); findMockClip(CLIP)!.posts.splice(0, Infinity, p); return p; };
 const onLatest = vi.fn();
