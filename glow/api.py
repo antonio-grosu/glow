@@ -129,7 +129,8 @@ async def create_run(request: Request, name: str, festival: str | None = None, r
             resolution = await asyncio.to_thread(festivals.resolve, festival_id, file_time=file_time)
         context = resolution.public()
         # the event's metadata as resolved now, its reference included, is kept with the clip for the agents
-        await asyncio.to_thread(festivals.metadata_for, resolution.candidates[0], run_dir / festivals.CLIP_METADATA)
+        if resolution.candidates:   # the DEMO fallback (GLOW_DEMO_NO_REFERENCE) has no event: agents read footage/metadata.json
+            await asyncio.to_thread(festivals.metadata_for, resolution.candidates[0], run_dir / festivals.CLIP_METADATA)
         await asyncio.to_thread(clips.create, run_id, user["id"], clip_name, run_dir, context, resolution.step())
     except Exception:
         shutil.rmtree(run_dir)
