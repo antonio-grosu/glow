@@ -1,4 +1,4 @@
-"""Post stats (BE-07, US-05): snapshots and the providers that fetch them. No database, no HTTP route, no job here.
+"""Post stats (BE-07, US-05): the providers that fetch a linked post's numbers, the snapshots table and the refresh job.
 
 A provider answers one question for a batch of linked TikTok posts: how many views, likes, comments and shares does
 each have now? Its interface is `fetch(posts) -> {post_id: Snapshot | Gone | FetchError}`. Two providers fit it:
@@ -8,31 +8,49 @@ each have now? Its interface is `fetch(posts) -> {post_id: Snapshot | Gone | Fet
 - TikTokProvider (BE-08, not built yet): TikTok's Display API, with real numbers, for posts verified on the owner's
   connected account. Until then TikTokNotAvailable stands in for it.
 
-choose_source() picks the provider of each post. The snapshots table, the refresh job and the endpoints come in the
-second part of BE-07: they need BE-06's clip_posts table.
+choose_source() picks the provider of each post. What they answer is saved in `post_stats` (004_post_stats.sql), one
+row per post and fetch, never deleted (Q12):
+
+- at link time, the first snapshot (refresh_post, called by BE-06's link endpoint, US-05 AC5);
+- by the refresh job (refresh_loop, started with the API): active posts linked in the last 30 days, every 15 minutes,
+  in batches of 20, in a thread of its own, never on the editing worker;
+- when the fan taps "Reîmprospătează" (claim_manual_refresh), at most once a minute per post.
+
+The endpoints are in glow/stats_api.py.
 
     GLOW_STATS_SIMULATED   1: posts that TikTok does not serve get simulated stats (default: off, so no stats)
+    GLOW_STATS_REFRESH_S   seconds between two refreshes of a post (default 900); e.g. 30 to watch the job work
 
 Try the curve: python -m glow.stats <tiktok video id>
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import logging
 import math
 import os
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal, Protocol, runtime_checkable
 
-from glow.auth import utc_now
+from glow import db
+from glow.auth import env_limit, iso, parse_iso, utc_now
 
 Source = Literal["tiktok", "simulated"]
 SOURCES: tuple[str, ...] = ("tiktok", "simulated")
 PostId = int | str               # clip_posts.id (BE-06)
 
 MANUAL_REFRESH_EVERY_S = 60      # US-05 AC4: "Reîmprospătează" at most once a minute per post
+REFRESH_EVERY_S = 15 * 60        # the job refreshes a post every 15 minutes (GLOW_STATS_REFRESH_S changes it)
+REFRESH_FOR_DAYS = 30            # ... while it was linked less than 30 days ago
+BATCH_SIZE = 20                  # posts per provider call: TikTok's video query takes at most 20 ids
+HISTORY_LIMIT = 200              # snapshots in a stats answer, the latest ones
+JOB_LOOKS_EVERY_S = 60           # how often the job looks for posts due (less when the interval is shortened)
+
+logger = logging.getLogger("uvicorn.error").getChild("glow.stats")   # shown in the API's output, like glow/posts_api.py
 
 # The simulated curve, per video. Invented but plausible for a TikTok festival clip; never shown without "simulat".
 FINAL_VIEWS = (2_000, 200_000)   # where the views level off (log-uniform: most clips small, a few big)
@@ -190,12 +208,12 @@ def choose_source(*, owner_connected: bool, verified: bool, simulated_on: bool) 
     return None
 
 
-def provider_for(source: Source | None) -> StatsProvider | None:
+def provider_for(source: Source | None, clock: Callable[[], datetime] = utc_now) -> StatsProvider | None:
     """The provider behind choose_source()'s answer. For "tiktok" that is TikTokNotAvailable until BE-08 is built."""
     if source == "tiktok":
         return TikTokNotAvailable()
     if source == "simulated":
-        return SimulatedProvider()
+        return SimulatedProvider(clock)
     return None
 
 
@@ -209,6 +227,215 @@ def retry_after_s(last_refresh_at: datetime | None, now: datetime) -> int:
     if elapsed >= MANUAL_REFRESH_EVERY_S:
         return 0
     return math.ceil(MANUAL_REFRESH_EVERY_S - elapsed)
+
+
+# --- the database: snapshots, refreshes, what the endpoints answer ----------------------------------------------------
+
+POST_COLUMNS = "id, clip_id, user_id, video_id, verified, status, linked_at, last_refresh_at, last_error"
+
+
+def refresh_every_s() -> int:
+    """Seconds between two refreshes of a post: 900, or GLOW_STATS_REFRESH_S (a whole number of at least 1)."""
+    return env_limit("GLOW_STATS_REFRESH_S", REFRESH_EVERY_S)
+
+
+def connected_owners(user_ids: Iterable[str]) -> set[str]:
+    """Which of these users have connected their TikTok. Nobody yet: TikTok connect is BE-08."""
+    return set()
+
+
+def source_of(post: dict, connected: set[str] | None = None) -> Source | None:
+    """Which provider serves this clip_posts row now (choose_source on the row)."""
+    connected = connected_owners([post["user_id"]]) if connected is None else connected
+    return choose_source(owner_connected=post["user_id"] in connected, verified=bool(post["verified"]),
+                         simulated_on=simulated_enabled())
+
+
+def post_ref(post: dict) -> PostRef:
+    """The PostRef of a clip_posts row."""
+    return PostRef(id=post["id"], video_id=post["video_id"], linked_at=parse_iso(post["linked_at"]),
+                   user_id=post["user_id"])
+
+
+def batches(items: Sequence, size: int = BATCH_SIZE) -> list[list]:
+    """The items in groups of `size`, in order; the last group may be smaller."""
+    return [list(items[i:i + size]) for i in range(0, len(items), size)]
+
+
+def fetch_all(posts: Sequence[dict], now: datetime, provider_for=provider_for) -> dict[PostId, Result]:
+    """Ask each post's provider for its numbers at `now`, in batches of 20. Posts without a provider are left out. A
+    provider that crashes fails only its own batch, as a FetchError per post."""
+    connected = connected_owners({post["user_id"] for post in posts})
+    by_source: dict[Source, list[PostRef]] = {}
+    for post in posts:
+        source = source_of(post, connected)
+        if source is not None:
+            by_source.setdefault(source, []).append(post_ref(post))
+    results: dict[PostId, Result] = {}
+    for source, refs in by_source.items():
+        provider = provider_for(source, clock=lambda: now)
+        for batch in batches(refs):
+            try:
+                results.update(provider.fetch(batch))
+            except Exception:
+                logger.exception("the %s stats provider failed on %d post(s)", source, len(batch))
+                failed = FetchError("stats_provider_failed", f"the {source} stats provider failed")
+                results.update({ref.id: failed for ref in batch})
+    return results
+
+
+def save(results: Mapping[PostId, Result], now: datetime) -> None:
+    """Write what the providers answered, in one transaction: a snapshot row, a post marked gone (its refreshing
+    stops), or the error next to the last known numbers. Every post answered gets last_refresh_at = now."""
+    with db.transaction() as conn:
+        for post_id, result in results.items():
+            if isinstance(result, Snapshot):
+                conn.execute("INSERT OR IGNORE INTO post_stats (post_id, fetched_at, views, likes, comments, shares, "
+                             "source) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                             (post_id, iso(result.fetched_at), result.views, result.likes, result.comments,
+                              result.shares, result.source))
+                conn.execute("UPDATE clip_posts SET last_refresh_at = ?, last_error = NULL WHERE id = ?",
+                             (iso(now), post_id))
+            elif isinstance(result, Gone):
+                conn.execute("UPDATE clip_posts SET status = 'gone', last_refresh_at = ?, last_error = NULL "
+                             "WHERE id = ?", (iso(now), post_id))
+            else:
+                conn.execute("UPDATE clip_posts SET last_refresh_at = ?, last_error = ? WHERE id = ?",
+                             (iso(now), result.detail, post_id))
+
+
+def get_post(clip_id: str, post_id: str, user_id: str) -> dict | None:
+    """The clip_posts row if it is this clip's post and belongs to this user, else None (also when it does not exist)."""
+    return db.connect().execute(f"SELECT {POST_COLUMNS} FROM clip_posts WHERE id = ? AND clip_id = ? AND user_id = ?",
+                                (post_id, clip_id, user_id)).fetchone()
+
+
+def refresh_post(post_id: str, now: datetime | None = None, provider_for=provider_for) -> Result | None:
+    """Fetch one post's numbers now and save them: the first snapshot right after a link (US-05 AC5). Never raises, so a
+    link never fails because of stats: a failure is logged. None when the post has no provider (or does not exist)."""
+    now = now or utc_now()
+    try:
+        post = db.connect().execute(f"SELECT {POST_COLUMNS} FROM clip_posts WHERE id = ?", (post_id,)).fetchone()
+        if post is None or post["status"] != "active":
+            return None
+        results = fetch_all([post], now, provider_for)
+        save(results, now)
+        return results.get(post_id)
+    except Exception:
+        logger.exception("first stats snapshot of post %s failed", post_id)
+        return None
+
+
+def claim_manual_refresh(post_id: str, now: datetime) -> int:
+    """For "Reîmprospătează": 0 when the fan may refresh this post now, and the refresh is claimed (last_refresh_at =
+    now, under the write lock, so two taps at once make one refresh); otherwise the seconds left (429)."""
+    with db.transaction() as conn:
+        row = conn.execute("SELECT last_refresh_at FROM clip_posts WHERE id = ?", (post_id,)).fetchone()
+        last = parse_iso(row["last_refresh_at"]) if row and row["last_refresh_at"] else None
+        wait = retry_after_s(last, now)
+        if wait == 0:
+            conn.execute("UPDATE clip_posts SET last_refresh_at = ? WHERE id = ?", (iso(now), post_id))
+        return wait
+
+
+def due_posts(now: datetime, every_s: int | None = None) -> list[dict]:
+    """The posts the job refreshes now: active, linked in the last 30 days, and not refreshed for `every_s` seconds
+    (15 minutes) or never. Oldest link first."""
+    every_s = refresh_every_s() if every_s is None else every_s
+    since = iso(now - timedelta(days=REFRESH_FOR_DAYS))
+    stale = iso(now - timedelta(seconds=every_s))
+    return db.connect().execute(
+        f"SELECT {POST_COLUMNS} FROM clip_posts WHERE status = 'active' AND linked_at > ? "
+        "AND (last_refresh_at IS NULL OR last_refresh_at <= ?) ORDER BY linked_at, id", (since, stale)).fetchall()
+
+
+def run_once(now: datetime | None = None, provider_for=provider_for) -> int:
+    """One pass of the refresh job: fetch and save every post due. How many posts got an answer."""
+    now = now or utc_now()
+    results = fetch_all(due_posts(now), now, provider_for)
+    if results:
+        save(results, now)
+    return len(results)
+
+
+def next_refresh_at(post: dict, now: datetime, every_s: int | None = None) -> str | None:
+    """When the job refreshes this post next, or None when it will not: the post is gone, has no provider, or its 30
+    days are over."""
+    if post["status"] != "active" or source_of(post) is None:
+        return None
+    every_s = refresh_every_s() if every_s is None else every_s
+    due = parse_iso(post["last_refresh_at"]) + timedelta(seconds=every_s) if post["last_refresh_at"] else now
+    if due >= parse_iso(post["linked_at"]) + timedelta(days=REFRESH_FOR_DAYS):
+        return None
+    return iso(max(due, now))
+
+
+def stats_body(post: dict, now: datetime) -> dict:
+    """What GET …/stats and POST …/refresh answer: the source, the latest numbers, the history (the latest 200, oldest
+    first), the last error and the next refresh. Every snapshot carries its source, so every simulated number is
+    labelled; `source` is the latest snapshot's (else the provider's that will make the first one)."""
+    rows = db.connect().execute(
+        "SELECT fetched_at, views, likes, comments, shares, source FROM post_stats WHERE post_id = ? "
+        "ORDER BY fetched_at DESC LIMIT ?", (post["id"], HISTORY_LIMIT)).fetchall()
+    history = rows[::-1]
+    latest = history[-1] if history else None
+    return {
+        "source": latest["source"] if latest else source_of(post),
+        "latest": latest,
+        "history": history,
+        "last_error": post["last_error"],
+        "next_refresh_at": next_refresh_at(post, now),
+    }
+
+
+def totals(user_id: str) -> dict:
+    """GET /api/me/stats: the user's linked posts and the sum of each one's latest numbers. `simulated` is true when any
+    of those numbers is simulated (CLAUDE.md §4.5). A post without a snapshot yet counts with 0."""
+    rows = db.connect().execute(
+        "SELECT s.views, s.likes, s.comments, s.shares, s.source FROM clip_posts p "
+        "LEFT JOIN post_stats s ON s.post_id = p.id "
+        "AND s.fetched_at = (SELECT MAX(fetched_at) FROM post_stats WHERE post_id = p.id) "
+        "WHERE p.user_id = ?", (user_id,)).fetchall()
+    total = {"posts": len(rows)}
+    for key in ("views", "likes", "comments", "shares"):
+        total[key] = sum(row[key] or 0 for row in rows)
+    total["simulated"] = any(row["source"] == "simulated" for row in rows)
+    return total
+
+
+# --- the refresh job --------------------------------------------------------------------------------------------------
+
+def looks_every_s(every_s: int) -> float:
+    """How often the job looks for posts due: every minute, or 4 times per interval when it is shorter than 4 minutes,
+    so a post is refreshed at most a minute (or a quarter interval) late."""
+    return min(float(JOB_LOOKS_EVERY_S), max(1.0, every_s / 4))
+
+
+def has_tables() -> bool:
+    """Whether 003_posts.sql and 004_post_stats.sql are applied (a test may start the API with other migrations)."""
+    found = db.connect().execute("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' "
+                                 "AND name IN ('clip_posts', 'post_stats')").fetchone()
+    return found["n"] == 2
+
+
+def job_pass() -> int:
+    """One pass of the job in its own thread: run_once, or nothing without the tables."""
+    return run_once() if has_tables() else 0
+
+
+async def refresh_loop() -> None:
+    """The refresh job, started with the API (glow/api.py) and cancelled when it stops. Its first pass is a minute after
+    the start, then it keeps looking for posts due. Each pass runs in asyncio's thread pool, never on the editing worker,
+    so it never delays an edit; one failed pass is logged and the next one tries again."""
+    while True:
+        await asyncio.sleep(looks_every_s(refresh_every_s()))
+        try:
+            refreshed = await asyncio.to_thread(job_pass)
+        except Exception:
+            logger.exception("stats refresh pass failed")
+            continue
+        if refreshed:
+            logger.info("stats: refreshed %d post(s)", refreshed)
 
 
 # --- CLI: what the demo's numbers look like --------------------------------------------------------------------------

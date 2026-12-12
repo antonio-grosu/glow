@@ -15,6 +15,7 @@ Errors answer {"detail": ..., "code": ...} (glow/errors.py).
 Run: docker compose up   ->   http://127.0.0.1:8000/health
 """
 import asyncio
+import contextlib
 import json
 import logging
 import shutil
@@ -28,7 +29,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import FileResponse, StreamingResponse
 
 from glow import (auth_api, clips, clips_api, db, doctor, errors, groups_api, orchestrator, password_reset_api,
-                  posts_api, terms, terms_api)
+                  posts_api, stats, stats_api, terms, terms_api)
 from glow.errors import ApiError
 from glow.media import FFmpegError, probe, write_frame
 
@@ -47,8 +48,9 @@ logger = logging.getLogger("glow.api")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """At startup: apply the database migrations that are missing, load the terms (a broken file stops GLOW), then
-    queue again the clips the last server did not finish."""
+    """At startup: apply the database migrations that are missing, load the terms (a broken file stops GLOW), queue
+    again the clips the last server did not finish, and start the stats refresh job (glow/stats.py), stopped at
+    shutdown."""
     applied = await asyncio.to_thread(db.migrate)
     logger.info("database %s: %s", db.path(), f"applied {', '.join(applied)}" if applied else "up to date")
     logger.info("terms: current version %s", terms.current().version)   # reads and checks every version
@@ -57,7 +59,11 @@ async def lifespan(app: FastAPI):
         logger.info("queued again after a restart: %s", ", ".join(unfinished))
     for clip_id in unfinished:
         queue(clip_id)
+    stats_job = asyncio.create_task(stats.refresh_loop())
     yield
+    stats_job.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await stats_job
 
 
 def requeue_at_startup() -> list[str]:
@@ -76,6 +82,7 @@ app.include_router(password_reset_api.router)  # /api/auth/password-reset[/confi
 app.include_router(clips_api.router)  # my clips: /api/clips[/{id}[/download|/original|/poster.jpg]] (glow/clips_api.py)
 app.include_router(groups_api.router)  # crews: /api/groups/* (glow/groups_api.py)
 app.include_router(posts_api.router)   # TikTok posts: /api/clips/{id}/posts[/{post_id}] (glow/posts_api.py)
+app.include_router(stats_api.router)   # post stats: /api/clips/{id}/posts/{post_id}/stats|refresh, /api/me/stats
 worker = ThreadPoolExecutor(max_workers=1)
 
 
