@@ -1,4 +1,4 @@
-"""Post stats (BE-07, US-05; BE-16): the endpoints. The providers, the snapshots and the refresh job are in glow/stats.py.
+"""Post stats (BE-07, US-05, BE-16): the endpoints. The providers, snapshots and refresh job are in glow/stats.py.
 
     GET  /api/posts/{post_id}/stats                -> 200 Stats; 404 not_found
     POST /api/posts/{post_id}/refresh              -> 200 Stats, after fetching now; 404 not_found;

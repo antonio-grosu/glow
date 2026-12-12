@@ -15,7 +15,8 @@ glow/posts.py, the stats in glow/stats.py. GLOW never posts (Q6). Both kinds liv
     DELETE /api/posts/{post_id}             -> 204 (posts made without GLOW); 404 not_found; 409 use_clip_unlink
 
     Post = {"id", "clip_id", "origin": "glow" | "external", "festival", "platform": "tiktok", "url", "video_id",
-            "author_name", "title", "thumbnail_url", "checked": true, "verified": false, "status": "active", "linked_at"}
+            "author_name", "title", "thumbnail_url", "checked": true, "verified": false, "status": "active",
+            "linked_at"}
 
 `checked`: the video's own page confirmed it exists (glow/posts.py page_check). A page GLOW cannot read still links the
 post, with checked false. Perks count only checked or verified posts of GLOW clips (BE-09): a post made without GLOW is
@@ -33,7 +34,6 @@ from __future__ import annotations
 import logging
 import secrets
 import sqlite3
-
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Response
@@ -71,7 +71,7 @@ def new_row(video: posts.TikTokVideo, user_id: str, festival: str, clip_id: str 
 
 
 def insert_row(conn, row: dict) -> None:
-    """Write a new_row() into clip_posts. The UNIQUE constraints raise sqlite3.IntegrityError (see _followed_already)."""
+    """Write a new_row() into clip_posts. Its UNIQUE constraints raise sqlite3.IntegrityError (_followed_already)."""
     conn.execute(f"INSERT INTO clip_posts ({', '.join(row)}) VALUES ({', '.join(':' + column for column in row)})", row)
 
 
@@ -231,8 +231,8 @@ def list_posts(origin: Literal["glow", "external", "all"] = "all", limit: int = 
 
 @router.delete("/api/posts/{post_id}", status_code=204)
 def unfollow_post(post_id: str, user: dict = Depends(auth_api.current_user)) -> Response:
-    """"Nu mai urmări": stop following a post made without GLOW; the row and its snapshots are deleted. A post of a GLOW
-    clip is unlinked from its clip instead (BE-06): 409 use_clip_unlink."""
+    """"Nu mai urmări": stop following a post made without GLOW; the row and its snapshots are deleted. A post of a
+    GLOW clip is unlinked from its clip instead (BE-06): 409 use_clip_unlink."""
     with db.transaction() as conn:
         post = conn.execute("SELECT origin, clip_id FROM clip_posts WHERE id = ? AND user_id = ?",
                             (post_id, user["id"])).fetchone()

@@ -1,7 +1,8 @@
 """Following TikToks made without GLOW (BE-16, US-13): migration 011 on a database that already has posts, the
 /api/posts endpoints (follow, list, stop following), a video followed once whatever its origin, the limit of 50, the
-per-post stats endpoints and BE-07's clip paths as their aliases, the refresh job and both providers on these posts, and
-the totals that leave them out. No network: TikTok is the fake of tests/test_posts.py, or posts.check_link is replaced."""
+per-post stats endpoints and BE-07's clip paths as their aliases, the refresh job and both providers on these posts,
+and the totals that leave them out. No network: TikTok is the fake of tests/test_posts.py, or posts.check_link is
+replaced."""
 import shutil
 import sqlite3
 from datetime import timedelta

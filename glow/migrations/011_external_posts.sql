@@ -18,7 +18,7 @@ CREATE TABLE clip_posts_new (
     clip_id         TEXT REFERENCES clips (id) ON DELETE CASCADE,   -- NULL for a post made without GLOW
     user_id         TEXT NOT NULL REFERENCES users (id),       -- who linked or follows it
     origin          TEXT NOT NULL DEFAULT 'glow' CHECK (origin IN ('glow', 'external')),
-    festival        TEXT NOT NULL,                             -- beachplease, galaxia, ...: the comparison is per festival
+    festival        TEXT NOT NULL,                             -- beachplease, galaxia: the comparison is per festival
     platform        TEXT NOT NULL DEFAULT 'tiktok' CHECK (platform IN ('tiktok')),
     url             TEXT NOT NULL,                             -- canonical: https://www.tiktok.com/@<user>/video/<id>
     video_id        TEXT NOT NULL,                             -- TikTok's id, digits
@@ -49,6 +49,6 @@ FROM clip_posts p;
 DROP TABLE clip_posts;
 ALTER TABLE clip_posts_new RENAME TO clip_posts;
 
-CREATE INDEX clip_posts_user_id ON clip_posts (user_id, origin);                 -- my posts; my external posts (limit 50)
+CREATE INDEX clip_posts_user_id ON clip_posts (user_id, origin);                 -- my posts; my posts without GLOW
 CREATE INDEX clip_posts_status_linked_at ON clip_posts (status, linked_at);      -- the refresh job (004_post_stats.sql)
 CREATE INDEX clip_posts_festival_origin ON clip_posts (festival, origin);        -- the staff comparison
