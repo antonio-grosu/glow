@@ -8,6 +8,7 @@ import { useStore } from '../../shared/store';
 import { isBackendReady } from '../../shared/backend';
 import { errorCopy } from '../../shared/errors';
 import { fetchMyTotals, type MyTotals } from '../../shared/stats';
+import { badgeByFestival, fetchMyPerks } from '../../shared/perks';
 import {
   appendPage, BADGE, badgeOf, canRetry, fetchClip, fetchClips, isWorking, POLL_MS, retryClip, titleOf, whenOf, whereOf, whyFailed, withUpdates,
   type ClipBadge, type ClipSummary,
@@ -97,6 +98,7 @@ export function Clips() {
 
 function ClipList({ clips, hasMore, more, stale, onMore, onQueued }: { clips: ClipSummary[]; hasMore: boolean; more: string; stale: boolean; onMore: () => void; onQueued: (id: string) => void }) {
   const [filter, setFilter] = useState<BadgeFilter>('all');
+  const badges = useFestivalBadges();
   return (
     <>
       <MyKpis />
@@ -106,11 +108,12 @@ function ClipList({ clips, hasMore, more, stale, onMore, onQueued }: { clips: Cl
         ))}
       </div>
       {stale && <p className="clips-note" role="status">Nu am putut actualiza clipurile în lucru · reîncerc</p>}
+      {badges.kind === 'error' && <p className="clips-note" role="status">Insignele nu s-au încărcat. {badges.message}</p>}
       <div className="cards">
         <button className="card new" onClick={() => go('/upload')}>
           <span className="plus">+</span><b>Clip nou</b><span>{clips.length ? 'Lansează-l pe orbită' : 'Niciun clip încă'}</span>
         </button>
-        {clips.filter((clip) => inBadge(clip, filter)).map((clip, i) => <ClipCard key={clip.id} clip={clip} i={i} onQueued={onQueued} />)}
+        {clips.filter((clip) => inBadge(clip, filter)).map((clip, i) => <ClipCard key={clip.id} clip={clip} i={i} onQueued={onQueued} badge={badges.kind === 'ready' ? badges.byFestival[clip.festival] ?? null : null} />)}
       </div>
       {hasMore && (
         <div className="clips-more">
@@ -124,7 +127,7 @@ function ClipList({ clips, hasMore, more, stale, onMore, onQueued }: { clips: Cl
 
 const BADGE_CLASS: Record<ClipBadge, string> = { working: 's-proc', ready: 's-ready', failed: 's-fail' };
 
-function ClipCard({ clip, i, onQueued }: { clip: ClipSummary; i: number; onQueued: (id: string) => void }) {
+function ClipCard({ clip, i, onQueued, badge: creatorBadge }: { clip: ClipSummary; i: number; onQueued: (id: string) => void; badge: string | null }) {
   const v = useRef<HTMLVideoElement>(null);
   const [hover, setHover] = useState(false);
   const [retry, setRetry] = useState<'idle' | 'sending' | string>('idle');
@@ -147,6 +150,7 @@ function ClipCard({ clip, i, onQueued }: { clip: ClipSummary; i: number; onQueue
       {clip.poster_url && !posterBroken ? <img src={clip.poster_url} alt={`Cadru din ${title}`} onError={() => setPosterBroken(true)} /> : <span className="card-blank" />}
       {badge !== 'failed' && <video ref={v} src={clip.after_url ?? clip.before_url} muted playsInline loop preload="none" />}
       <span className={`st ${BADGE_CLASS[badge]}`}>{BADGE[badge]}</span>
+      {creatorBadge && <span className="card-badge" title={creatorBadge} aria-label={`Insignă: ${creatorBadge}`}>★</span>}
       <div className="ci">
         <b>{title}</b>
         <span>{whenOf(clip)} · {clip.duration_s != null ? fmtDur(clip.duration_s) : whereOf(clip)}</span>
@@ -214,6 +218,22 @@ function MyKpis() {
       {load.kind === 'error' && <p className="clips-note" role="alert">Totalurile nu s-au încărcat. {load.message}</p>}
     </>
   );
+}
+
+type Badges = { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; byFestival: Record<string, string> };
+
+/** The fan's creator badge per festival, shown on that festival's clips (US-07 AC6). */
+function useFestivalBadges(): Badges {
+  const [badges, setBadges] = useState<Badges>({ kind: 'loading' });
+  useEffect(() => {
+    let active = true;
+    fetchMyPerks().then(
+      (perks) => { if (active) setBadges({ kind: 'ready', byFestival: badgeByFestival(perks) }); },
+      (error: unknown) => { if (active) setBadges({ kind: 'error', message: errorCopy(error) }); },
+    );
+    return () => { active = false; };
+  }, []);
+  return badges;
 }
 
 function AgentsLegend() {
