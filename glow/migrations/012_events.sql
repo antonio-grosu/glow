@@ -39,13 +39,16 @@ CREATE TABLE event_references (
     sha256               TEXT,                                     -- of that file (refcache.file_hash), by the ingest
     kind                 TEXT NOT NULL CHECK (kind IN ('video', 'audio')),
     duration_s           REAL,                                     -- NULL until the ingest knows it
-    recording_started_at TEXT NOT NULL,                            -- wall-clock time of the recording's first second
+    recording_started_at TEXT,                                     -- wall-clock time of the recording's first second;
+                                                                   -- NULL: not given, so the event's starts_at (and
+                                                                   -- it moves with a PATCH of the event)
     status               TEXT NOT NULL CHECK (status IN ('uploading', 'processing', 'ready', 'failed')),
     error                TEXT,                                     -- a code when failed: needs_audio, unreadable, ...
     processing_s         REAL,                                     -- how long the ingest took
     uploaded_by          TEXT REFERENCES users (id) ON DELETE SET NULL,
     created_at           TEXT NOT NULL,
-    replaced_by          TEXT REFERENCES event_references (id)      -- the upload that replaced this one
+    replaced_by          TEXT REFERENCES event_references (id)      -- the newer upload that replaced this one, set
+                                                                   -- when that one became ready
 );
--- An event's reference is its newest row that was not replaced.
+-- Fans' reference of an event: its newest ready row that was not replaced. Staff see its newest upload.
 CREATE INDEX event_references_event_id ON event_references (event_id, created_at);

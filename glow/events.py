@@ -5,11 +5,16 @@ audio). GLOW processes the recording once (the ingest), and fans can upload clip
 (glow/festivals.py). A video reference is also the event's stage camera (role `close`).
 
     event         events row + its set list (event_sets): artist, song, start and end inside the recording
-    reference     event_references row; the event's reference is its newest row that was not replaced. A new upload
-                  replaces the old one; the old file stays on disk (clips already edited keep using it) and the
-                  analysis cache never mixes them, because its keys hold the file's sha256 (glow/refcache.py)
+    reference     event_references row. Fans upload into the event's newest *ready* reference that was not replaced
+                  (`in_use`); staff see its newest upload (`newest`), whatever its state. A new upload replaces the
+                  old reference only once it is ready itself, in one transaction: while it uploads or is processed,
+                  and if it fails, fans keep the old one. The old file stays on disk (clips already edited keep
+                  using it) and the analysis cache never mixes them: its keys hold the file's sha256 (glow/refcache.py)
+    recording_started_at   when the recording starts; not given: NULL, read as the event's starts_at, so it moves
+                  with a PATCH of the event
     status        uploading -> processing -> ready | failed (error: needs_audio, unreadable, audio_starts_late,
-                  processing_failed). A refused or broken upload leaves no row.
+                  processing_failed). A refused or broken upload leaves no row. A row replaced before its ingest ran
+                  stays `processing`, never processed: nobody would use it.
     ingest        on a thread of its own, one at a time, so it never waits behind fan edits: probe (sound?), the
                   late-sound check (a normalised copy when the sound starts over 0.15 s after the picture), the whole
                   sound decoded at 48 kHz (is it silent?), sha256, SYNC's fingerprint through the reference cache,
@@ -31,9 +36,10 @@ import re
 import secrets
 import shutil
 import sqlite3
+import subprocess
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from glow import db, festivals, media, refcache
@@ -49,15 +55,20 @@ AUDIO_SUFFIXES = {".wav", ".m4a", ".mp3"}
 MAX_AUDIO_DELAY_S = 0.15     # SYNC cannot place clips in a reference whose sound starts later than this
 SILENT_DB = -60.0            # a recording whose loudest moment is below this has no sound
 MAX_TEXT = 120               # characters in a stage, night, artist or song
+MAX_NAME_BYTES = 200         # a reference's file name (UTF-8); file systems stop at 255
+LATEST = timedelta(days=5 * 366)   # event and recording times: from 2020 (festivals.EARLIEST) to 5 years from now
 PLACE = "Costinești"         # every festival in FESTIVALS takes place there (CLAUDE.md section 1)
 SECTION_KEYS = ("drop_s", "chorus_s", "break_s", "drop2_s", "outro_s")
 STATE = {"ready": "ready", "processing": "processing", "uploading": "processing"}   # -> GET /api/festivals
 
 # SIMULATED: when the test event took place. footage/metadata.json says what was played and where its reference is,
-# not when. This puts it on night 4 of Beach, Please! 2026, so the web app's example clip (fan_01, "10 iul · 00:41")
-# falls inside it.
+# not when. This puts it on night 4 of Beach, Please! 2026, and its 26 s reference where the web app's example clips
+# fall inside it (web/src/e/screens/Upload.tsx: fan_01 at "00:41", fan_02 at "00:42", fan_03..06 at "00:44", local
+# time): fan_01 starts 1.0 s into the reference (its master offset), so the reference starts at 00:40:59 local time,
+# and the others are within festivals.COVERS_SLACK of its span.
 SEED_EVENT = {"id": "beachplease-2026-n4-main", "festival": "beachplease", "night": "Noaptea 4",
-              "starts_at": "2026-07-09T17:00:00Z", "ends_at": "2026-07-10T01:00:00Z"}
+              "starts_at": "2026-07-09T17:00:00Z", "ends_at": "2026-07-10T01:00:00Z",
+              "reference_started_at": "2026-07-09T21:40:59Z"}
 
 logger = logging.getLogger("uvicorn.error").getChild("glow.events")
 _ingest_lock = threading.Lock()        # one ingest at a time
@@ -103,13 +114,21 @@ def _text(value: object, field: str, required: bool = True) -> str | None:
 
 
 def parse_time(value: object, field: str, code: str = "bad_event") -> datetime:
-    """An ISO 8601 time with its time zone (e.g. 2026-07-09T20:00:00+03:00); 400 `code` otherwise."""
+    """An ISO 8601 time with its time zone (e.g. 2026-07-09T20:00:00+03:00), in UTC, from 2020 to 5 years from now;
+    400 `code` otherwise."""
     try:
         t = datetime.fromisoformat(value) if isinstance(value, str) else None
     except ValueError:
         t = None
     if t is None or t.tzinfo is None:
         raise ApiError(400, code, f"{field} must be an ISO 8601 time with its time zone, like 2026-07-09T20:00:00+03:00")
+    latest = datetime.now(timezone.utc) + LATEST
+    try:
+        t = t.astimezone(timezone.utc)
+    except OverflowError:                        # 9999-12-31T23:00:00-05:00 is past the last date Python has
+        t = None
+    if t is None or not festivals.EARLIEST <= t <= latest:
+        raise ApiError(400, code, f"{field} must be between 2020 and {latest.year}")
     return t
 
 
@@ -175,31 +194,54 @@ def _event_row(conn: sqlite3.Connection, event_id: str) -> dict:
     return row
 
 
-def _current(conn: sqlite3.Connection, event_id: str) -> dict | None:
-    """The event's reference: its newest upload that was not replaced (None: no upload yet)."""
+def newest(conn: sqlite3.Connection, event_id: str) -> dict | None:
+    """What staff see as the event's reference: its newest upload that was not replaced, in any state (None: no upload
+    yet)."""
     return conn.execute("SELECT * FROM event_references WHERE event_id = ? AND replaced_by IS NULL "
                         "ORDER BY created_at DESC, rowid DESC LIMIT 1", (event_id,)).fetchone()
 
 
-def reference_json(ref: dict) -> dict:
+def in_use(conn: sqlite3.Connection, event_id: str) -> dict | None:
+    """The reference fans' clips are placed in: the event's newest ready one that was not replaced. A replacement that
+    is still uploading or processing, or that failed, does not count."""
+    return conn.execute("SELECT * FROM event_references WHERE event_id = ? AND status = 'ready' AND replaced_by IS NULL "
+                        "ORDER BY created_at DESC, rowid DESC LIMIT 1", (event_id,)).fetchone()
+
+
+def _replace_older(conn: sqlite3.Connection, event_id: str) -> None:
+    """Inside the transaction that makes a reference ready: the event's newest ready reference replaces every older row
+    that was not replaced (ready, failed, or still waiting for its ingest). Uploads still arriving are left alone."""
+    win = conn.execute("SELECT id, created_at, rowid FROM event_references WHERE event_id = ? AND status = 'ready' AND "
+                       "replaced_by IS NULL ORDER BY created_at DESC, rowid DESC LIMIT 1", (event_id,)).fetchone()
+    if win:
+        conn.execute("UPDATE event_references SET replaced_by = ? WHERE event_id = ? AND replaced_by IS NULL AND "
+                     "status != 'uploading' AND (created_at < ? OR (created_at = ? AND rowid < ?))",
+                     (win["id"], event_id, win["created_at"], win["created_at"], win["rowid"]))
+
+
+def started_at(ref: dict, event: dict) -> str:
+    """When the recording starts: as given at upload, else the event's start (as it is now, after any PATCH)."""
+    return ref["recording_started_at"] or event["starts_at"]
+
+
+def reference_json(ref: dict, event: dict) -> dict:
     """The API's Reference. covers = the wall-clock span the recording holds, null until its duration is known."""
-    covers = None
+    start, covers = started_at(ref, event), None
     if ref["duration_s"] is not None:
-        start = datetime.fromisoformat(ref["recording_started_at"])
-        covers = {"from": ref["recording_started_at"], "to": iso(start + timedelta(seconds=ref["duration_s"]))}
-    return {"id": ref["id"], "kind": ref["kind"], "duration_s": ref["duration_s"],
-            "recording_started_at": ref["recording_started_at"], "status": ref["status"], "error": ref["error"],
-            "processing_s": ref["processing_s"], "covers": covers}
+        covers = {"from": start, "to": iso(datetime.fromisoformat(start) + timedelta(seconds=ref["duration_s"]))}
+    return {"id": ref["id"], "kind": ref["kind"], "duration_s": ref["duration_s"], "recording_started_at": start,
+            "status": ref["status"], "error": ref["error"], "processing_s": ref["processing_s"], "covers": covers}
 
 
 def event_json(conn: sqlite3.Connection, row: dict) -> dict:
-    """The API's Event, with its set list and its reference (or null). "simulated": true marks the development seed."""
+    """The API's Event, with its set list and its newest reference upload (or null). "simulated": true marks the
+    development seed."""
     sets = conn.execute("SELECT artist, song, ref_start_s, ref_end_s FROM event_sets WHERE event_id = ? "
                         "ORDER BY position", (row["id"],)).fetchall()
-    ref = _current(conn, row["id"])
+    ref = newest(conn, row["id"])
     return {"id": row["id"], "festival": row["festival"], "stage": row["stage"], "night": row["night"],
             "starts_at": row["starts_at"], "ends_at": row["ends_at"], "sets": sets,
-            "reference": reference_json(ref) if ref else None,
+            "reference": reference_json(ref, row) if ref else None,
             "simulated": bool(json.loads(row["extra"]).get("simulated"))}
 
 
@@ -259,34 +301,37 @@ def get_event(event_id: str) -> dict:
 def get_reference(event_id: str) -> dict:
     """The event's reference (GET /api/staff/events/{id}/reference); 404 when the event or its reference is missing."""
     conn = db.connect()
-    _event_row(conn, event_id)
-    ref = _current(conn, event_id)
+    event = _event_row(conn, event_id)
+    ref = newest(conn, event_id)
     if ref is None:
         raise ApiError(404, "not_found", f"event '{event_id}' has no reference recording yet")
-    return reference_json(ref)
+    return reference_json(ref, event)
 
 
 # ------------------------------------------------------------------ the catalogue fans upload into (glow/festivals.py)
 def catalogue(festival_id: str) -> list[festivals.Event]:
-    """The festival's events for festivals.pick(): each with its reference's state and the span it covers."""
+    """The festival's events for festivals.pick(): each with the state of the reference fans would use (ready while a
+    replacement is on its way; else the newest upload's state) and the span it covers."""
     conn = db.connect()
     try:
         rows = conn.execute("SELECT * FROM events WHERE festival = ? ORDER BY starts_at DESC", (festival_id,)).fetchall()
-    except sqlite3.OperationalError:          # the events table is not there (a test started without migrations)
+    except sqlite3.OperationalError as e:     # only a missing events table (a test started without migrations):
+        if "no such table" not in str(e):     # a locked or broken database is an error, not "no events"
+            raise
         return []
     festival = festivals.get(festival_id)
     out = []
     for row in rows:
-        extra, ref = json.loads(row["extra"]), _current(conn, row["id"])
-        ready = ref is not None and ref["status"] == "ready"
-        covers = reference_json(ref)["covers"] if ready else None
+        extra, ready = json.loads(row["extra"]), in_use(conn, row["id"])
+        upload = ready or newest(conn, row["id"])
+        covers = reference_json(ready, row)["covers"] if ready else None
         starts = datetime.fromisoformat(row["starts_at"])
         out.append(festivals.Event(
             id=row["id"], festival=festival_id, name=extra.get("event") or f"{festival.name} {starts.year}",
             stage=row["stage"], night=row["night"], starts_at=starts, ends_at=datetime.fromisoformat(row["ends_at"]),
-            reference=STATE.get(ref["status"], "none") if ref else "none",
+            reference=STATE.get(upload["status"], "none") if upload else "none",
             covers=(datetime.fromisoformat(covers["from"]), datetime.fromisoformat(covers["to"])) if covers else None,
-            simulated=bool(extra.get("simulated")), reference_id=ref["id"] if ready else None))
+            simulated=bool(extra.get("simulated")), reference_id=ready["id"] if ready else None))
     return out
 
 
@@ -306,8 +351,7 @@ def metadata_for(event: festivals.Event | str, out: Path | None = None) -> Path:
     row = _event_row(conn, event_id)
     ref_id = None if isinstance(event, str) else event.reference_id
     ref = (conn.execute("SELECT * FROM event_references WHERE id = ?", (ref_id,)).fetchone() if ref_id else
-           conn.execute("SELECT * FROM event_references WHERE event_id = ? AND status = 'ready' AND replaced_by IS NULL",
-                        (event_id,)).fetchone())
+           in_use(conn, event_id))
     extra = json.loads(row["extra"])
     festival = festivals.get(row["festival"])
     meta = {k: v for k, v in extra.items() if k not in ("cameras", "simulated", "_reference")}
@@ -338,7 +382,10 @@ def metadata_for(event: festivals.Event | str, out: Path | None = None) -> Path:
 
 # ------------------------------------------------------------------ uploading a reference
 def kind_of(name: str) -> str:
-    """'video' or 'audio' from the file's extension; 400 bad_type for anything else."""
+    """'video' or 'audio' from the file's extension; 400 bad_type for anything else, and for a name the disk cannot
+    take (a NUL byte, more than MAX_NAME_BYTES)."""
+    if "\x00" in name or len(Path(name).name.encode()) > MAX_NAME_BYTES:
+        raise ApiError(400, "bad_type", f"the file's name must have at most {MAX_NAME_BYTES} bytes and no NUL byte")
     suffix = Path(name).suffix.lower()
     if suffix in VIDEO_SUFFIXES and not Path(name).name.startswith("."):
         return "video"
@@ -350,12 +397,12 @@ def kind_of(name: str) -> str:
 
 def start_upload(event_id: str, name: str, recording_started_at: str | None, user_id: str) -> tuple[str, Path]:
     """A row for an upload that is starting (status uploading) and where to write its bytes. 404 for an unknown event,
-    400 bad_type, 400 bad_recording_started_at. recording_started_at defaults to the event's start."""
+    400 bad_type, 400 bad_recording_started_at. recording_started_at not given: NULL, the event's start."""
     conn = db.connect()
-    event = _event_row(conn, event_id)
+    _event_row(conn, event_id)
     file_name, kind = Path(name).name, kind_of(name)
     started = (iso(parse_time(recording_started_at, "recording_started_at", "bad_recording_started_at"))
-               if recording_started_at else event["starts_at"])
+               if recording_started_at else None)
     ref_id = _new_id("ref")
     path = REFS_DIR / event_id / ref_id / file_name
     path.parent.mkdir(parents=True)
@@ -374,9 +421,19 @@ def drop_upload(ref_id: str) -> None:
         conn.execute("DELETE FROM event_references WHERE id = ?", (ref_id,))
 
 
+def has_moving_picture(path: Path) -> bool:
+    """The file has a video stream that is not cover art (disposition attached_pic: one still image, as in an audio
+    file with its album cover). media.probe() counts cover art as video."""
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries",
+                          "stream=index:stream_disposition=attached_pic", "-of", "json", str(path)],
+                         capture_output=True, text=True)
+    streams = json.loads(out.stdout or "{}").get("streams", []) if out.returncode == 0 else []
+    return any(s.get("disposition", {}).get("attached_pic") != 1 for s in streams)
+
+
 def finish_upload(ref_id: str) -> dict:
     """The upload is on disk: 400 bad_type if GLOW cannot read it as video or audio, 400 needs_audio if it has no
-    sound. Otherwise it replaces the event's reference (status processing) and its ingest is queued."""
+    sound. Otherwise its ingest is queued (status processing); it replaces the event's reference once it is ready."""
     conn = db.connect()
     ref = conn.execute("SELECT * FROM event_references WHERE id = ?", (ref_id,)).fetchone()
     path = _abs(ref["path"])
@@ -386,14 +443,12 @@ def finish_upload(ref_id: str) -> dict:
         raise ApiError(400, "bad_type", "GLOW cannot read this file as video or audio") from None
     if info["audio"] is None:
         raise ApiError(400, "needs_audio", "the reference has no sound: SYNC finds every fan clip in it by its sound")
-    kind = "video" if info["video"] is not None and path.suffix.lower() in VIDEO_SUFFIXES else "audio"
-    with db.transaction() as conn:
-        conn.execute("UPDATE event_references SET status = 'processing', kind = ? WHERE id = ?", (kind, ref_id))
-        conn.execute("UPDATE event_references SET replaced_by = ? WHERE event_id = ? AND id != ? AND "
-                     "replaced_by IS NULL AND status != 'uploading'", (ref_id, ref["event_id"], ref_id))
-        ref = conn.execute("SELECT * FROM event_references WHERE id = ?", (ref_id,)).fetchone()
+    video = info["video"] is not None and path.suffix.lower() in VIDEO_SUFFIXES and has_moving_picture(path)
+    conn.execute("UPDATE event_references SET status = 'processing', kind = ? WHERE id = ?",
+                 ("video" if video else "audio", ref_id))
+    ref = conn.execute("SELECT * FROM event_references WHERE id = ?", (ref_id,)).fetchone()
     queue_ingest(ref_id)
-    return reference_json(ref)
+    return reference_json(ref, _event_row(conn, ref["event_id"]))
 
 
 # ------------------------------------------------------------------ the ingest
@@ -436,12 +491,13 @@ def warm_kinds() -> list[str]:
 
 
 def ingest(ref_id: str) -> dict:
-    """Process one reference once; returns its row. Sets status ready, or failed with the error's code."""
+    """Process one reference once; returns its row. Sets status ready (and, in the same transaction, the event's older
+    references replaced_by it), or failed with the error's code: then fans keep the reference they had."""
     t0 = time.perf_counter()
     conn = db.connect()
     ref = conn.execute("SELECT * FROM event_references WHERE id = ?", (ref_id,)).fetchone()
-    if ref is None or ref["status"] != "processing":
-        return ref                                # already done (queued twice), or forgotten
+    if ref is None or ref["status"] != "processing" or ref["replaced_by"] is not None:
+        return ref                                # already done (queued twice), forgotten, or replaced while queued
     done = {"status": "failed", "error": "processing_failed"}
     try:
         path = _abs(ref["path"])
@@ -467,15 +523,18 @@ def ingest(ref_id: str) -> dict:
                 refcache.get(path, kind, 0.0, info["duration"])
             else:
                 logger.warning("GLOW_REF_WARM: no cache kind %r (known: %s)", kind, ", ".join(refcache.KINDS))
-        done = {"status": "ready", "error": None, "path": media.show_path(path), "sha256": sha,
-                "duration_s": round(info["duration"], 3)}
+        done = {"status": "ready", "error": None, "sha256": sha, "duration_s": round(info["duration"], 3),
+                "path": ref["path"] if path == _abs(ref["path"]) else media.show_path(path)}   # the normalised copy
     except IngestError as e:
         done["error"] = str(e)
     except Exception:  # noqa: BLE001  any other failure: the reference is failed, the staff member can upload again
         logger.exception("reference %s: processing failed", ref_id)
     done["processing_s"] = round(time.perf_counter() - t0, 2)
-    conn.execute(f"UPDATE event_references SET {', '.join(f'{k} = :{k}' for k in done)} WHERE id = :id",
-                 {**done, "id": ref_id})
+    with db.transaction() as conn:
+        conn.execute(f"UPDATE event_references SET {', '.join(f'{k} = :{k}' for k in done)} WHERE id = :id",
+                     {**done, "id": ref_id})
+        if done["status"] == "ready":
+            _replace_older(conn, ref["event_id"])
     logger.info("reference %s of event %s: %s in %.1f s", ref_id, ref["event_id"], done.get("error") or "ready",
                 done["processing_s"])
     return conn.execute("SELECT * FROM event_references WHERE id = ?", (ref_id,)).fetchone()
@@ -490,7 +549,8 @@ def startup() -> None:
         return
     for ref in conn.execute("SELECT id FROM event_references WHERE status = 'uploading'").fetchall():
         drop_upload(ref["id"])
-    for ref in conn.execute("SELECT id FROM event_references WHERE status = 'processing'").fetchall():
+    for ref in conn.execute("SELECT id FROM event_references WHERE status = 'processing' AND replaced_by IS NULL "
+                            "ORDER BY created_at, rowid").fetchall():
         queue_ingest(ref["id"])
     seed_development()
 
@@ -517,9 +577,10 @@ def seed_development(metadata: Path | None = None) -> str | None:
             ref_id = _new_id("ref")
             conn.execute("INSERT INTO event_references (id, event_id, path, kind, recording_started_at, status, "
                          "created_at) VALUES (?, ?, ?, ?, ?, 'processing', ?)",
-                         (ref_id, SEED_EVENT["id"], reference, kind, SEED_EVENT["starts_at"], _now()))
+                         (ref_id, SEED_EVENT["id"], reference, kind, SEED_EVENT["reference_started_at"], _now()))
             logger.info("development seed: %s is the SIMULATED test event's reference", reference)
-            ingest(ref_id)
+            with _ingest_lock:                                  # one ingest at a time, the queued ones included
+                ingest(ref_id)
         return SEED_EVENT["id"]
 
 

@@ -8,6 +8,7 @@ reference is `pytest -m slow`.
 import hashlib
 import json
 import shutil
+import sqlite3
 import subprocess
 import time
 from datetime import datetime, timedelta
@@ -165,6 +166,10 @@ def test_create_list_and_update(client, staff):
     ({"stage": "x" * 121}, "at most 120 characters"),
     ({"starts_at": "2027-07-08 20:00"}, "with its time zone"),
     ({"starts_at": "tomorrow"}, "ISO 8601"),
+    ({"starts_at": "9999-12-31T23:00:00-05:00"}, "between 2020 and"),     # review of PR #37, finding 6: was a 500
+    ({"starts_at": "0001-01-01T00:00:00+14:00"}, "between 2020 and"),     # (OverflowError)
+    ({"starts_at": "1900-01-01T00:00:00Z"}, "between 2020 and"),
+    ({"ends_at": "2099-01-01T00:00:00Z"}, "between 2020 and"),
     ({"ends_at": EVENT["starts_at"]}, "ends_at must be after starts_at"),
     ({"ends_at": "2027-07-08T19:00:00+03:00"}, "ends_at must be after starts_at"),
     ({"sets": {"artist": "Yeat"}}, "sets must be a list"),
@@ -202,6 +207,19 @@ def test_event_overlap(client, staff):
     r = client.patch(f"/api/staff/events/{first['id']}", json={"ends_at": "2027-07-09T05:00:00+03:00"})
     assert error(r) == (409, "event_overlap")
     assert error(client.patch("/api/staff/events/ev_missing", json={"night": "x"})) == (404, "not_found")
+
+
+def test_a_set_list_of_500_songs_fits(client, staff):
+    """Review of PR #37, finding 13: the 16 KB body of auth_api.json_object held about 180 songs."""
+    name = "Ștefan Bănică ș.a. " * 6                                                     # 114 characters, escaped in JSON
+    sets = [{"artist": name, "song": name, "ref_start_s": i * 60, "ref_end_s": i * 60 + 59} for i in range(500)]
+    r = create(client, sets=sets)
+    assert r.status_code == 201, r.json()
+    assert len(r.json()["sets"]) == 500 and r.json()["sets"][499]["ref_end_s"] == 29999
+    huge = [{"artist": "x" * 120, "song": "y" * 120, "ref_start_s": 0, "ref_end_s": 1}] * 5000   # about 1.3 MB
+    assert error(client.patch(f"/api/staff/events/{r.json()['id']}", json={"sets": huge})) == (413, "too_large")
+    assert error(client.post("/api/staff/events", content=b"{}", headers={"content-type": "text/plain"})) == \
+        (400, "invalid_request")
 
 
 # --------------------------------------------------------------- uploading a reference
@@ -242,6 +260,20 @@ def test_recording_start_defaults_to_the_events_start_and_audio_files_are_kind_a
     assert meta["cameras"] == [] and meta["reference_audio"] == rows("event_references")[0]["path"]
 
 
+def test_an_audio_file_with_cover_art_is_kind_audio(client, staff, tmp_path):
+    """Review of PR #37, finding 12: the album cover of an .mp4 with sound only is no stage camera."""
+    event = create(client).json()
+    cover = make_media(tmp_path / "cover.png", "color=c=red:s=64x64:d=1", extra=("-frames:v", "1"))
+    song = tmp_path / "desk.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=2:r=48000", "-i", str(cover),
+                    "-map", "0:a", "-map", "1:v", "-c:a", "aac", "-c:v", "png", "-disposition:v:0", "attached_pic",
+                    str(song)], check=True)
+    assert media.probe(str(song))["video"] is not None                                   # what probe() alone says
+    assert upload(client, event["id"], song).json()["reference"]["kind"] == "audio"
+    assert wait_done(client, event["id"])["status"] == "ready"
+    assert json.loads(events.metadata_for(event["id"]).read_text())["cameras"] == []
+
+
 def test_upload_refusals_leave_nothing(client, staff, tmp_path, monkeypatch):
     event = create(client).json()
     clip = video_with_sound(tmp_path / "cam.mp4")
@@ -253,6 +285,13 @@ def test_upload_refusals_leave_nothing(client, staff, tmp_path, monkeypatch):
         (upload(client, event["id"], clip, name="cam.mkv"), (400, "bad_type")),
         (upload(client, event["id"], tmp_path / "cam.mp4", name="cam.mp4", recording_started_at="9 pm"),
          (400, "bad_recording_started_at")),
+        # review of PR #37: finding 6 (a time past Python's last date) and finding 7 (names the disk refuses) were 500s
+        (upload(client, event["id"], clip, recording_started_at="9999-12-31T23:00:00-05:00"),
+         (400, "bad_recording_started_at")),
+        (upload(client, event["id"], clip, recording_started_at="2019-12-31T23:00:00Z"), (400, "bad_recording_started_at")),
+        (upload(client, event["id"], clip, name="a\x00b.mp4"), (400, "bad_type")),
+        (upload(client, event["id"], clip, name="x" * 300 + ".mp4"), (400, "bad_type")),
+        (upload(client, event["id"], clip, name="ș" * 99 + ".mp4"), (400, "bad_type")),     # 202 bytes in UTF-8
         (client.post(f"/api/staff/events/{event['id']}/reference", params={"name": "cam.mp4"}, content=b""),
          (400, "empty_upload")),
         (upload(client, event["id"], silent), (400, "needs_audio")),
@@ -304,14 +343,25 @@ def test_sound_that_starts_late_gets_a_normalised_copy(client, staff, tmp_path):
     assert abs(click(fixed) - click(late)) < 0.002 and abs(click(fixed) - 0.3) < 0.03  # still at 1.5 s of the file
 
 
+def fans_reference() -> list[tuple[str, str | None]]:
+    """What fans upload into (glow/festivals.py): each event's reference state and the reference used."""
+    return [(e.reference, e.reference_id) for e in festivals.events_for("beachplease")]
+
+
+def replaced_by() -> dict[str, str | None]:
+    return {r["id"]: r["replaced_by"] for r in rows("event_references")}
+
+
 def test_a_new_upload_replaces_the_reference(client, staff, tmp_path):
     event = create(client).json()
     first = upload(client, event["id"], video_with_sound(tmp_path / "wrong.mp4")).json()["reference"]
     wait_done(client, event["id"])
     [old_event] = festivals.events_for("beachplease")
-    second = upload(client, event["id"], video_with_sound(tmp_path / "right.mp4", seconds=5)).json()["reference"]
-    assert client.get(f"/api/staff/events/{event['id']}/reference").json()["id"] == second["id"]
-    assert [e.reference for e in festivals.events_for("beachplease")] in (["processing"], ["ready"])
+    with events._ingest_lock:                       # the new upload's ingest waits: it is processing
+        second = upload(client, event["id"], video_with_sound(tmp_path / "right.mp4", seconds=5)).json()["reference"]
+        assert client.get(f"/api/staff/events/{event['id']}/reference").json() == second     # staff: the newest upload
+        assert fans_reference() == [("ready", first["id"])]                                  # fans: the old one, still
+        assert replaced_by() == {first["id"]: None, second["id"]: None}
     assert wait_done(client, event["id"])["id"] == second["id"]
     by_id = {r["id"]: r for r in rows("event_references")}
     assert (by_id[first["id"]]["replaced_by"], by_id[second["id"]]["replaced_by"]) == (second["id"], None)
@@ -335,6 +385,83 @@ def test_a_refused_replacement_keeps_the_old_reference(client, staff, tmp_path):
     assert [e.reference_id for e in festivals.events_for("beachplease")] == [ready["id"]]
 
 
+def test_fans_keep_the_reference_while_a_replacement_uploads(client, staff, tmp_path):
+    """Review of PR #37, finding 2: a 10 GB replacement takes minutes to arrive; fan uploads go on meanwhile."""
+    event = create(client).json()
+    upload(client, event["id"], video_with_sound(tmp_path / "cam.mp4"))
+    ready = wait_done(client, event["id"])
+    [stored] = rows("event_references")
+    ref_id, _ = events.start_upload(event["id"], "next.mp4", None, staff["id"])          # its bytes still arriving
+    assert client.get(f"/api/staff/events/{event['id']}/reference").json()["status"] == "uploading"
+    assert fans_reference() == [("ready", ready["id"])]
+    assert festivals.resolve("beachplease").event.reference_id == ready["id"]
+    assert json.loads(events.metadata_for(event["id"]).read_text())["reference_audio"] == stored["path"]
+    events.drop_upload(ref_id)                                                            # it broke off
+    assert client.get(f"/api/staff/events/{event['id']}/reference").json() == ready
+
+
+def test_a_replacement_that_fails_leaves_fans_the_old_reference(client, staff, tmp_path):
+    """Review of PR #37, finding 3: the old reference is replaced only when the new one is ready."""
+    event = create(client).json()
+    upload(client, event["id"], video_with_sound(tmp_path / "cam.mp4"))
+    first = wait_done(client, event["id"])
+    mute = make_media(tmp_path / "mute.mp4", "testsrc=d=2:s=64x64:r=10", "anullsrc=r=48000:cl=mono",
+                      extra=("-t", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"))
+    assert upload(client, event["id"], mute).status_code == 202                         # a sound track of silence
+    failed = wait_done(client, event["id"])
+    assert (failed["status"], failed["error"]) == ("failed", "needs_audio")             # staff see what went wrong
+    assert fans_reference() == [("ready", first["id"])]                                 # fans keep the old one
+    assert festivals.resolve("beachplease", datetime.fromisoformat("2027-07-08T20:01:00+03:00")).event.reference_id \
+        == first["id"]
+    assert replaced_by() == {first["id"]: None, failed["id"]: None}
+    third = upload(client, event["id"], video_with_sound(tmp_path / "good.mp4")).json()["reference"]
+    assert wait_done(client, event["id"])["status"] == "ready"
+    assert replaced_by() == {first["id"]: third["id"], failed["id"]: third["id"], third["id"]: None}
+    assert fans_reference() == [("ready", third["id"])]
+
+
+def test_an_older_upload_ready_last_does_not_replace_a_newer_one(client, staff, tmp_path, monkeypatch):
+    """Two replacements in flight: the newest upload is the reference, whichever ingest ends first; an ingest whose
+    row was replaced while it waited is never run (review of PR #37, finding 8)."""
+    event = create(client).json()
+    older, older_path = events.start_upload(event["id"], "older.mp4", None, staff["id"])
+    shutil.copy(video_with_sound(tmp_path / "older.mp4"), older_path)
+    newer, newer_path = events.start_upload(event["id"], "newer.mp4", None, staff["id"])
+    shutil.copy(video_with_sound(tmp_path / "newer.mp4", seconds=4), newer_path)
+    db.connect().execute("UPDATE event_references SET status = 'processing'")
+    assert events.ingest(newer)["status"] == "ready"
+    assert replaced_by() == {older: newer, newer: None}                                  # replaced before its ingest
+    assert events.ingest(older)["processing_s"] is None                                  # ...which is never run
+    assert fans_reference() == [("ready", newer)]
+    queued = []
+    monkeypatch.setattr(events, "queue_ingest", queued.append)
+    events.startup()
+    assert queued == []                                                                  # nor queued again at startup
+
+
+def test_a_recording_start_not_given_moves_with_the_event(client, staff, tmp_path):
+    """Review of PR #37, finding 4: the event was created at 20:00Z (+03:00 forgotten), its reference uploaded without
+    a start, then the event was corrected: the recording's span moves with it. A start that was given stays."""
+    event = create(client, starts_at="2027-07-08T20:00:00Z", ends_at="2027-07-09T04:00:00Z").json()
+    upload(client, event["id"], video_with_sound(tmp_path / "cam.mp4"))
+    assert wait_done(client, event["id"])["covers"]["from"] == "2027-07-08T20:00:00Z"
+    fixed = client.patch(f"/api/staff/events/{event['id']}", json={"starts_at": "2027-07-08T20:00:00+03:00",
+                                                                    "ends_at": "2027-07-09T04:00:00+03:00"}).json()
+    ref = fixed["reference"]
+    assert (ref["recording_started_at"], ref["covers"]["from"]) == ("2027-07-08T17:00:00Z", "2027-07-08T17:00:00Z")
+    assert client.get(f"/api/staff/events/{event['id']}/reference").json() == ref
+    [e] = festivals.events_for("beachplease")
+    assert e.covers[0] == datetime.fromisoformat("2027-07-08T17:00:00Z")
+    assert festivals.resolve("beachplease", datetime.fromisoformat("2027-07-08T20:00:01+03:00")).event.id == event["id"]
+    assert rows("event_references")[0]["recording_started_at"] is None
+
+    other = create(client, stage="Beach Stage").json()
+    upload(client, other["id"], tmp_path / "cam.mp4", recording_started_at="2027-07-08T22:00:00+03:00")
+    wait_done(client, other["id"])
+    moved = client.patch(f"/api/staff/events/{other['id']}", json={"starts_at": "2027-07-08T18:00:00+03:00"}).json()
+    assert moved["reference"]["recording_started_at"] == "2027-07-08T19:00:00Z"
+
+
 def test_startup_forgets_broken_uploads_and_finishes_ingests(client, staff, tmp_path):
     event = create(client).json()
     ref_id, path = events.start_upload(event["id"], "cut.mp4", None, staff["id"])       # a server stopped mid-upload
@@ -347,6 +474,16 @@ def test_startup_forgets_broken_uploads_and_finishes_ingests(client, staff, tmp_
     assert not path.parent.exists()
     assert wait_done(client, event["id"])["id"] == queued
     assert [r["id"] for r in rows("event_references")] == [queued]
+
+
+def test_a_database_error_is_not_no_events(monkeypatch):
+    """Review of PR #37, finding 11: only a missing events table means "no events"; a locked database is an error."""
+    class Locked:
+        def execute(self, *args):
+            raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(events.db, "connect", Locked)
+    with pytest.raises(sqlite3.OperationalError):
+        events.catalogue("beachplease")
 
 
 # --------------------------------------------------------------- the agents' metadata
@@ -371,22 +508,72 @@ def test_metadata_of_a_staff_event(client, staff, tmp_path):
     assert SYNC.locate(8000.0, 5.0, meta)["artist"] == "Bucovina"
 
 
-def test_metadata_of_the_seed_event_is_footage_metadata_json(client, monkeypatch, tmp_path):
-    """The seed event's metadata is exactly footage/metadata.json (the reference's size stands in for a probe here:
-    the footage test below does it with the real stage_cam.mp4)."""
+@pytest.fixture
+def seed_stand_in(tmp_path, monkeypatch) -> Path:
+    """A 26 s, 1280x720 stand-in for footage/official/stage_cam.mp4 where the development seed looks for it (events.ROOT
+    points at this test's folder), and development mode: the seed's real ingest runs without the test footage."""
+    cam = tmp_path / "repo" / "footage" / "official" / "stage_cam.mp4"
+    cam.parent.mkdir(parents=True)
+    make_media(cam, "testsrc=d=26:s=1280x720:r=5", "sine=f=440:d=26:r=48000",
+               extra=("-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac"))
+    monkeypatch.setattr(events, "ROOT", tmp_path / "repo")
     monkeypatch.delenv("GLOW_ENV")
+    return cam
+
+
+# the web app's example clips, filmed on 10 July (local time): fan_01, fan_02, fan_03..06 (web/src/e/screens/Upload.tsx)
+UPLOAD_TSX_TIMES = ["00:41", "00:42", "00:44"]
+
+
+def test_the_seed_reference_covers_the_web_apps_example_clips(seed_stand_in, tmp_path, monkeypatch):
+    """Review of PR #37, finding 1: with its 26 s reference ingested for real, the seed event takes an upload filmed
+    at fan_01's time (it covered only 20:00:00 to 20:00:26 local time before, so that was 409)."""
+    monkeypatch.setattr(api, "RUNS_DIR", tmp_path / "web")
+    queued = []
+    monkeypatch.setattr(api, "queue", queued.append)
+    with TestClient(api.app) as c:                        # the startup imports the seed and ingests its reference
+        sign_up_fan(c)
+        clip = video_with_sound(tmp_path / "clip.mp4", seconds=1)
+        r = c.post("/api/runs", params={"name": "clip.mp4", "festival": "beachplease",
+                                        "recorded_at": "2026-07-10T00:41:00+03:00"}, content=clip.read_bytes())
+        assert r.status_code == 201, r.json()
+        assert (r.json()["event"]["id"], r.json()["event"]["simulated"], len(queued)) == (events.SEED_EVENT["id"], True, 1)
+    [ref] = rows("event_references")
+    assert (ref["status"], ref["path"], ref["recording_started_at"]) == ("ready", "footage/official/stage_cam.mp4",
+                                                                         "2026-07-09T21:40:59Z")
+    [e] = festivals.events_for("beachplease")
+    for hhmm in UPLOAD_TSX_TIMES:
+        at = datetime.fromisoformat(f"2026-07-10T{hhmm}:00+03:00")
+        assert e.usable_at(at) and festivals.resolve("beachplease", at).event == e, hhmm
+
+
+def test_metadata_of_the_seed_event_is_footage_metadata_json(seed_stand_in, client):
+    """The seed event's metadata is exactly footage/metadata.json, its reference (the stand-in) ingested for real."""
     original = json.loads(events.SEED_METADATA.read_text())
     assert events.seed_development() == events.SEED_EVENT["id"]
-    if not rows("event_references"):                                # no footage here: the reference stands in
-        db.connect().execute("INSERT INTO event_references (id, event_id, path, kind, recording_started_at, status, "
-                             "created_at) VALUES ('ref_seed', ?, ?, 'video', ?, 'ready', ?)",
-                             (events.SEED_EVENT["id"], original["reference_audio"], events.SEED_EVENT["starts_at"],
-                              events.SEED_EVENT["starts_at"]))
-    real_probe = media.probe
-    monkeypatch.setattr(events.media, "probe", lambda p: {"video": {"width": 1280, "height": 720}}
-                        if p.endswith("stage_cam.mp4") else real_probe(p))
     [e] = festivals.events_for("beachplease")
+    assert (e.reference, e.covers[0]) == ("ready", datetime.fromisoformat("2026-07-09T21:40:59Z"))
+    assert abs((e.covers[1] - e.covers[0]).total_seconds() - 26) <= 1
     assert json.loads(festivals.metadata_for(e).read_text()) == original
+
+
+def test_the_seed_survives_restarts_of_the_api(seed_stand_in):
+    for _ in range(3):
+        with TestClient(api.app) as c:
+            assert [e["reference"] for e in c.get("/api/festivals").json()["festivals"][0]["events"]] == ["ready"]
+    assert [r["id"] for r in rows("events")] == [events.SEED_EVENT["id"]]
+    assert [r["status"] for r in rows("event_references")] == ["ready"]
+
+
+def test_the_seed_ingests_while_holding_the_ingest_lock(client, seed_stand_in, monkeypatch):
+    """Review of PR #37, finding 8: the seed's ingest waits for the ones startup() queued (one ingest at a time)."""
+    held = []
+    real = events.ingest
+    monkeypatch.setattr(events, "ingest", lambda ref_id: held.append(events._ingest_lock.locked()) or real(ref_id))
+    assert events._ingest_lock.acquire(timeout=30)          # no other test's ingest holds it: only the seed can
+    events._ingest_lock.release()
+    events.seed_development()
+    assert held == [True] and [r["status"] for r in rows("event_references")] == ["ready"]
 
 
 def test_a_clip_keeps_its_events_metadata(tmp_path):
