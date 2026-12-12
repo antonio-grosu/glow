@@ -176,7 +176,8 @@ def insights(rows: list[dict], source: str, festival: str | None = None, min_n: 
     """Median views and shares per kind of edit (the contract of GET /api/staff/insights/edits).
 
     vs_overall = the group's median views / the median views of all clips, both as shown, to 2 decimals (half up).
-    headline = the group with the largest vs_overall among those with n >= min_n (the first one on a tie), or None.
+    headline = the group with the largest vs_overall among those with n >= min_n, and only if it is above 1 (it beats
+    the average clip); otherwise None. On a tie, the first in panel order wins (DIMENSIONS: dimension, then group).
     Groups without clips are left out; no clips at all gives overall None, no dimensions and no headline.
     Every row's `simulated` flag must match the source (ValueError otherwise): simulated stats never count as real."""
     if source not in SOURCES:
@@ -210,7 +211,7 @@ def insights(rows: list[dict], source: str, festival: str | None = None, min_n: 
 
     for d in out["dimensions"]:
         for g in d["groups"]:
-            if g["low_sample"] or g["vs_overall"] is None:
+            if g["low_sample"] or g["vs_overall"] is None or g["vs_overall"] <= 1:
                 continue
             if out["headline"] is None or g["vs_overall"] > out["headline"]["vs_overall"]:
                 out["headline"] = {"dimension": d["key"], "value": g["value"], "vs_overall": g["vs_overall"]}

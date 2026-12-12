@@ -219,6 +219,32 @@ def test_headline_is_the_largest_ratio_with_enough_clips(fixed_rows):
     assert echo.insights(fixed_rows, "simulated", min_n=11)["headline"] is None   # every group too small
 
 
+def rows_of(*groups: tuple[str, float, int, int]) -> list[dict]:
+    """(hook_type, cut_len_s, views, how many clips): everything else the same for every clip."""
+    return [echo.insight_row({"hook_type": hook, "duration_bucket": "≤15 s", "cut_len_bucket": echo.cut_len_bucket(cut),
+                              "official_bucket": "0%", "slow_motion": False}, views, views // 10, "beachplease",
+                             simulated=True)
+            for hook, cut, views, n in groups for _ in range(n)]
+
+
+def test_no_headline_when_nothing_beats_the_average():
+    """5 screams at 10 views, 4 singing at 1000: overall median 10. The screams are x1.0, singing is too small."""
+    out = echo.insights(rows_of(("scream", 1.5, 10, 5), ("singing", 1.5, 1000, 4)), "simulated")
+    hooks = groups(out, "hook_type")
+    assert (hooks["scream"]["vs_overall"], hooks["singing"]["low_sample"]) == (1.0, True)
+    assert out["headline"] is None
+
+
+def test_a_tie_goes_to_the_first_in_panel_order():
+    # across dimensions: the same 5 clips are scream_drop (hook_type) and 1-2 s (cut_len_bucket), both x1.33
+    out = echo.insights(rows_of(("scream_drop", 1.5, 200, 5), ("none", 3.0, 100, 5)), "simulated")
+    assert groups(out, "hook_type")["scream_drop"]["vs_overall"] == groups(out, "cut_len_bucket")["1–2 s"]["vs_overall"] == 1.33
+    assert out["headline"] == {"dimension": "hook_type", "value": "scream_drop", "vs_overall": 1.33}
+    # inside one dimension: scream and singing both x30 (overall median 10), scream comes first in the panel
+    out = echo.insights(rows_of(("singing", 1.5, 300, 5), ("scream", 1.5, 300, 5), ("none", 1.5, 10, 11)), "simulated")
+    assert out["headline"] == {"dimension": "hook_type", "value": "scream", "vs_overall": 30.0}
+
+
 def test_dimensions_keys_and_labels_match_the_staff_panel(fixed_rows):
     out = echo.insights(fixed_rows, "simulated")
     assert [(d["key"], d["label"]) for d in out["dimensions"]] == [
