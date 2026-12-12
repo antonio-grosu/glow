@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { startRun } from './backend';
-import { acceptsUploads, checkClipFile, checkRecordedAt, fileTime, MAX_CLIP_BYTES, readyEventAt, type FestivalEventSummary, type FestivalOption } from './festivals';
+import { acceptsUploads, checkClipFile, checkRecordedAt, fanTime, fileTime, MAX_CLIP_BYTES, noReferenceFor, readyEventAt, type FestivalEventSummary, type FestivalOption } from './festivals';
 import { uploadFile } from './upload';
 
 vi.mock('./upload', () => ({ uploadFile: vi.fn().mockResolvedValue({ id: 'run_1', event: null, recorded_at: null, recorded_at_source: null }) }));
@@ -59,5 +59,21 @@ describe('startRun', () => {
   it('leaves the time out when there is none', async () => {
     await startRun({ file, festival: 'beachplease', recordedAt: null }, vi.fn());
     expect(vi.mocked(uploadFile).mock.calls[0][0]).toBe('/api/runs?name=IMG+0001.mov&festival=beachplease');
+  });
+});
+
+describe('a time from the file is only a hint', () => {
+  const ready = event('ready', '2026-07-10T18:00:00Z', '2026-07-11T00:00:00Z');
+  const picked = '2026-07-11T11:10:00.000Z';
+  it('is not sent and does not block, even when it matches no event', () => {
+    expect(fanTime(picked, true)).toBeNull();
+    expect(noReferenceFor(festival([ready]), fanTime(picked, true))).toBe(false);
+  });
+  it('the fan\'s own time still blocks outside every event, and passes inside one', () => {
+    expect(noReferenceFor(festival([ready]), fanTime(picked, false))).toBe(true);
+    expect(noReferenceFor(festival([ready]), fanTime('2026-07-10T21:41:00.000Z', false))).toBe(false);
+  });
+  it('without a ready reference nothing goes up, whatever the time', () => {
+    expect(noReferenceFor(festival([event('processing', ready.starts_at, ready.ends_at)]), null)).toBe(true);
   });
 });
