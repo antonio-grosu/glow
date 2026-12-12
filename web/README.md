@@ -16,10 +16,7 @@ npm run dev     # http://127.0.0.1:5173
 - `tools/shoot.py` — headless screenshots for quick layout checks (final checks in real Chrome:
   headless Chromium is unreliable with WebGL video textures).
 
-Design concepts, one per branch: `design/a-planet`, `design/b-sea-of-lights`, `design/c-the-cut`,
-`design/d-exploded-edit`, `design/e-universe`. Screens in every concept: login, my clips, upload, studio (agents at work) and before/after.
-
-**Chosen direction: `design/ae-universe-studio`** — the platform from E (festival universe: login, my clips, upload,
+**UI direction: `design/ae-universe-studio`** — the platform from E (festival universe: login, my clips, upload,
 result) with the editing moment from A: "GLOW it" flies the camera into the GLOW star, which becomes A's living
 planet (`src/e/core/`), the clip dissolves into it, the agent-moons work, and the edit comes back out into the
 result's "after" phone.
