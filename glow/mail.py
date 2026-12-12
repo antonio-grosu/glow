@@ -26,7 +26,8 @@ from typing import Mapping, Protocol
 
 from glow.auth import mask_email
 
-logger = logging.getLogger("glow.mail")
+# uvicorn shows only its own loggers; as a child of "uvicorn.error" these lines appear in the server's output
+logger = logging.getLogger("uvicorn.error").getChild("glow.mail")
 
 STARTTLS_PORT = 587       # starts in plain text, then switches to TLS before logging in
 IMPLICIT_TLS_PORT = 465   # TLS from the first byte

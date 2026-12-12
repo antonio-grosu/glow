@@ -210,7 +210,7 @@ def test_after_one_failure_the_email_is_sent_once_more(caplog):
     assert mail.send_with_retry(provider, TO, SUBJECT, TEXT) is True
     assert provider.attempts == 2 and len(provider.sent) == 1
     [record] = caplog.records
-    assert record.levelname == "WARNING" and record.name == "glow.mail"
+    assert record.levelname == "WARNING" and record.name == mail.logger.name
 
 
 def test_after_two_failures_it_gives_up_without_raising(caplog):
