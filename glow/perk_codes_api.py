@@ -12,7 +12,8 @@ Staff only: a fan gets 403. Codes are case-insensitive, and spaces and dashes ar
 counts as one check, even one with a malformed code: at most 30 a minute per staff member (table perk_code_checks,
 kept for one minute), so codes cannot be guessed by trying. A redeem runs inside BEGIN IMMEDIATE, so of two redeems
 of one code at the same moment exactly one succeeds and the other gets 409 already_used. `used_by` is a display name,
-never an email address. Logs name the staff member by id and never write the code.
+never an email address. The redeem's log line names the perk and the staff member's id, not the code (the server's
+access log does show the path).
 """
 from __future__ import annotations
 
