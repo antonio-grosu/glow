@@ -28,6 +28,7 @@ class Worker:
         self._last_lane: str | None = None
         self._changed = threading.Condition()
         self._thread: threading.Thread | None = None
+        self._stopping = False
 
     def submit(self, job: str) -> None:
         """Queue a job; the worker thread starts on the first one."""
@@ -48,6 +49,14 @@ class Worker:
         with self._changed:
             return self._changed.wait_for(lambda: not self._waiting and self._running is None, timeout_s)
 
+    def stop(self, timeout_s: float = 10) -> None:
+        """End the worker thread once the job it is running is done; jobs still waiting are not started (the tests)."""
+        with self._changed:
+            self._stopping = True
+            self._changed.notify_all()
+        if self._thread is not None:
+            self._thread.join(timeout_s)
+
     def _priority(self, jobs: list[str]) -> set[str]:
         try:
             return self._with_priority(jobs)
@@ -55,10 +64,12 @@ class Worker:
             logger.exception("could not read the priority lane: every queued clip counts as normal")
             return set()
 
-    def _next(self) -> str:
-        """Wait for a job, then take the one perks.next_job() picks from the two lanes."""
+    def _next(self) -> str | None:
+        """Wait for a job, then take the one perks.next_job() picks from the two lanes; None once stopped."""
         with self._changed:
-            self._changed.wait_for(lambda: self._waiting)
+            self._changed.wait_for(lambda: self._waiting or self._stopping)
+            if self._stopping:
+                return None
             jobs = list(self._waiting)
         fast = self._priority(jobs)          # the database is read outside the lock: submit() never waits for it
         with self._changed:
@@ -72,8 +83,7 @@ class Worker:
         return job
 
     def _loop(self) -> None:
-        while True:
-            job = self._next()
+        while (job := self._next()) is not None:
             try:
                 self._run(job)
             except Exception:

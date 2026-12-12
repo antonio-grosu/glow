@@ -330,7 +330,9 @@ def lanes(db, monkeypatch):
     monkeypatch.setattr(api, "process", process)
     worker = Worker(run=lambda clip_id: api.run_job(clip_id), with_priority=perks.with_priority)
     monkeypatch.setattr(api, "worker", worker)
-    return SimpleNamespace(started=started, holding=holding, release=release, worker=worker)
+    yield SimpleNamespace(started=started, holding=holding, release=release, worker=worker)
+    release.set()
+    worker.stop()
 
 
 def test_the_real_queue_starts_priority_first_but_every_second_clip_is_normal(db, lanes):
@@ -380,6 +382,8 @@ def test_the_worker_survives_a_failing_job_and_a_failing_priority_check(monkeypa
         worker.submit(job)
     assert worker.wait_idle(10)
     assert started == ["a", "b", "c"] and worker.waiting() == []
+    worker.stop()
+    assert not worker._thread.is_alive()
 
 
 # --- GET /api/me/perks and the badges in GET /api/me ----------------------------------------------------------------
