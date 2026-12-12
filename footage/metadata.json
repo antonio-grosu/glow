@@ -2,6 +2,7 @@
   "_note": "SIMULATED: synthetic concert rendered by web/tools/footage; placeholder until we film our mini-event.",
   "event": "Beach, Please! 2026 (test mini-event)",
   "festival": "Beach, Please!",
+  "festival_id": "beachplease",
   "place": "Costinești",
   "master_timeline": "seconds from the start of the official recording (the stage feed); every source is placed on it",
   "sets": [

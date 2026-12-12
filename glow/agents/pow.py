@@ -290,7 +290,8 @@ def build_edl(clip: Path, sync: dict, sent: dict, metadata: dict, window: tuple[
     edl = {"version": 1, "output": dict(OUTPUT), "sources": sources,
            "audio": {"source": fan_key, "loudness_lufs": LOUDNESS_LUFS}, "segments": segments, "overlays": []}
     duration = E.compute_metrics(E.parse(edl))["duration_s"]
-    festival = "nibiru" if "nibiru" in metadata.get("event", "").lower() else "beachplease"
+    from glow.festivals import logo     # the festival's family (Beach, Please! or NIBIRU), not a guess from the name
+    festival = logo(metadata.get("festival_id"), metadata.get("event", ""))
     edl["overlays"] = [{"type": "logo", "festival": festival, "start_s": 0, "end_s": duration}]
     if sent.get("near_stem") and sent.get("mix_plan"):
         edl = E.apply_mix_plan(edl, sent)
@@ -434,7 +435,7 @@ def run(clip_path: str | Path, sync: dict | None = None, sent: dict | None = Non
     if sync.get("status") == "ok":
         ref = ROOT / sync["reference"]
         off = sync["ref_offset_s"]               # clip t=0 inside the reference: reference time - off = clip time
-        music = {**music_map(ref, off, off + duration, offset_s=-off), "heard_from": sync["reference"]}
+        music = {**music_map(ref, off, off + duration, offset_s=-off, cached=True), "heard_from": sync["reference"]}
     else:
         music = {**music_map(clip, 0.0, duration, with_drops=False), "heard_from": show_path(clip) + " (SYNC not ok)"}
     t1 = time.perf_counter()
