@@ -7,6 +7,7 @@ import { ApiError, apiFetch, getJson, RETURN_ROUTE_KEY } from './api';
 import { USER } from './data';
 import { isPublic, parse, type Route } from './router';
 import { setState } from './store';
+import { mustAcceptTerms } from './terms';
 
 /** `terms` (BE-20): the current version and the newest one this user accepted. The demo user has none. */
 export interface UserTerms { current_version: string; accepted_version: string | null }
@@ -89,10 +90,12 @@ export function canOpen(role: User['role'], route: Route): boolean {
 }
 
 /** The screen App shows: 'boot' until the session is known; for a signed-out visitor the route if it is public, else
- * sign-in; for a signed-in user the route if their role may open it, else 'boot' while redirectFor moves them on. */
+ * sign-in; for a fan who has not accepted the current terms, the terms before anything else (US-17); for a signed-in
+ * user the route if their role may open it, else 'boot' while redirectFor moves them on. */
 export function screenFor(user: User | null, authChecked: boolean, route: Route): Route['name'] | 'boot' {
   if (!authChecked) return 'boot';
   if (!user) return isPublic(route) ? route.name : 'login';
+  if (mustAcceptTerms(user)) return 'terms';
   return canOpen(user.role, route) ? route.name : 'boot';
 }
 
