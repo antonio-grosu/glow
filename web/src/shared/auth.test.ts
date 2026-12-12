@@ -78,6 +78,13 @@ describe('restoreSession', () => {
     expect(getState()).toMatchObject({ user: fan, authChecked: true, demo: false });
   });
 
+  it('keeps the badges that /api/me sends next to the user (BE-09)', async () => {
+    const badges = [{ perk_id: 'bp-badge', title: 'Creator Beach, Please! 2027' }];
+    fetchMock.mockResolvedValue(json(200, { user: fan, badges }));
+    await restoreSession();
+    expect(getState().user).toEqual({ ...fan, badges });
+  });
+
   it('leaves the user signed out on 401 and remembers the route', async () => {
     location.hash = '#/upload';
     fetchMock.mockResolvedValue(json(401, { detail: 'sign in first', code: 'not_signed_in' }));

@@ -21,7 +21,7 @@ const CATALOGUE: Entry[] = [
   { id: 'bp-earlybird', kind: 'festival', effect: null, rule: { type: 'views_at_least', views: 50000 }, title: 'Cod early-bird pentru ediția următoare', description: 'Acces la biletele early-bird pentru ediția următoare a festivalului. Folosești codul când îți cumperi biletul.' },
 ];
 
-const CODES: Record<string, string> = { 'bp-charge': 'Q7MZ-K29D', 'bp-fastlane': 'XN4P-8W2R' };
+const CODES: Record<string, string> = { 'bp-charge': 'Q7MZK29D', 'bp-fastlane': 'XN4P8W2R' };
 const SEEDED_USED = { 'bp-fastlane': { used_at: '2027-07-10T19:05:00Z', unlocked_at: '2027-07-09T23:30:00Z', from_clip_id: 'fan_02_20261212-185600_6a7b8c' } };
 
 function myPerks(): MyPerks {
