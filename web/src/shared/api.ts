@@ -29,14 +29,17 @@ function sendToSignIn() {
   go('/login');
 }
 
-const mocksOn = () => import.meta.env.VITE_API_MOCKS === '1';
+export const mocksOn = () => import.meta.env.VITE_API_MOCKS === '1';
 
-export async function apiFetch(url: string, init: RequestInit = {}): Promise<Response> {
-  const mocked = mocksOn() ? await answerFromMocks(url, init) : null;
-  const response = mocked ?? await fetch(url, { ...init, credentials: 'same-origin' });
+export async function checked(response: Response, url: string): Promise<Response> {
   if (response.status === 401) sendToSignIn();
   if (!response.ok) throw await failure(response, url);
   return response;
+}
+
+export async function apiFetch(url: string, init: RequestInit = {}): Promise<Response> {
+  const mocked = mocksOn() ? await answerFromMocks(url, init) : null;
+  return checked(mocked ?? await fetch(url, { ...init, credentials: 'same-origin' }), url);
 }
 
 export async function getJson<T>(url: string): Promise<T> {
