@@ -16,7 +16,10 @@ services:
       NUMBA_CACHE_DIR: /app/runs/cache/numba
     # Files the container writes (runs/, renders) belong to you, not to root. UID/GID default to 1000.
     user: "${UID:-1000}:${GID:-1000}"
-    # Only reachable from this laptop.
+    # Only reachable from this machine (on the server: through its reverse proxy).
     ports:
       - "127.0.0.1:8000:8000"
-    command: uvicorn glow.api:app --host 0.0.0.0 --port 8000 --reload --reload-dir glow
+    # --forwarded-allow-ips="*": requests reach the container from Docker's gateway, so uvicorn takes the client's IP
+    # from X-Forwarded-For (the login limits count per IP). Trusting every forwarder is safe only because the port is
+    # published on 127.0.0.1; the host's reverse proxy must overwrite X-Forwarded-For, not append to it (README.md).
+    command: uvicorn glow.api:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips="*" --reload --reload-dir glow
