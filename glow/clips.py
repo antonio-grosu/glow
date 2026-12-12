@@ -11,9 +11,11 @@ functions are called from worker threads, never from async code.
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 
 from glow import auth, db
+from glow.agents import echo
 from glow.errors import ApiError
 
 MAX_IN_PROGRESS = 3
@@ -110,15 +112,25 @@ def _read_json(path: Path) -> dict | None:
     return json.loads(path.read_text()) if path.exists() else None
 
 
-def _results(run_dir: Path) -> dict:
-    """What the list of clips shows of an edit: its length, what SYNC found and HOOK's caption."""
+def _results(run_dir: Path, ok: bool) -> dict:
+    """What the list of clips shows of an edit: its length, what SYNC found and HOOK's caption; and, for an ok edit,
+    its features for ECHO's staff panel (BE-14, echo.features_from_run). The features never fail the finish: if they
+    cannot be computed, the error is logged and edit_features stays NULL."""
     edl = _read_json(run_dir / "edit.edl.json")
     sync = _read_json(run_dir / "sync.json")
     hook = _read_json(run_dir / "hook.json")
     caption = (hook or {}).get("caption") or {}
+    features = None
+    if ok:
+        try:
+            features = echo.features_from_run(run_dir)
+        except Exception:
+            logging.getLogger("uvicorn.error").getChild("glow.clips").exception(
+                "edit features of %s not computed: stored as NULL", run_dir)
     return {"duration_s": edl["metrics"]["duration_s"] if edl else None,
             "sync": json.dumps({field: sync.get(field) for field in SYNC_FIELDS}, ensure_ascii=False) if sync else None,
-            "hook_caption": caption.get("text")}
+            "hook_caption": caption.get("text"),
+            "edit_features": json.dumps(features, ensure_ascii=False) if features else None}
 
 
 def finish(clip_id: str, run_dir: Path, report: dict) -> None:
@@ -128,10 +140,11 @@ def finish(clip_id: str, run_dir: Path, report: dict) -> None:
              "seconds": report["seconds"]}
     db.connect().execute(
         "UPDATE clips SET status = 'finished', ok = :ok, problems = :problems, failed_checks = :failed_checks,"
-        f" duration_s = :duration_s, sync = :sync, hook_caption = :hook_caption, finished_at = :now, {APPEND_EVENT}"
+        " duration_s = :duration_s, sync = :sync, hook_caption = :hook_caption, edit_features = :edit_features,"
+        f" finished_at = :now, {APPEND_EVENT}"
         " WHERE id = :id",
         {"ok": int(report["ok"]), "problems": json.dumps(report["problems"], ensure_ascii=False),
-         "failed_checks": json.dumps(failed_checks), **_results(run_dir), "now": _now(),
+         "failed_checks": json.dumps(failed_checks), **_results(run_dir, report["ok"]), "now": _now(),
          "event": json.dumps(event, ensure_ascii=False), "id": clip_id})
 
 

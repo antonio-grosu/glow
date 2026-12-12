@@ -239,3 +239,7 @@ def retry_run(run_id: str, user: dict = Depends(auth_api.current_user)) -> dict:
         raise ApiError(409, "not_failed", f"run '{run_id}' did not fail: only a failed run can be tried again")
     queue(run_id)
     return {"id": run_id}
+
+
+from glow import echo_api  # noqa: E402
+app.include_router(echo_api.router)  # staff: GET /api/staff/insights/edits (glow/echo_api.py, BE-14)

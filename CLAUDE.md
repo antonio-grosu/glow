@@ -135,11 +135,13 @@ glow/
   password_reset_api.py  # POST /api/auth/password-reset (always 202) and /confirm (410 reset_link_expired)
   groups.py         # crews, no HTTP: create, 8-character invite codes, join (8 members max, BEGIN IMMEDIATE), leave
   groups_api.py     # /api/groups: create, list, detail, invite preview, join, leave (BE-10)
+  echo_api.py       # GET /api/staff/insights/edits (staff only): ECHO's median views and shares per kind of edit
 tests/              # pytest, run in Docker; sync_cases.py / look_cases.py build the hard cases
 docs/               # onboarding.md (start here), sent-yamnet.md (adding a model to SENT), tiktok-app-setup.md,
                     # planning/user-stories-plan.md (stories + tickets of the platform, section 12)
 scripts/
   use_synthetic_footage.py  # copies the synthetic concert into footage/ until we film our own
+  make_echo_mock.py         # writes the SIMULATED data/echo_mock.csv (invented effects, documented at its top)
 web/                # upload page + live agent view
 footage/
   official/         # stage_cam.mp4, high_cam.mp4 (drone stand-in), reference audio
