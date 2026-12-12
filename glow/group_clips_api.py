@@ -22,7 +22,7 @@ Every endpoint needs a session (401 not_signed_in); a crew the caller is not in 
 does not exist. The event comes from the crew's festival and `recorded_at` (else the file's creation_time), with
 BE-03's rules (glow/festivals.py). Everything that can refuse before the body is read (membership, type, festival,
 time, no_reference, the 20 limit) is checked first; a refused upload leaves no file and no row. SYNC then runs on the
-shared worker (glow.api.worker), one video after the other, between the solo edits. A crew edit's events, files
+crew videos' own worker (`worker` below: one video after the other, beside the solo edits' worker). A crew edit's events, files
 and download are every current member's: a member who left gets 404 (glow/crew_runs.py readable()).
 """
 from __future__ import annotations
@@ -37,9 +37,18 @@ from fastapi.responses import FileResponse
 
 from glow import auth_api, clips_api, crew_runs, group_clips, groups, terms_api
 from glow.errors import ApiError
+from glow.worker import Worker
 
 router = APIRouter()
 logger = logging.getLogger("uvicorn.error").getChild("glow.group_clips")
+
+
+def new_worker() -> Worker:
+    """The crew videos' SYNC worker: one video at a time, first come first served (no priority lane)."""
+    return Worker(run=lambda clip_id: group_clips.sync_clip(clip_id), with_priority=lambda jobs: set())
+
+
+worker = new_worker()
 
 
 def folder(group_id: str, clip_id: str) -> Path:
@@ -50,10 +59,12 @@ def folder(group_id: str, clip_id: str) -> Path:
 
 
 def queue(clip_id: str) -> None:
-    """Hand the video's SYNC to the shared worker, behind whatever it is doing."""
-    from glow import api
-
-    api.worker.submit(group_clips.sync_clip, clip_id).add_done_callback(api.log_crash)
+    """Hand the video's SYNC to the crew videos' worker. Never raises: the video is saved already, so a failure is
+    logged and the video stays `waiting` until the next start queues it again."""
+    try:
+        worker.submit(clip_id)
+    except Exception:
+        logger.exception("video %s was not queued for SYNC; it stays waiting until the next start", clip_id)
 
 
 async def requeue_at_startup() -> None:

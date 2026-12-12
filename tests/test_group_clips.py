@@ -12,7 +12,6 @@ import shutil
 import subprocess
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -79,11 +78,11 @@ def live(tmp_path, monkeypatch, stand_in):
     """Like env, but SYNC really runs on the worker: a one-thread worker of this test's own, stopped afterwards, so no
     thread is left running into later tests (a test that forks processes warns about it)."""
     _env(tmp_path, monkeypatch, stand_in, record_jobs=False)
-    worker = ThreadPoolExecutor(max_workers=1)
-    monkeypatch.setattr(api, "worker", worker)
+    worker = group_clips_api.new_worker()
+    monkeypatch.setattr(group_clips_api, "worker", worker)
     with TestClient(api.app) as client:
         yield SimpleNamespace(client=client, tmp=tmp_path)
-    worker.shutdown(wait=True)
+    worker.stop(timeout_s=60)
 
 
 def _signup(name: str, display_name: str | None = None) -> TestClient:
@@ -791,8 +790,8 @@ def test_end_to_end_fan_01_to_fan_04_overlap_as_in_the_ground_truth(tmp_path, mo
     """BE-11's done-when: dropping fan_01 ... fan_04 gives the overlaps of footage/ground_truth.json within 1 ms."""
     monkeypatch.setattr(api, "RUNS_DIR", tmp_path / "web")
     with_events(monkeypatch, [TEST_EVENT], ROOT / "footage" / "metadata.json")
-    worker = ThreadPoolExecutor(max_workers=1)
-    monkeypatch.setattr(api, "worker", worker)
+    worker = group_clips_api.new_worker()
+    monkeypatch.setattr(group_clips_api, "worker", worker)
     truth = json.loads((ROOT / "footage" / "ground_truth.json").read_text())["fans"]
     files = {f"fan_0{i}": ROOT / "footage" / "fans" / f"fan_0{i}.mp4" for i in range(1, 5)}
     spans = {}
@@ -802,4 +801,4 @@ def test_end_to_end_fan_01_to_fan_04_overlap_as_in_the_ground_truth(tmp_path, mo
         spans[name] = (start, start + min(info["video"]["duration"], info["audio"]["duration"]))
     with TestClient(api.app):
         crew_drop_and_check([_signup("ana"), _signup("bogdan")], files, spans)
-    worker.shutdown(wait=True)
+    worker.stop(timeout_s=60)
