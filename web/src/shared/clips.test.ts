@@ -52,11 +52,20 @@ describe('follow mode', () => {
     expect(await runFor(follow.id, '/api/clips/x/original', 0, follow)).toBe(follow);
     expect(fetchMock).not.toHaveBeenCalled();
   });
-  it('sends a followed clip again on a new attempt', async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({ id: follow.id }), { status: 202 }));
+  const answering = (status: string) => vi.fn<typeof fetch>().mockImplementation(async (url) => (String(url).endsWith('/retry')
+    ? new Response(JSON.stringify({ id: follow.id }), { status: 202 })
+    : new Response(JSON.stringify({ id: follow.id, status }))));
+  it('sends a failed followed clip again on a new attempt', async () => {
+    const fetchMock = answering('failed');
     vi.stubGlobal('fetch', fetchMock);
     expect(await runFor(follow.id, '/api/clips/x/original', 1, follow)).toBe(follow);
     expect(fetchMock).toHaveBeenCalledWith(`/api/runs/${follow.id}/retry`, { method: 'POST', credentials: 'same-origin' });
+  });
+  it('only follows again a clip that did not fail (a lost connection)', async () => {
+    const fetchMock = answering('processing');
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await runFor(follow.id, '/api/clips/x/original', 1, follow)).toBe(follow);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([`/api/clips/${follow.id}`]);
   });
   it('tells server clips from the placeholder ones', () => {
     expect(['fan_01', 'fan_04', 'choir'].map(isPlaceholderClip)).toEqual([true, true, true]);
