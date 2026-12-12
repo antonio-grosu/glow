@@ -11,6 +11,13 @@ Nothing here is read from footage/metadata.json: the beats and drops are heard, 
 2. Drops. Bass level (30-200 Hz) per beat. A drop is a beat where the bass of the next 4 beats is clearly above the
    4 beats before it, AND the section it starts is the loudest kind of section in the surrounding minute.
    (The bass coming in at the start of a build-up is a big rise too, but it is far quieter than the drop.)
+3. Cache. For a reference (cached=True) the sound is read from glow/refcache.py, decoded once per 30 s chunk whoever's
+   clip needs it. Tempo, grid, phase and drops are still fitted per window, on the same sound. The cached window starts
+   on the 12 kHz / 4 kHz sample grid, a direct decode exactly at start_s: up to half a sample apart (42 / 125 us).
+   Windows that start on the grid give exactly the same beats and drops (99 of 99 on a 130 s test reference); others
+   can move by a little (up to 1.7 ms in 1 of 30 test windows; the beats are held to 20 ms).
+   (Fitting per chunk and stitching was measured and rejected: the beat tracker depends on the window it is given, and
+   stitched beats were up to 20 ms off and lost a beat at chunk edges.)
 
     python -m glow.music footage/official/stage_cam.mp4 [start_s end_s]
 """
@@ -24,6 +31,7 @@ from pathlib import Path
 import numpy as np
 from scipy.signal import butter, sosfiltfilt
 
+from glow import refcache
 from glow.media import decode_audio, probe
 
 ENV_SR, HOP = 12000, 120             # 100 onset values per second (the same resolution as SYNC's fingerprint)
@@ -40,6 +48,24 @@ DROP_RISE_DB = 5.0                   # bass of the next 4 beats vs the 4 before.
 DROP_NEAR_TOP_DB = 1.5               # ...and the section it starts is within this of the loudest 4 beats around
                                      # (drops: 0.6 and 0.1 dB below; the build-up: 10 dB below)
 DROP_MIN_GAP_BEATS = 16              # two drops are at least 4 bars apart
+
+
+@refcache.kind("music", version=1, rates={"onsets": ENV_SR, "bass": LEVEL_SR})
+def listened(path: Path, start_s: float, end_s: float) -> dict[str, np.ndarray]:
+    """Cache kind "music": the sound the music map listens to (12 kHz for the beats, 4 kHz for the drops' bass)."""
+    return {"onsets": decode_audio(path, ENV_SR, start=start_s, dur=end_s - start_s),
+            "bass": decode_audio(path, LEVEL_SR, start=start_s, dur=end_s - start_s)}
+
+
+CACHED = {ENV_SR: ("music", "onsets"), LEVEL_SR: ("music", "bass"), FINE_SR: ("audio48k", "y")}
+
+
+def _sound(path, rate: int, start_s: float, end_s: float, cached: bool) -> np.ndarray:
+    """The sound between start_s and end_s at `rate`: decoded now, or (cached) read from the reference cache."""
+    if not cached:
+        return decode_audio(path, rate, start=start_s, dur=end_s - start_s)
+    kind, field = CACHED[rate]
+    return refcache.get(path, kind, start_s, end_s)[field]
 
 
 def _onset_envelope(y: np.ndarray):
@@ -63,11 +89,11 @@ def _fine_onsets(y48: np.ndarray) -> np.ndarray:
     return np.maximum(0.0, np.diff(level, prepend=level[:1]))
 
 
-def beats(path: str | Path, start_s: float, end_s: float) -> dict:
+def beats(path: str | Path, start_s: float, end_s: float, cached: bool = False) -> dict:
     """Beat times (seconds in the file) between start_s and end_s, plus the tempo and how they were found."""
     import librosa
 
-    y = decode_audio(path, ENV_SR, start=start_s, dur=end_s - start_s)
+    y = _sound(path, ENV_SR, start_s, end_s, cached)
     env = _onset_envelope(y)
     if len(env) < 4 * ENV_SR / HOP or not np.any(env > 0):
         return {"bpm": None, "beats": [], "steady": False}
@@ -85,7 +111,7 @@ def beats(path: str | Path, start_s: float, end_s: float) -> dict:
                 "grid_residual_ms": round(residual * 1000, 1)}
 
     # phase: the shift that puts the grid on the most attacks, on a 1 ms onset envelope
-    fine = _fine_onsets(decode_audio(path, FINE_SR, start=start_s, dur=end_s - start_s))
+    fine = _fine_onsets(_sound(path, FINE_SR, start_s, end_s, cached))
     grid = a + np.arange(int(k.min()), int(k.max()) + 1) * period
     best, shift = -1.0, 0
     for d in range(-PHASE_SEARCH_MS, PHASE_SEARCH_MS + 1):
@@ -102,14 +128,14 @@ def _power_mean_db(db: np.ndarray) -> float:
     return float(10 * np.log10(np.mean(10 ** (db / 10))))
 
 
-def drops(path: str | Path, beat_times: list[float], period: float) -> list[dict]:
+def drops(path: str | Path, beat_times: list[float], period: float, cached: bool = False) -> list[dict]:
     """Drops among beat_times (seconds in the file): where a loud section starts. See the module docstring."""
     if len(beat_times) < 8:
         return []
     dur = probe(str(path))["duration"]
     s = max(0.0, beat_times[0] - LEVEL_MARGIN_S)
     e = min(dur, beat_times[-1] + LEVEL_MARGIN_S)
-    y = decode_audio(path, LEVEL_SR, start=s, dur=e - s)
+    y = _sound(path, LEVEL_SR, s, e, cached)
     bass = sosfiltfilt(butter(4, BASS_HZ, btype="band", fs=LEVEL_SR, output="sos"), y)
     # beat-long windows over the whole level span: the beats where we have them, the same period around them
     first, last = beat_times[0], beat_times[-1]
@@ -137,15 +163,17 @@ def drops(path: str | Path, beat_times: list[float], period: float) -> list[dict
     return [{k: v for k, v in d.items() if k != "beat"} for d in sorted(kept, key=lambda d: d["t"])]
 
 
-def music_map(path: str | Path, start_s: float, end_s: float, offset_s: float = 0.0, with_drops: bool = True) -> dict:
+def music_map(path: str | Path, start_s: float, end_s: float, offset_s: float = 0.0, with_drops: bool = True,
+              cached: bool = False) -> dict:
     """Beats and drops of `path` around [start_s, end_s] (seconds in the file).
-    Returned times are file time + offset_s (pass the file's master offset to get master time)."""
+    Returned times are file time + offset_s (pass the file's master offset to get master time).
+    cached=True reads the sound through the reference cache: for a reference, never for a fan clip."""
     t0 = time.perf_counter()
     dur = probe(str(path))["duration"]
     s, e = max(0.0, start_s - BEAT_MARGIN_S), min(dur, end_s + BEAT_MARGIN_S)
-    b = beats(path, s, e)
+    b = beats(path, s, e, cached)
     period = 60.0 / b["bpm"] if b["bpm"] else None
-    d = drops(path, b["beats"], period) if with_drops and period else []
+    d = drops(path, b["beats"], period, cached) if with_drops and period else []
     return {
         "bpm": b["bpm"], "steady": b["steady"], "grid_residual_ms": b.get("grid_residual_ms"),
         "beats": [round(t + offset_s, 4) for t in b["beats"]],
