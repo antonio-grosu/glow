@@ -28,3 +28,6 @@ demo/verify.json
 
 # Model files (download them: docs/sent-yamnet.md)
 models/**/*.tflite
+
+# Footage archives shared between teammates (docs/onboarding.md)
+*.tgz
