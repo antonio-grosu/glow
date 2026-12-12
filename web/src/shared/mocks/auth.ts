@@ -100,6 +100,7 @@ function confirmReset(body: unknown): MockAnswer {
 }
 
 export const authMocks: MockRoute[] = [
+  { method: 'GET', path: '/api/terms', answer: () => ({ status: 200, body: { version: '2026-12-12', title: 'Termenii și condițiile GLOW', summary: 'Orice clip făcut de GLOW poate fi folosit de festival', text_md: '' } }) },
   { method: 'POST', path: '/api/auth/signup', answer: ({ body }) => signup(body) },
   { method: 'POST', path: '/api/auth/login', answer: ({ body }) => login(body) },
   { method: 'GET', path: '/api/me', answer: () => me() },

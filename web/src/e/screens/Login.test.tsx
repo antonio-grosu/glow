@@ -1,21 +1,39 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../shared/api';
 
-vi.mock('../../shared/auth', async (original) => ({ ...(await original<typeof import('../../shared/auth')>()), signUp: vi.fn(), signIn: vi.fn() }));
-const { signIn, signUp } = await import('../../shared/auth');
+const TERMS = { version: '2026-12-12', title: 'Termenii și condițiile GLOW', summary: 'Orice clip făcut de GLOW poate fi folosit de festival' };
+vi.mock('../../shared/auth', async (original) => ({ ...(await original<typeof import('../../shared/auth')>()), signUp: vi.fn(), signIn: vi.fn(), currentTerms: vi.fn() }));
+const { currentTerms, signIn, signUp } = await import('../../shared/auth');
 const { Login } = await import('./Login');
 
+beforeEach(() => { vi.mocked(currentTerms).mockResolvedValue(TERMS); });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
-async function submit(mode: 'Intră' | 'Creează cont', email: string) {
-  fireEvent.click(screen.getByRole('tab', { name: mode }));
+async function fill(mode: 'Intră' | 'Creează cont', email: string) {
+  await act(async () => { fireEvent.click(screen.getByRole('tab', { name: mode })); });   // sign-up loads the terms
   fireEvent.change(screen.getByLabelText('Email'), { target: { value: email } });
   fireEvent.change(screen.getByLabelText('Parola'), { target: { value: 'Costinesti-2026 drop' } });
+}
+
+async function submit(mode: 'Intră' | 'Creează cont', email: string) {
+  await fill(mode, email);
+  if (mode === 'Creează cont') fireEvent.click(screen.getByRole('checkbox'));
   await act(async () => { fireEvent.submit(screen.getByLabelText('Email').closest('form')!); });
 }
 
 describe('Login', () => {
+  it('signs up only once the fan accepts the current terms, and sends their version', async () => {
+    vi.mocked(signUp).mockRejectedValue(new ApiError(409, 'email_taken', 'taken'));
+    render(<Login />);
+    await fill('Creează cont', 'ana@gmail.com');
+    expect(screen.getByRole('checkbox').closest('label')!.textContent).toContain(TERMS.summary);
+    expect((screen.getByRole('button', { name: 'Creează cont' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('checkbox'));
+    await act(async () => { fireEvent.submit(screen.getByLabelText('Email').closest('form')!); });
+    expect(signUp).toHaveBeenCalledWith('ana@gmail.com', 'Costinesti-2026 drop', '', '2026-12-12');
+  });
+
   it('shows the wait when sign-ups from this place are rate-limited (429), for any email', async () => {
     vi.mocked(signUp).mockRejectedValue(new ApiError(429, 'too_many_attempts', 'too many attempts', { retry_after_s: 120 }));
     render(<Login />);
