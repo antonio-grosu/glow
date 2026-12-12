@@ -405,3 +405,18 @@ p.staff-note { display: block; }
 .login-title::before { content: ""; position: absolute; z-index: -1; inset: -50px -110px -70px -90px; background: radial-gradient(farthest-side, rgba(3, 4, 9, 0.9) 50%, rgba(3, 4, 9, 0.6) 75%, transparent); pointer-events: none; }
 .pick-hint { isolation: isolate; }
 .pick-hint::before { content: ''; position: absolute; z-index: -1; inset: -24px -60px -24px -50px; background: radial-gradient(closest-side, rgba(3, 4, 9, 0.8), transparent); pointer-events: none; }
+
+/* FE-03: my clips from the API */
+.s-fail { color: #ff7a7a; }
+.card-blank { position: absolute; inset: 0; background: radial-gradient(circle at 50% 35%, rgba(120, 140, 255, 0.16), transparent 70%); }
+.card .why { font-size: 11px; color: #ffb0b0; }
+.card.failed { cursor: default; }
+.card-actions { position: absolute; left: 8px; right: 8px; top: 34px; display: flex; flex-direction: column; gap: 6px; }
+.card-actions .btn-o { height: 32px; font-size: 12px; }
+.card-actions span { font-size: 11px; color: #ffb0b0; }
+.clips-state { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 18px 0; color: var(--mute); }
+.clips-note { font-size: 12px; color: var(--mute); margin: 0 0 10px; }
+.clips-more { display: flex; align-items: center; gap: 12px; padding-top: 12px; font-size: 12px; color: #ffb0b0; }
+a.btn-o { display: inline-flex; align-items: center; justify-content: center; color: inherit; text-decoration: none; }
+.save-hint { font-size: 12px; color: var(--mute); margin: 8px 0 0; }
+.clip-missing { max-width: 420px; margin: 18vh auto 0; padding: 28px; display: flex; flex-direction: column; gap: 18px; }
