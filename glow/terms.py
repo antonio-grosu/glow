@@ -16,8 +16,9 @@ the current version. Each file opens with simple `key: value` lines between two 
   whose newest accepted version has it are assigned to staff (BE-15, has_usage_clause).
 - `draft: true`: a placeholder until the festival's legal text arrives (Q19); the app shows it as a draft.
 
-Every file is checked when the texts are first read (at API startup), and a broken one raises TermsError naming the
-file, so GLOW never starts with broken terms. A new version is read when GLOW restarts. Versions are only ever added:
+Every version file is checked when the texts are first read (at API startup), and a broken one raises TermsError
+naming the file, so GLOW never starts with broken terms. Other files in the folder (README.md, editor backups,
+.DS_Store) are skipped with a warning. A new version is read when GLOW restarts. Versions are only ever added:
 acceptances refer to them by name.
 
 Who accepted which version, and when, is the `terms_acceptances` table (migration 014_terms.sql). The endpoints and the
@@ -25,6 +26,7 @@ upload guard are in glow/terms_api.py; no HTTP here.
 """
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from datetime import date
@@ -40,6 +42,9 @@ FENCE = "---"
 TEXT_FIELDS = ("title", "summary")
 BOOL_FIELDS = ("usage_clause", "draft")
 VERSION_FILE = re.compile(r"\d{4}-\d{2}-\d{2}\.md")
+
+# a child of uvicorn's logger, so the warnings appear in the server's output
+logger = logging.getLogger("uvicorn.error").getChild("glow.terms")
 
 
 class TermsError(ValueError):
@@ -137,11 +142,16 @@ def has_usage_clause(user_id: str) -> bool:
 
 @lru_cache(maxsize=1)
 def _load(folder: Path) -> tuple[Terms, ...]:
-    """Read and check every version in `folder`. Hidden files (.DS_Store, .gitkeep) are skipped; anything else must be
-    a version file."""
+    """Read and check every version file (YYYY-MM-DD.md) in `folder`. Anything else is skipped with a warning, so a
+    stray README.md, editor backup or .DS_Store does not stop GLOW."""
     if not folder.is_dir():
         raise TermsError(f"{folder}: the terms folder does not exist")
-    versions = [_read(path) for path in folder.iterdir() if not path.name.startswith(".")]
+    versions = []
+    for path in sorted(folder.iterdir()):
+        if VERSION_FILE.fullmatch(path.name):
+            versions.append(_read(path))
+        else:
+            logger.warning("terms: skipped %s: not a version file (YYYY-MM-DD.md)", path)
     if not versions:
         raise TermsError(f"{folder}: no terms; add the first version as YYYY-MM-DD.md")
     return tuple(sorted(versions, key=lambda terms: terms.version))
@@ -152,15 +162,15 @@ def _read(path: Path) -> Terms:
     def problem(text: str) -> TermsError:
         return TermsError(f"{path}: {text}")
 
-    if not path.is_file() or not VERSION_FILE.fullmatch(path.name):
-        raise problem("not a terms version; name it after the day it is published, YYYY-MM-DD.md")
+    if not path.is_file():
+        raise problem("a folder, not a terms version file")
     version = path.name.removesuffix(".md")
     try:
         date.fromisoformat(version)
     except ValueError:
         raise problem(f"{version} is not a real day") from None
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = path.read_text(encoding="utf-8-sig").splitlines()     # utf-8-sig: a byte order mark is fine
     except UnicodeDecodeError:
         raise problem("not UTF-8 text") from None
 
@@ -182,7 +192,7 @@ def _read(path: Path) -> Terms:
             raise problem(f"unknown front matter field {key!r}")
         if key in fields:
             raise problem(f"front matter field {key!r} is given twice")
-        fields[key] = value.strip()
+        fields[key] = _unquote(value.strip()).strip()
 
     for key in TEXT_FIELDS + BOOL_FIELDS:
         if key not in fields:
@@ -199,3 +209,10 @@ def _read(path: Path) -> Terms:
         raise problem("no text after the front matter")
     return Terms(version=version, title=fields["title"], summary=fields["summary"],
                  usage_clause=fields["usage_clause"] == "true", draft=fields["draft"] == "true", text_md=text_md)
+
+
+def _unquote(value: str) -> str:
+    """'"Termeni"' -> 'Termeni': quotes around a whole value, as YAML writes them, are not part of it."""
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        return value[1:-1]
+    return value

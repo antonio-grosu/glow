@@ -110,8 +110,9 @@ uploads get 403 `terms_not_accepted`; staff are not asked.
   The newest file is the current version, so every fan is asked to accept it at their next visit.
 - Never edit, rename or delete a version fans have accepted: their acceptances refer to it by name. (A version removed
   by mistake no longer counts: its fans are asked for the current one.)
-- A broken file (bad name, missing field, `usage_clause` / `draft` not `true` / `false`) stops the API at startup, with
-  the file's name in the error.
+- A broken version file (impossible date, missing field, `usage_clause` / `draft` not `true` / `false`) stops the API
+  at startup, with the file's name in the error. Other files in `data/terms/` (`README.md`, editor backups,
+  `.DS_Store`) are skipped with a warning in the log.
 - Staff may repost a fan's clips (BE-15) when the newest version the fan accepted has `usage_clause: true`.
   **The draft counts as consent until the legal text arrives; decide before real fans sign up** (Q19, risk R2).
 

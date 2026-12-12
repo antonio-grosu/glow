@@ -1,6 +1,7 @@
 """Versioned terms of glow/terms.py (BE-20): the texts in data/terms/ and their loader. Pure unit tests: no database,
 no HTTP."""
 import json
+import logging
 
 import pytest
 
@@ -114,13 +115,6 @@ def test_front_matter_details(folder):
     assert loaded.text_md == "Prima parte.\n\n---\n\nA doua parte."
 
 
-def test_hidden_files_are_ignored(folder):
-    write(folder, "2026-12-12.md")
-    (folder / ".DS_Store").write_bytes(b"\x00\x01")
-    (folder / ".gitkeep").write_text("")
-    assert [t.version for t in terms.all_terms()] == ["2026-12-12"]
-
-
 def test_missing_or_empty_folder_raises(folder, monkeypatch):
     with pytest.raises(terms.TermsError, match="no terms"):
         terms.all_terms()
@@ -129,16 +123,47 @@ def test_missing_or_empty_folder_raises(folder, monkeypatch):
         terms.current()
 
 
-BAD_NAMES = ["terms.md", "2026-12-1.md", "2026-12-12.txt", "2026-12-12.MD", "v2026-12-12.md", "2026-12-12.md.bak"]
+STRAY_NAMES = ["README.md", "2026-12-12.md~", "#2026-12-12.md#", "2026-12-12.md.bak", "Thumbs.db", ".DS_Store",
+               "._2026-12-12.md", "terms.md", "2026-12-1.md", "2026-12-12.txt", "2026-12-12.MD", "drafts"]
 
 
-@pytest.mark.parametrize("name", BAD_NAMES)
-def test_badly_named_file_raises(folder, name):
+@pytest.mark.parametrize("name", STRAY_NAMES)
+def test_files_not_named_like_a_version_are_skipped_with_a_warning(folder, name, caplog):
     write(folder, "2027-01-05.md")
-    write(folder, name)
-    with pytest.raises(terms.TermsError, match="YYYY-MM-DD.md") as err:
+    if name == "drafts":
+        (folder / name).mkdir()
+    else:
+        (folder / name).write_bytes(b"\x00\x05 not a version")
+    with caplog.at_level(logging.WARNING, logger=terms.logger.name):
+        assert [t.version for t in terms.all_terms()] == ["2027-01-05"]
+    assert f"skipped {folder / name}" in caplog.text
+
+
+def test_only_stray_files_is_no_terms(folder):
+    (folder / "README.md").write_text("how to publish")
+    with pytest.raises(terms.TermsError, match="no terms"):
         terms.all_terms()
-    assert name in str(err.value)
+
+
+def test_byte_order_mark_and_quotes_are_accepted(folder):
+    """A file saved with a UTF-8 BOM (some Windows editors), and values in quotes as YAML writes them."""
+    path = write(folder, "2027-01-05.md", title='"Termenii GLOW"', summary="'Rezumat: scurt'", usage_clause='"true"')
+    path.write_bytes("\ufeff".encode("utf-8") + path.read_bytes())
+    loaded = terms.current()
+    assert (loaded.title, loaded.summary, loaded.usage_clause) == ("Termenii GLOW", "Rezumat: scurt", True)
+
+
+@pytest.mark.parametrize("raw, value", [('"Termeni\'', '"Termeni\''), ('"Termeni" GLOW', '"Termeni" GLOW'),
+                                        ("O'Brien", "O'Brien"), ('" Termeni "', "Termeni")])
+def test_only_matching_quotes_around_the_whole_value_are_removed(folder, raw, value):
+    write(folder, "2027-01-05.md", title=raw)
+    assert terms.current().title == value
+
+
+def test_empty_quoted_value_is_empty(folder):
+    write(folder, "2027-01-05.md", title='""')
+    with pytest.raises(terms.TermsError, match="'title' is empty"):
+        terms.all_terms()
 
 
 def test_impossible_day_raises(folder):
@@ -150,7 +175,7 @@ def test_impossible_day_raises(folder):
 
 def test_folder_named_like_a_version_raises(folder):
     (folder / "2026-12-12.md").mkdir()
-    with pytest.raises(terms.TermsError, match="not a terms version") as err:
+    with pytest.raises(terms.TermsError, match="a folder, not a terms version file") as err:
         terms.all_terms()
     assert "2026-12-12.md" in str(err.value)
 
