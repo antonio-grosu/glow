@@ -5,7 +5,7 @@ import type { FestivalId } from './data';
 export type InsightsSource = 'real' | 'simulated';
 export type InsightsMetric = 'views' | 'shares';
 
-export interface InsightsGroup { value: string; label: string; n: number; median_views: number; median_shares: number; vs_overall: number; low_sample: boolean }
+export interface InsightsGroup { value: string; label: string; n: number; median_views: number; median_shares: number; vs_overall: number | null; low_sample: boolean }
 export interface InsightsDimension { key: string; label: string; groups: InsightsGroup[] }
 export interface InsightsHeadline { dimension: string; value: string; vs_overall: number }
 export interface EditInsights {
@@ -27,6 +27,9 @@ export function fetchEditInsights(source: InsightsSource, festival: FestivalId |
 export const medianOf = (group: InsightsGroup, metric: InsightsMetric) => (metric === 'views' ? group.median_views : group.median_shares);
 
 export const formatRatio = (ratio: number) => ratio.toFixed(1).replace(/\.0$/, '').replace('.', ',');
+
+/** "1,3×", or "—" when the server could not compare (the median of all clips is 0 views). */
+export const ratioText = (ratio: number | null) => (ratio === null ? '—' : `${formatRatio(ratio)}×`);
 
 const SUBJECT: Record<string, (label: string) => string> = {
   hook_type: (label) => `Clipurile care încep cu ${label}`,
