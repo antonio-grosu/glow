@@ -194,6 +194,28 @@ GLOW never posts. The fan posts their clip on TikTok, then links the post to the
   changed page, a timeout) still links the post, with `"checked": false`. Perks count only checked or verified posts
   (BE-09 enforces that).
 
+### Post stats
+
+GLOW follows the views, likes, comments and shares of a linked TikTok post (contract in
+`docs/planning/user-stories-plan.md`, BE-07; code in `glow/stats.py` and `glow/stats_api.py`).
+
+- `GET /api/clips/{id}/posts/{post_id}/stats` gives the latest numbers, their history (the latest 200, oldest first),
+  the last error and the next refresh. Every number carries its `source`: `"simulated"` or `"tiktok"`.
+- `POST /api/clips/{id}/posts/{post_id}/refresh` fetches now, at most once a minute per post: otherwise
+  `429 refresh_too_soon` with `retry_after_s`.
+- `GET /api/me/stats` adds up the latest numbers of my linked posts; `"simulated": true` when any of them is simulated.
+- The first snapshot is taken when the post is linked. Then a job started with the API refreshes active posts linked
+  in the last 30 days, every 15 minutes, in batches of 20, outside the editing worker. Snapshots are never deleted.
+- Until TikTok connect exists (BE-08), the numbers can only be **simulated**: a fixed growth curve per video, labelled
+  everywhere. Without `GLOW_STATS_SIMULATED=1` a linked post has no stats.
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `GLOW_STATS_SIMULATED` | unset: no simulated stats | `1`: posts that TikTok does not serve get simulated stats (the demo) |
+| `GLOW_STATS_REFRESH_S` | `900` | seconds between two refreshes of a post; e.g. `30` to watch the job work |
+
+`docker compose run --rm glow python -m glow.stats <video id>` prints a video's simulated numbers over 30 days.
+
 ### Good to know
 
 - `docker compose run --rm glow <command>` runs one command in a fresh container and removes it afterwards.
