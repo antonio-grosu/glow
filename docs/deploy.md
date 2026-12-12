@@ -43,6 +43,13 @@ ready reference recording, the upload is accepted instead of `409 no_reference`.
 uses your footage only". SYNC then finds nothing, so the edit uses the fan's own sound and picture, with no official
 cameras. When an event's reference is ready, uploads use it as before. Set it to `"0"` to get `409 no_reference` back.
 
+`ANTHROPIC_API_KEY` turns on GLOW's LLM planning step (`glow/planner.py`). `docker-compose.yml` takes it from the
+git-ignored `.env` file next to it (one line, `ANTHROPIC_API_KEY=…`, `chmod 600`) or from the shell that runs
+`docker compose`. Never commit it; `docker compose config` prints it, so don't run that where others can see. Without
+it every edit is planned by the rules and the run report says "plan: reguli". To check that it reaches the container
+(this prints only `True` or `False`):
+`docker compose run --rm glow python -c "import os; print(bool(os.environ.get('ANTHROPIC_API_KEY')))"`.
+
 ## 3. Optional: the synthetic test footage
 
 The server has no footage: `/health` says `footage: 0 fan clips, 0 official cameras`. Until the test event has its

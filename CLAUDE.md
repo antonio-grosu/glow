@@ -114,6 +114,7 @@ glow/
   music.py          # beats + drops heard from a recording (POW)
   look.py           # is the fan's picture usable: shake, blocked, dark (POW)
   orchestrator.py   # GLOW: runs the agents, validates, renders, verifies
+  planner.py        # GLOW's LLM planning step: facts -> Claude (submit_edl tool) -> checked EDL, else the rules' (planner.json)
   run.py            # CLI: python -m glow.run <fan clip>
   edl.py            # schema + validation (+ CLI: check, schema)
   render.py         # EDL -> mp4
