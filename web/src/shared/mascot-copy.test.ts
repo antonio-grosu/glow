@@ -12,6 +12,11 @@ describe('every line Glow says', () => {
     for (const l of ALL) expect([...l.text].length).toBeLessThanOrEqual(80);
   });
 
+  it('never says linking a post brings real numbers (stats stay simulated until TikTok is connected)', () => {
+    expect(LINES.linkPost.simulated).toBe(true);
+    expect(LINES.linkPost.text).toMatch(/TikTok/);
+  });
+
   it('has a unique id', () => {
     expect(new Set(ALL.map((l) => l.id)).size).toBe(ALL.length);
   });
@@ -19,7 +24,8 @@ describe('every line Glow says', () => {
   it('catches a line that breaks the rules', () => {
     expect(lineProblems({ id: 'x', event: 'around', text: 'a'.repeat(81) })).toHaveLength(1);
     expect(lineProblems({ id: 'x', event: 'around', text: 'Cifrele sunt simulate.' })).toHaveLength(1);
-    expect(lineProblems({ id: 'x', event: 'around', text: 'Ăsta e un clip.', simulated: true })).toHaveLength(2);
+    expect(lineProblems({ id: 'x', event: 'around', text: 'Ăsta e un clip.', simulated: true })).toHaveLength(1);
+    expect(lineProblems({ id: 'x', event: 'edit-ready', text: 'Ai 1M vizualizări simulate!', simulated: true })).toHaveLength(1);   // celebrates them
     expect(lineProblems({ id: 'x', event: 'around', text: 'Uite ce faţă' })).toHaveLength(1);
   });
 });

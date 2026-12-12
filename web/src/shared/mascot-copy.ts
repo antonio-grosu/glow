@@ -91,7 +91,7 @@ export const LINES = {
   perksSoon: line('perks-soon', 'perks-soon', 'Perks în curând. Până atunci, filmează ce simți.'),
   perkUnlocked: line('perk-unlocked', 'perk-unlocked', 'Ai aprins o stea nouă! Uite ce ai primit.'),
   editRunning: line('edit-running', 'edit-running', 'Agenții lucrează la clipul tău. Între timp, uită-te prin rest.'),
-  linkPost: line('link-post', 'link-post', 'Leagă postarea ca să-ți urmăresc vizualizările.'),
+  linkPost: line('link-post', 'link-post', 'Leagă postarea; vizualizările sunt simulate până conectezi TikTok.', true),
 } as const satisfies Record<string, MascotLine>;
 
 /** What Glow says in each place, one line after another. */
@@ -114,6 +114,6 @@ export function lineProblems(l: MascotLine): string[] {
   if (/[şţŞŢ]/.test(l.text)) out.push(`${l.id}: cedilla ş/ţ, use comma-below ș/ț`);
   const saysSimulated = /simulat/i.test(l.text);
   if (saysSimulated !== Boolean(l.simulated)) out.push(`${l.id}: talks about simulated numbers but has no "simulat" label, or the other way round`);
-  if (l.simulated && EVENT_MOOD[l.event] !== 'simulat') out.push(`${l.id}: a simulated line needs the 'numbers-simulated' event`);
+  if (l.simulated && moodFor(l.event) === 'celebrate') out.push(`${l.id}: never celebrate simulated numbers`);
   return out;
 }
