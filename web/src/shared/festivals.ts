@@ -48,3 +48,13 @@ export function checkRecordedAt(local: string, now = Date.now()): RecordedAt {
 }
 
 export const fileTime = (file: { lastModified: number }) => isoToBucharest(new Date(file.lastModified).toISOString());
+
+/**
+ * The fan's own time, or null: a time prefilled from the file's date is only a hint (often when the file was picked or
+ * copied, not filmed). The server reads the video's own recording time and treats that as a hint too (BE-03).
+ */
+export const fanTime = (iso: string | null, fromFile: boolean) => (fromFile ? null : iso);
+
+/** Uploads stay closed without a ready reference, or when the fan's own time matches no event with one. */
+export const noReferenceFor = (option: FestivalOption, fanIso: string | null) =>
+  !acceptsUploads(option) || (fanIso !== null && option.events !== null && !readyEventAt(option, fanIso));
