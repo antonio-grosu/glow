@@ -4,7 +4,8 @@ A fan who forgot their password asks for a link by email. The link holds a rando
 hash (auth.hash_token), so a copy of the database cannot reset anyone's password. The link works once, for 30 minutes,
 and at most 3 links go to one email per hour, so the form cannot be used to flood someone's inbox.
 
-    GLOW_PUBLIC_URL   the web app's address, for the link in the email (default: the development server)
+    GLOW_PUBLIC_URL   the web app's address, for the link in the email (default: the development server;
+                      required, https://, on an HTTPS server: see setup_problem)
 """
 from __future__ import annotations
 
@@ -43,6 +44,19 @@ def reset_link(token: str) -> str:
     """The link in the email: <GLOW_PUBLIC_URL>/#/reset/<token>, which opens the web app's reset screen (FE-17)."""
     base = os.environ.get("GLOW_PUBLIC_URL", "").strip() or DEFAULT_PUBLIC_URL
     return f"{base.rstrip('/')}/#/reset/{token}"
+
+
+def setup_problem() -> str | None:
+    """Why this server must not send reset emails, or None. Only an HTTPS server (GLOW_HTTPS=1) is checked: there,
+    the console provider would print working links into the server's log, and a missing GLOW_PUBLIC_URL would send
+    fans a link to the development address."""
+    if os.environ.get("GLOW_HTTPS") != "1":
+        return None
+    if not os.environ.get("GLOW_SMTP_HOST", "").strip():
+        return "password reset needs GLOW_SMTP_HOST on an HTTPS server"
+    if not os.environ.get("GLOW_PUBLIC_URL", "").strip().startswith("https://"):
+        return "password reset needs GLOW_PUBLIC_URL (the web app's https:// address) on an HTTPS server"
+    return None
 
 
 def reset_email(link: str) -> tuple[str, str]:

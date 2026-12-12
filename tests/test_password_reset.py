@@ -115,3 +115,38 @@ def test_the_email_holds_no_email_address_and_stays_short():
     subject, text = reset.reset_email(LINK)
     assert "@" not in subject + text
     assert len(text) < 500
+
+
+# --- what an HTTPS server needs ------------------------------------------------------------------------------------
+
+@pytest.fixture
+def server_env(monkeypatch):
+    for name in ("GLOW_HTTPS", "GLOW_SMTP_HOST"):
+        monkeypatch.delenv(name, raising=False)
+    return monkeypatch
+
+
+def test_development_needs_nothing(server_env):
+    assert reset.setup_problem() is None                    # console provider, the development link
+
+
+def test_an_https_server_needs_smtp(server_env):
+    server_env.setenv("GLOW_HTTPS", "1")
+    server_env.setenv("GLOW_PUBLIC_URL", "https://glow.example.ro")
+    assert reset.setup_problem() == "password reset needs GLOW_SMTP_HOST on an HTTPS server"
+
+
+@pytest.mark.parametrize("public_url", [None, "", "http://glow.example.ro", "glow.example.ro"])
+def test_an_https_server_needs_its_https_public_url(server_env, public_url):
+    server_env.setenv("GLOW_HTTPS", "1")
+    server_env.setenv("GLOW_SMTP_HOST", "smtp.example.com")
+    if public_url is not None:
+        server_env.setenv("GLOW_PUBLIC_URL", public_url)
+    assert "GLOW_PUBLIC_URL" in reset.setup_problem()
+
+
+def test_an_https_server_with_both_is_ready(server_env):
+    server_env.setenv("GLOW_HTTPS", "1")
+    server_env.setenv("GLOW_SMTP_HOST", "smtp.example.com")
+    server_env.setenv("GLOW_PUBLIC_URL", " https://glow.example.ro/ ")
+    assert reset.setup_problem() is None
