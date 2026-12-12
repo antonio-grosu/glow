@@ -18,17 +18,17 @@ async function paste(text: string) {
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Leagă' })); });
 }
 
-describe('PostLink', { timeout: 20000 }, () => {
+describe('PostLink', () => {
   it('links a post, shows its card, and unlinks it after a confirmation', async () => {
     render(<PostLink clipId={CLIP} onPost={onPost} />);
     await paste(`Uite clipul: ${VIDEO}`);
-    expect(await screen.findByText('@andra.cst', {}, { timeout: 10000 })).toBeTruthy();
+    expect(await screen.findByText('@andra.cst', {}, { timeout: 3000 })).toBeTruthy();
     expect(screen.getByText('neverificat')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Deschide pe TikTok' }).getAttribute('href')).toBe(VIDEO);
     fireEvent.click(screen.getByRole('button', { name: 'Dezleagă' }));
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Da, dezleagă' })); });
-    expect(await screen.findByLabelText('Ai postat clipul? Lipește linkul', {}, { timeout: 10000 })).toBeTruthy();
-    expect(onPost.mock.calls.map(([post]) => post?.url ?? null)).toEqual([null, VIDEO, null]);
+    expect(await screen.findByLabelText('Ai postat clipul? Lipește linkul', {}, { timeout: 3000 })).toBeTruthy();
+    await waitFor(() => expect(onPost.mock.calls.map(([post]) => post?.url ?? null)).toEqual([null, VIDEO, null]));
   });
 
   it('refuses a text without a TikTok video link and sends nothing', async () => {
@@ -44,14 +44,14 @@ describe('PostLink', { timeout: 20000 }, () => {
   ])('shows the copy for video %s, with a retry only when TikTok did not answer', async (id, copy, retry) => {
     render(<PostLink clipId={CLIP} onPost={onPost} />);
     await paste(`https://www.tiktok.com/@ana/video/${id}`);
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain(copy), { timeout: 10000 });
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain(copy), { timeout: 3000 });
     expect(screen.queryByRole('button', { name: 'Încearcă din nou' }) !== null).toBe(retry);
   });
 
   it('shows our poster when TikTok\'s thumbnail does not load', async () => {
     render(<PostLink clipId={CLIP} onPost={onPost} />);
     await paste(VIDEO);
-    const image = await screen.findByAltText('Cadru din postarea TikTok', {}, { timeout: 10000 });
+    const image = await screen.findByAltText('Cadru din postarea TikTok', {}, { timeout: 3000 });
     expect(image.getAttribute('src')).toBe('https://p16-sign.tiktokcdn.com/mock/7312345678901234567.jpeg');
     fireEvent.error(image);
     expect(screen.getByAltText('Cadru din postarea TikTok').getAttribute('src')).toBe('/media/fan_02.jpg');
