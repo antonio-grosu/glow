@@ -1,0 +1,15 @@
+/** Tiny hash router: #/login, #/clips, #/upload, #/studio/<clipId>, #/result/<clipId>. Deep links make the screens easy to verify. */
+import { useEffect, useState } from 'react';
+
+export type Route = { name: 'login' | 'clips' | 'upload' | 'studio' | 'result'; param?: string };
+export function parse(hash: string): Route {
+  const [, name, param] = hash.replace(/^#/, '').split('/');
+  if (name === 'clips' || name === 'upload' || name === 'studio' || name === 'result') return { name, param };
+  return { name: 'login' };
+}
+export const go = (path: string) => { if (location.hash !== `#${path}`) location.hash = path; };
+export function useRoute() {
+  const [r, setR] = useState(() => parse(location.hash));
+  useEffect(() => { const f = () => setR(parse(location.hash)); addEventListener('hashchange', f); return () => removeEventListener('hashchange', f); }, []);
+  return r;
+}

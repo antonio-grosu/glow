@@ -1,0 +1,68 @@
+{
+  "_note": "SIMULATED: synthetic concert rendered by web/tools/footage; placeholder until we film our mini-event.",
+  "event": "Beach, Please! 2026 (test mini-event)",
+  "festival": "Beach, Please!",
+  "place": "Costinești",
+  "master_timeline": "seconds from the start of the official recording (the stage feed); every source is placed on it",
+  "sets": [
+    {
+      "artist": "Yeat",
+      "song": "Talk",
+      "stage": "Main Stage",
+      "master_start_s": 0.0,
+      "master_end_s": 26.0,
+      "bpm": 150,
+      "drop_s": 10.0,
+      "chorus_s": [
+        14.0,
+        19.6
+      ],
+      "break_s": [
+        19.6,
+        20.4
+      ],
+      "drop2_s": 20.4,
+      "outro_s": 24.0,
+      "pyro_s": [
+        [
+          10.0,
+          11.6
+        ],
+        [
+          20.4,
+          22.0
+        ]
+      ]
+    }
+  ],
+  "reference_audio": "footage/official/stage_cam.mp4",
+  "cameras": [
+    {
+      "name": "stage_cam",
+      "file": "footage/official/stage_cam.mp4",
+      "kind": "official",
+      "role": "close",
+      "master_offset_s": 0.0,
+      "width": 1280,
+      "height": 720
+    },
+    {
+      "name": "drone",
+      "file": "footage/official/drone.mp4",
+      "kind": "official",
+      "role": "wide",
+      "master_offset_s": 0.0,
+      "width": 1280,
+      "height": 720
+    },
+    {
+      "name": "behind",
+      "file": "footage/official/behind.mp4",
+      "kind": "official",
+      "role": "crowd",
+      "master_offset_s": 0.0,
+      "width": 1280,
+      "height": 720
+    }
+  ]
+}

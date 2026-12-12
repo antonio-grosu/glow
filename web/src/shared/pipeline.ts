@@ -1,0 +1,189 @@
+/**
+ * The GLOW run as the studio plays it: a timed script of the agents' work, built from their results. In a live run
+ * the results arrive from the backend one agent at a time and the script never plays ahead of them (replayLimit);
+ * in a simulated run they are the placeholder data. SYNC -> SENT -> POW -> HOOK -> render.
+ */
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { AgentId } from './data';
+import { SET } from './data';
+import type { Edl, SentData, SentPeak } from './media';
+import { count, fmtT } from './format';
+
+export type RunKind = 'start' | 'log' | 'result' | 'done';
+export interface RunEvent {
+  at: number;            // seconds after the run starts (at speed 1)
+  agent: AgentId;
+  kind: RunKind;
+  text: string;
+  /** structured payload for visualisations */
+  data?: Record<string, unknown>;
+}
+
+export interface SyncInfo { status: 'ok' | 'unsure' | 'not_found'; artist: string | null; song: string | null; section: string | null; setTime: string | null; confidence: number }
+export interface HookInfo { caption: string; from: number; kind: string; strength: number }
+/** What the agents found so far. hook is null when HOOK found no moment to open with, undefined until HOOK has run. */
+export interface RunInput { sync?: SyncInfo; sent?: SentData; edl?: Edl; hook?: HookInfo | null }
+
+export interface RunScript {
+  events: RunEvent[];
+  windows: Record<'glow' | 'sync' | 'sent' | 'pow' | 'hook' | 'render', [number, number]>;
+  total: number;
+  results: {
+    sync?: SyncInfo;
+    sent?: { peaks: SentPeak[]; ducked: number };
+    pow?: { cuts: number; fanPov: number; officials: string[] };
+    hook?: HookInfo | null;
+  };
+}
+
+const W = { glow: [0, 1.3], sync: [1.3, 5.9], sent: [5.9, 11.0], pow: [11.0, 15.4], hook: [15.4, 18.8], render: [18.8, 23.4] } as const;
+const HOLD_S = 0.7;
+
+export const MOMENT: Record<string, string> = {
+  scream_drop: 'țipătul de la drop', scream: 'țipătul', singing_chorus: 'refrenul cântat', singing: 'cântatul', cheering: 'uralele',
+};
+
+export function buildRun({ sync, sent, edl, hook }: RunInput): RunScript {
+  const ev: RunEvent[] = [];
+  const add = (at: number, agent: AgentId, kind: RunKind, text: string, data?: Record<string, unknown>) => ev.push({ at, agent, kind, text, data });
+
+  add(0.0, 'glow', 'start', 'Am primit clipul');
+  add(0.6, 'glow', 'log', 'Trimit clipul la agenți: SYNC → SENT → POW → HOOK');
+
+  add(W.sync[0], 'sync', 'start', 'Ascult clipul și caut momentul în concert');
+  add(W.sync[0] + 1.5, 'sync', 'log', 'Corelez sunetul cu sunetul camerei de scenă…', { correlating: true });
+  if (sync?.status === 'ok') {
+    add(W.sync[0] + 3.0, 'sync', 'log', `Potrivire găsită: ${sync.setTime} în setul ${sync.artist}`);
+    add(W.sync[1] - 0.3, 'sync', 'result', `${sync.artist} · «${sync.song}» · ${sync.section}`, { confidence: sync.confidence });
+  } else if (sync) {
+    add(W.sync[1] - 0.3, 'sync', 'result', sync.status === 'unsure' ? 'Nu sunt sigur unde e clipul în concert · fără camere oficiale' : 'Nu am găsit clipul în concert · rămâne doar unghiul tău', { confidence: sync.confidence });
+  }
+
+  add(W.sent[0], 'sent', 'start', 'Ascult emoția: țipete, refren cântat, energie');
+  if (sent) {
+    const span = W.sent[1] - W.sent[0] - 1.2;
+    sent.peaks.forEach((p, i) => add(W.sent[0] + 0.8 + (span * (p.t / Math.max(1, sent.duration))), 'sent', 'log', peakLabel(p), { peak: i }));
+    sent.mix_plan.filter((m) => m.ambient_gain_db).forEach((m) => add(W.sent[0] + 1.4, 'sent', 'log', `Vorbă în apropiere ${fmtT(m.start)}–${fmtT(m.end)} → ${m.ambient_gain_db} dB`));
+    add(W.sent[1] - 0.3, 'sent', 'result', sent.peaks.length ? `${count(sent.peaks.length, 'moment', 'momente')} de emoție · nimic adăugat, doar mixat` : 'Nicio reacție puternică · sunetul rămâne cum e');
+  }
+
+  add(W.pow[0], 'pow', 'start', 'Aleg unghiurile: tu rămâi vedeta, camerele oficiale arată scara');
+  if (edl) {
+    const segs = edl.segments;
+    segs.forEach((s, i) => {
+      const at = W.pow[0] + 0.5 + (i / segs.length) * (W.pow[1] - W.pow[0] - 1.1);
+      if (s.source.startsWith('official')) add(at, 'pow', 'log', `${fmtT(s.at_s)} → ${camName(s.source)} · ${reasonRo(s.reason)}`, { seg: i });
+      else ev.push({ at, agent: 'pow', kind: 'log', text: '', data: { seg: i, silent: true } });
+    });
+    add(W.pow[1] - 0.3, 'pow', 'result', `${count(edl.metrics.cuts, 'tăietură', 'tăieturi')} · fanul în ${Math.round(edl.metrics.fan_pov_ratio * 100)}% din clip`);
+  }
+
+  add(W.hook[0], 'hook', 'start', 'Caut cea mai tare secundă pentru început');
+  if (hook) {
+    add(W.hook[0] + 0.8, 'hook', 'log', `Vârful: ${MOMENT[hook.kind] ?? hook.kind}, la ${fmtT(hook.from)} (${Math.round(hook.strength * 100)}%)`);
+    add(W.hook[0] + 1.6, 'hook', 'log', 'Îl mut la 0:00 și scriu textul în stilul festivalului', { move: true });
+    add(W.hook[1] - 0.4, 'hook', 'result', `„${hook.caption}”`, { caption: hook.caption });
+  } else if (hook === null) {
+    add(W.hook[1] - 0.4, 'hook', 'result', 'Niciun moment nu poate deschide clipul · rămâne în ordine');
+  }
+
+  if (edl) {
+    add(W.render[0], 'glow', 'log', `Verific lista de montaj: ${count(edl.segments.length, 'segment', 'segmente')}, sunetul tău continuu ✓`);
+    add(W.render[0] + 0.6, 'glow', 'log', `Randez ${edl.output.width}×${edl.output.height} · ${edl.output.fps} fps`, { render: true });
+  }
+  add(W.render[1], 'glow', 'done', 'Gata. Clipul tău arată ca de festival — și sună ca tine.');
+
+  ev.sort((a, b) => a.at - b.at);
+  return {
+    events: ev,
+    windows: { glow: [0, W.render[1]], sync: [...W.sync], sent: [...W.sent], pow: [...W.pow], hook: [...W.hook], render: [...W.render] },
+    total: W.render[1] + 0.2,
+    results: {
+      sync,
+      sent: sent && { peaks: sent.peaks, ducked: sent.mix_plan.filter((m) => m.ambient_gain_db).length },
+      pow: edl && { cuts: edl.metrics.cuts, fanPov: edl.metrics.fan_pov_ratio, officials: Array.from(new Set(edl.segments.filter((s) => s.source.startsWith('official')).map((s) => camName(s.source)))) },
+      hook,
+    },
+  };
+}
+
+/** How far the script may play: just into the first agent whose result has not arrived yet, to the end once all have. */
+export function replayLimit({ sync, sent, edl, hook }: RunInput, finished: boolean): number {
+  if (!sync) return W.sync[0] + HOLD_S;
+  if (!sent) return W.sent[0] + HOLD_S;
+  if (!edl) return W.pow[0] + HOLD_S;
+  if (hook === undefined) return W.hook[0] + HOLD_S;
+  if (!finished) return W.render[0] + HOLD_S;
+  return Infinity;
+}
+
+/** The placeholder data as a finished run. SYNC's answer comes from the demo set list. */
+export function simulatedInput(sent: SentData, edl: Edl): RunInput {
+  const top = [...sent.peaks].filter((p) => p.type === 'scream').sort((a, b) => b.strength - a.strength)[0];
+  const caption = edl.overlays.find((o) => o.type === 'text')?.text;
+  return {
+    sync: { status: 'ok', artist: SET.artist, song: SET.song, section: 'build-up → drop → refren', setTime: SET.clipAt, confidence: 0.94 },
+    sent,
+    edl,
+    hook: top && caption ? { caption, from: top.t, kind: 'scream_drop', strength: top.strength } : null,
+  };
+}
+
+function peakLabel(p: SentPeak) {
+  if (p.type === 'scream') return `Țipăt la ${fmtT(p.t)} · ${Math.round(p.strength * 100)}%`;
+  if (p.type === 'cheering') return `Urale ${fmtT(p.t)}–${fmtT(p.end)}`;
+  return `Refren cântat ${fmtT(p.t)}–${fmtT(p.end)}`;
+}
+
+export function camName(source: string) {
+  if (source.includes('drone')) return 'Dronă';
+  if (source.includes('stage_cam')) return 'Camera de scenă';
+  if (source.includes('behind')) return 'Din spatele artistului';
+  return 'Tu';
+}
+
+function reasonRo(r: string) {
+  if (r.includes('blocked')) return 'imaginea ta e blocată';
+  if (r.includes("fan's view")) return 'imaginea ta nu se vede bine';
+  if (r.includes('scale')) return 'arată mulțimea la drop';
+  if (r.includes('sea of phones')) return 'marea de telefoane';
+  return r;
+}
+
+export type AgentPhase = 'idle' | 'active' | 'done';
+
+/**
+ * Drives a run in real time. speed 1 = ~23 s; the clock waits at `limit` (see replayLimit). Returns current time,
+ * visible events and per-agent phase/progress.
+ */
+export function useRun(script: RunScript | null, opts: { running: boolean; speed?: number; limit?: number }) {
+  const [t, setT] = useState(0);
+  const tRef = useRef(0);
+  const last = useRef<number | null>(null);
+  useEffect(() => {
+    if (!script || !opts.running) { last.current = null; return; }
+    let raf = 0;
+    const tick = (now: number) => {
+      if (last.current != null) tRef.current = Math.min(script.total, opts.limit ?? Infinity, tRef.current + ((now - last.current) / 1000) * (opts.speed ?? 1));
+      last.current = now;
+      setT(tRef.current);
+      if (tRef.current < script.total) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [script, opts.running, opts.speed, opts.limit]);
+
+  const reset = () => { tRef.current = 0; last.current = null; setT(0); };
+  const skipTo = (x: number) => { tRef.current = x; setT(x); };
+
+  const state = useMemo(() => {
+    if (!script) return null;
+    const visible = script.events.filter((e) => e.at <= t);
+    const phase = (k: keyof RunScript['windows']): AgentPhase => (t < script.windows[k][0] ? 'idle' : t < script.windows[k][1] ? 'active' : 'done');
+    const progress = (k: keyof RunScript['windows']) => Math.min(1, Math.max(0, (t - script.windows[k][0]) / (script.windows[k][1] - script.windows[k][0])));
+    const active: AgentId | 'render' | null = (['sync', 'sent', 'pow', 'hook', 'render'] as const).find((k) => phase(k) === 'active') ?? (t < script.windows.sync[0] ? 'glow' : null);
+    return { visible, phase, progress, active, done: t >= script.total - 0.2 };
+  }, [script, t]);
+
+  return { t, state, reset, skipTo };
+}

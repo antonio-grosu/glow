@@ -1,0 +1,13 @@
+# Pinned so every laptop (Linux, Mac) and the server run exactly the same versions.
+# Installed inside Docker: see Dockerfile / README.md.
+fastapi==0.165.2
+uvicorn==0.56.0
+pydantic==2.14.4
+numpy==2.5.5
+scipy==1.18.1
+librosa==1.0.1
+pillow==13.0.0
+matplotlib==3.11.2
+anthropic==2.18.0
+pytest==9.2.0
+ai-edge-litert==2.4.1

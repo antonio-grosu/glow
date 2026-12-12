@@ -1,0 +1,121 @@
+import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Universe, type Shot } from './universe';
+import { CoreWorld } from './core/world';
+import { useRoute, go } from '../shared/router';
+import { useStore, setState } from '../shared/store';
+import { USER, type FestivalId } from '../shared/data';
+import { Login } from './screens/Login';
+import { Clips } from './screens/Clips';
+import { Upload } from './screens/Upload';
+import { Studio } from './screens/Studio';
+
+const Ctx = createContext<Universe | null>(null);
+export const useUniverse = () => useContext(Ctx);
+const CoreCtx = createContext<CoreWorld | null>(null);
+/** GLOW's core: the living planet where clips are edited (from concept A). */
+export const useCore = () => useContext(CoreCtx);
+export const skinOf = (f: FestivalId) => (f === 'beachplease' ? 'bp' : 'nibiru');
+
+export function App() {
+  const route = useRoute();
+  const signedIn = useStore((s) => s.signedIn);
+  const festival = useStore((s) => s.festival);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const labels = useRef<HTMLDivElement>(null);
+  const [uni, setUni] = useState<Universe | null>(null);
+  const [resultMode, setResultMode] = useState(false);
+  const coreCanvas = useRef<HTMLCanvasElement>(null);
+  const coreLabels = useRef<HTMLDivElement>(null);
+  const [core, setCore] = useState<CoreWorld | null>(null);
+  const [coreOn, setCoreOn] = useState(false);
+
+  useEffect(() => {
+    const u = new Universe(canvas.current!, labels.current!);
+    setUni(u);
+    // the core is built once (shaders compiled while hidden), then sleeps until the studio
+    const c = new CoreWorld(coreCanvas.current!, coreLabels.current!);
+    c.setLayout('studio'); setCore(c);
+    const id = window.setTimeout(() => c.pause(), 700);
+    return () => { window.clearTimeout(id); u.dispose(); c.dispose(); };
+  }, []);
+
+  const screen = !signedIn ? 'login' : route.name === 'login' ? 'clips' : route.name;
+  useEffect(() => { if (signedIn && route.name === 'login') go('/clips'); }, [signedIn, route.name]);
+  useEffect(() => { uni?.setSkin(skinOf(festival)); core?.setSkin(skinOf(festival)); }, [uni, core, festival]);
+  useEffect(() => {
+    if (!uni) return;
+    void festival;
+    const map: Record<string, Shot> = { login: 'login', clips: 'clips', upload: 'upload', studio: 'studio', result: 'result' };
+    if (screen === 'result') uni.setShot('result'); else if (screen !== 'upload' && screen !== 'studio') uni.setShot(map[screen] ?? 'overview');
+    if (screen !== 'studio') uni.setLabelMode(screen === 'result' ? 'none' : 'all');
+    if (screen !== 'studio') { uni.setActive(null); uni.setBusy(false); uni.setPanelRect(null); }
+    if (screen !== 'login') uni.onBodyClick = null;
+  }, [uni, screen, resultMode, festival]);
+  useEffect(() => { if (screen !== 'studio') setResultMode(false); }, [screen]);
+
+  return (
+    <div className="e-root" data-skin={skinOf(festival)} data-screen={screen} data-result={screen === 'result' || resultMode ? '1' : undefined} data-core={coreOn ? '1' : undefined}>
+      <div className="e-stage"><canvas ref={canvas} /><div className="e-labels" ref={labels} /></div>
+      <div className="core-stage" aria-hidden={!coreOn}><canvas ref={coreCanvas} /><div className="core-labels" ref={coreLabels} /></div>
+      <div className="e-vignette" />
+      <Ctx.Provider value={uni}><CoreCtx.Provider value={core}>
+        {screen !== 'login' && <TopBar screen={screen} />}
+        <main className="e-screen" key={screen + (route.param ?? '')}>
+          {screen === 'login' && <Login />}
+          {screen === 'clips' && <Clips />}
+          {screen === 'upload' && <Upload />}
+          {(screen === 'studio' || screen === 'result') && <Studio clipId={route.param ?? 'fan_01'} startInResult={screen === 'result'} onResult={setResultMode} onCore={setCoreOn} />}
+        </main>
+      </CoreCtx.Provider></Ctx.Provider>
+    </div>
+  );
+}
+
+export function SkinSwitch() {
+  const festival = useStore((s) => s.festival);
+  const isBp = festival === 'beachplease';
+  const opts: { id: FestivalId; label: string; mark: ReactNode }[] = [
+    { id: 'beachplease', label: 'Beach, Please!', mark: <svg width="10" height="9" viewBox="0 0 11 10"><polygon points="0,0 11,0 5.5,10" fill="#19ff3c" /></svg> },
+    { id: 'galaxia', label: 'NIBIRU', mark: <i className="mk-planet" /> },
+  ];
+  return (
+    <div className="skin" role="tablist" aria-label="Festival">
+      {opts.map((o) => (
+        <button key={o.id} role="tab" aria-selected={(o.id === 'beachplease') === isBp} onClick={() => setState({ festival: o.id })}>{o.mark}<span>{o.label}</span></button>
+      ))}
+    </div>
+  );
+}
+
+function TopBar({ screen }: { screen: string }) {
+  const festival = useStore((s) => s.festival);
+  return (
+    <header className="bar">
+      <button className="brand" onClick={() => go('/clips')} aria-label="GLOW, clipurile mele">
+        <span className="brand-star" />
+        <span className="brand-word">GLOW</span>
+        <span className="brand-sub">univers · {festival === 'beachplease' ? 'Beach, Please! 2027' : 'NIBIRU 2027'}</span>
+      </button>
+      <nav className="nav">
+        {([['clips', 'Clipurile mele', '/clips'], ['upload', 'Clip nou', '/upload'], ['studio', 'Studio', '/studio/fan_01']] as const).map(([k, l, p]) => (
+          <button key={k} className={screen === k || (k === 'studio' && screen === 'result') ? 'on' : ''} onClick={() => go(p)}>{l}</button>
+        ))}
+      </nav>
+      <div className="bar-right">
+        <SkinSwitch />
+        <button className="avatar" title="Ieși" onClick={() => { setState({ signedIn: false }); go('/login'); }}>{USER.initials}</button>
+      </div>
+    </header>
+  );
+}
+
+/** A HUD frame: thin border, corner brackets, a mono header with a code on the right. */
+export function Hud({ title, code, children, className = '', style }: { title?: string; code?: string; children: ReactNode; className?: string; style?: CSSProperties }) {
+  return (
+    <section className={`hud ${className}`} style={style}>
+      <i className="c tl" /><i className="c tr" /><i className="c bl" /><i className="c br" />
+      {title && <header className="hud-h"><span>{title}</span>{code && <em>{code}</em>}</header>}
+      {children}
+    </section>
+  );
+}

@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.env
+
+# Large media stays local
+footage/**/*.mp4
+footage/**/*.mov
+footage/**/*.wav
+footage/**/*.mp3
+demo/*.mp4
+runs/
+
+# Web
+node_modules/
+dist/
+.DS_Store
+
+# Generated placeholder media (regenerate with: cd web && npm run media)
+web/public/media/
+web/tools/footage/out/
+
+# Python tests
+.pytest_cache/
+demo/*.jpg
+demo/verify.json
+
+# Model files (download them: docs/sent-yamnet.md)
+models/**/*.tflite
+
+# Footage archives shared between teammates (docs/onboarding.md)
+*.tgz
+
+# TikTok test clips + manifest (real people, internal tests only)
+footage/tiktok/
