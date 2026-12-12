@@ -3,8 +3,8 @@
     python -m glow.db migrate     apply the migrations that are missing (the API also does it when it starts)
 
 The file is runs/glow.sqlite3, or the path in the GLOW_DB environment variable (the tests use a temporary file).
-A migration is glow/migrations/NNN_<name>.sql: plain SQL, without BEGIN or COMMIT. It runs once, in one transaction
-together with its row in schema_migrations, so it is applied completely or not at all.
+A migration is glow/migrations/NNN_<name>.sql: plain SQL, without BEGIN, COMMIT or ROLLBACK (they are refused). It runs
+once, in one transaction together with its row in schema_migrations, so it is applied completely or not at all.
 
 Rule: never use the database from `async def` code. Every async request runs on the event loop's one thread, so they
 would all share one connection and one transaction. Use it from `def` endpoints (FastAPI runs them in worker threads)
@@ -126,6 +126,28 @@ def pending(folder: Path | str | None = None) -> list[str]:
     return [file.name for number, file in migration_files(folder) if number not in done]
 
 
+def _run_script(conn: sqlite3.Connection, file: Path) -> None:
+    """Run a migration's SQL inside the open transaction. BEGIN, COMMIT and ROLLBACK are refused before they run, so a
+    migration can never save part of itself."""
+    refused = []
+
+    def no_transaction_control(action: int, *_) -> int:
+        if action == sqlite3.SQLITE_TRANSACTION:
+            refused.append(action)
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    conn.set_authorizer(no_transaction_control)
+    try:
+        conn.executescript(file.read_text())
+    except sqlite3.DatabaseError as e:
+        if refused:
+            raise RuntimeError(f"migration {file.name} must not contain BEGIN, COMMIT or ROLLBACK") from e
+        raise
+    finally:
+        conn.set_authorizer(None)
+
+
 def _check_references(conn: sqlite3.Connection, file: Path) -> None:
     """Refuse a migration that leaves a row pointing at a row that does not exist."""
     broken = conn.execute("PRAGMA foreign_key_check").fetchall()
@@ -153,9 +175,7 @@ def migrate(folder: Path | str | None = None) -> list[str]:
             with transaction():
                 if number in _applied(conn):  # checked under the write lock: another process may have just applied it
                     continue
-                conn.executescript(file.read_text())
-                if not conn.in_transaction:
-                    raise RuntimeError(f"migration {file.name} must not contain BEGIN, COMMIT or ROLLBACK")
+                _run_script(conn, file)
                 _check_references(conn, file)
                 conn.execute("INSERT INTO schema_migrations (version, name) VALUES (?, ?)", (number, file.name))
         finally:

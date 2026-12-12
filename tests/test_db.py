@@ -152,11 +152,22 @@ def test_a_failing_migration_is_rolled_back_completely(tmp_path):
     assert {"good", "half", "after"} <= tables()
 
 
-def test_a_migration_may_not_end_the_transaction(tmp_path):
-    folder = write_migrations(tmp_path / "migrations", {"001_commits.sql": "CREATE TABLE t (x);\nCOMMIT;"})
-    with pytest.raises(RuntimeError, match="must not contain BEGIN, COMMIT or ROLLBACK"):
-        db.migrate(folder)
-    assert schema_migrations() == []
+@pytest.mark.parametrize("sql", [
+    "CREATE TABLE t (x);\nCOMMIT;",
+    "CREATE TABLE t (x);\nCOMMIT;\nBEGIN;\nCREATE TABLE u (x);",
+    "CREATE TABLE t (x);\nROLLBACK;\nCREATE TABLE u (x);",
+    "BEGIN;\nCREATE TABLE t (x);",
+])
+def test_a_migration_may_not_control_the_transaction(tmp_path, sql):
+    """BEGIN, COMMIT and ROLLBACK are refused before they run: nothing of the migration is saved."""
+    folder = write_migrations(tmp_path / "migrations", {"001_a.sql": "CREATE TABLE a (x);", "002_commits.sql": sql})
+    for _ in range(2):  # the next run fails the same clear way, not with "table t already exists"
+        with pytest.raises(RuntimeError, match="002_commits.sql must not contain BEGIN, COMMIT or ROLLBACK"):
+            db.migrate(folder)
+        assert "t" not in tables() and "u" not in tables()
+        assert [r["name"] for r in schema_migrations()] == ["001_a.sql"]
+    (folder / "002_commits.sql").write_text("CREATE TABLE t (x);")
+    assert db.migrate(folder) == ["002_commits.sql"]
 
 
 AUTH = """

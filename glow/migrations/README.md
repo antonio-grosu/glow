@@ -1,8 +1,9 @@
 # Database migrations
 
-Every change to the database is a file here: `NNN_<name>.sql` (e.g. `001_auth.sql`), plain SQL without `BEGIN` or
-`COMMIT`. `glow/db.py` applies the files that are not yet in the `schema_migrations` table, in number order, each in one
-transaction: a file is applied completely or not at all. The API does it when it starts; by hand:
+Every change to the database is a file here: `NNN_<name>.sql` (e.g. `001_auth.sql`), plain SQL without `BEGIN`,
+`COMMIT` or `ROLLBACK` (they are refused). `glow/db.py` applies the files that are not yet in the `schema_migrations`
+table, in number order, each in one transaction: a file is applied completely or not at all. The API does it when it
+starts; by hand:
 
 ```bash
 docker compose run --rm glow python -m glow.db migrate
