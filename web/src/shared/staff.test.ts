@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { answerFromMocks } from './mocks';
 import { staffMocks } from './mocks/staff';
-import { noteProblem, queueUrl, statusOf, withReview, withSaved, type Queue, type StaffClip } from './staff';
+import { noteProblem, queueUrl, statusOf, withPage, withReview, withRollback, withSaved, type Queue, type StaffClip } from './staff';
 
 const NOW = '2026-12-12T18:00:00Z';
 const clip = (id: string, review: StaffClip['review'] = null) => ({ id, review }) as StaffClip;
@@ -63,5 +63,31 @@ describe('the mocks follow the BE-15 contract', () => {
   it('answers a fan with 403 forbidden', async () => {
     sessionStorage.setItem('glow.mockSession', 'u_fan001');
     expect((await get('/api/staff/workload')).status).toBe(403);
+  });
+});
+
+describe('withRollback (a failed save, for that clip only)', () => {
+  it('puts a clip that left the filter back in its place, and counts it as open again', () => {
+    const optimistic = withReview(queue(), 'a', 'approved', '', 'Ana', { status: 'new', festival: null }, NOW);
+    const back = withRollback(optimistic, clip('a'), 0);
+    expect(back.clips.map((c) => c.id)).toEqual(['a', 'b', 'c']);
+    expect(back.open_count).toBe(2);
+  });
+  it('keeps the other decisions made meanwhile', () => {
+    const both = withReview(withReview(queue(), 'a', 'approved', '', 'Ana', { status: null, festival: null }, NOW), 'b', 'rejected', '', 'Ana', { status: null, festival: null }, NOW);
+    const back = withRollback(both, clip('a'), 0);
+    expect(back.clips.map((c) => statusOf(c))).toEqual(['new', 'rejected', 'approved']);
+    expect(back.open_count).toBe(1);
+  });
+  it('does not count a clip that was already decided before', () => {
+    const changed = withReview(queue(), 'c', 'rejected', '', 'Ana', { status: null, festival: null }, NOW);
+    expect(withRollback(changed, queue().clips[2], 2).open_count).toBe(2);
+  });
+});
+
+describe('withPage', () => {
+  it('adds the next page once, with its counter and cursor', () => {
+    const next = withPage(queue(), { clips: [clip('c'), clip('d')], next: 'd', open_count: 5 });
+    expect([next.clips.map((c) => c.id), next.next, next.open_count]).toEqual([['a', 'b', 'c', 'd'], 'd', 5]);
   });
 });

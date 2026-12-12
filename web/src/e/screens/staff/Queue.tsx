@@ -6,7 +6,7 @@ import { FESTIVAL, FESTIVALS, type FestivalId } from '../../../shared/data';
 import { errorCopy } from '../../../shared/errors';
 import { fmtViews } from '../../../shared/format';
 import {
-  fetchQueue, fetchWorkload, MAX_NOTE_CHARS, noteProblem, reviewClip, STATUS_WORD, statusOf, withReview, withSaved,
+  fetchQueue, fetchWorkload, MAX_NOTE_CHARS, noteProblem, reviewClip, STATUS_WORD, statusOf, withPage, withReview, withRollback, withSaved,
   type Decision, type Filters, type Queue as QueueData, type ReviewStatus, type StaffClip, type StaffShare,
 } from '../../../shared/staff';
 import { useStore } from '../../../shared/store';
@@ -25,44 +25,52 @@ export function Queue() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const latest = useRef<QueueData | null>(null);
+  const generation = useRef(0);
   if (load.kind === 'ready') latest.current = load.queue;
 
   const loadQueue = useCallback(async (wanted: Filters) => {
+    const mine = ++generation.current;
     setLoad({ kind: 'loading' });
     setMore('idle');
     try {
-      setLoad({ kind: 'ready', queue: await fetchQueue(wanted) });
+      const queue = await fetchQueue(wanted);
+      if (mine === generation.current) setLoad({ kind: 'ready', queue });
     } catch (error) {
-      setLoad({ kind: 'error', message: errorCopy(error) });
+      if (mine === generation.current) setLoad({ kind: 'error', message: errorCopy(error) });
     }
   }, []);
   useEffect(() => { void loadQueue(filters); }, [filters, loadQueue]);
 
   const loadMore = async () => {
-    const queue = latest.current;
-    if (!queue?.next) return;
+    const cursor = latest.current?.next;
+    if (!cursor) return;
+    const mine = generation.current;
     setMore('loading');
     try {
-      const page = await fetchQueue(filters, queue.next);
-      const known = new Set(queue.clips.map((c) => c.id));
-      setLoad({ kind: 'ready', queue: { ...page, clips: [...queue.clips, ...page.clips.filter((c) => !known.has(c.id))] } });
+      const page = await fetchQueue(filters, cursor);
+      if (mine !== generation.current || !latest.current) return;
+      setLoad({ kind: 'ready', queue: withPage(latest.current, page) });
       setMore('idle');
     } catch (error) {
-      setMore(errorCopy(error));
+      if (mine === generation.current) setMore(errorCopy(error));
     }
   };
 
   const decide = async (clipId: string, decision: Decision, note: string) => {
     const before = latest.current;
-    if (!before) return;
+    const original = before?.clips.find((c) => c.id === clipId);
+    if (!before || !original) return;
+    const index = before.clips.indexOf(original);
+    const mine = generation.current;
     setSaveError(null);
     setLoad({ kind: 'ready', queue: withReview(before, clipId, decision, note, me, filters, new Date().toISOString()) });
     try {
       const saved = await reviewClip(clipId, decision, note);
-      if (latest.current) setLoad({ kind: 'ready', queue: withSaved(latest.current, saved) });
+      if (mine === generation.current && latest.current) setLoad({ kind: 'ready', queue: withSaved(latest.current, saved) });
     } catch (error) {
-      setLoad({ kind: 'ready', queue: before });
       setSaveError(`Decizia nu a fost salvată. ${errorCopy(error)}`);
+      if (mine === generation.current && latest.current) setLoad({ kind: 'ready', queue: withRollback(latest.current, original, index) });
+      else void loadQueue(filters);
     }
   };
 
