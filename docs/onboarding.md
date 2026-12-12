@@ -32,8 +32,9 @@ main                          the empty repo skeleton (GitHub's main does not ev
      └─ backend/edl-render    PR #2  Docker, EDL format + validator, renderer, checker   (backend step 1)
          └─ backend/sync      PR #3  SYNC: where a clip sits in the concert                (backend step 2)
              └─ backend/sent  PR #4  SENT: the fan's emotion + mix plan                   (backend step 3)
+                 ├─ backend/sent-yamnet PR #6  YAMNet and hybrid classifiers in SENT     (a teammate)
                  └─ backend/pow PR #5  POW + the first automatic edit (python -m glow.run) (backend step 4)
-                     └─ backend/hook PR #6  HOOK: the strongest moment first + caption        (backend step 5)  <- newest
+                     └─ backend/hook PR #7  HOOK: the strongest moment first + caption        (backend step 5)  <- newest
 ```
 
 **Always start from the newest branch** (today `backend/hook`) and open your PR **against that branch**, not
