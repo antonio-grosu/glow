@@ -153,6 +153,12 @@ def test_fan_01_features_match_its_edl_and_hook(tmp_path):
     assert f["official_ratio"] == round(1 - edl["metrics"]["fan_pov_ratio"], 3)
     assert f["avg_shot_s"] == round(edl["metrics"]["duration_s"] / (edl["metrics"]["cuts"] + 1), 3)
     assert f["slow_motion"] == any(s["speed"] < 1 for s in edl["segments"])
+    # what CLAUDE.md (POW, HOOK) knows of fan_01's edit, not computed by the code under test: a 16.6 s window plus
+    # the 1-2 s hook, 86% fan, slow motion on the scream, a caption written for a scream at the drop
+    assert f["slow_motion"] is True
+    assert f["duration_bucket"] == "15–30 s"
+    assert f["official_bucket"] == "1–20%"
+    assert f["caption_template"] in [template for template, _ in HOOK.TEMPLATES["scream_drop"]]
 
 
 # ------------------------------------------------------------------ 2. the simulated dataset
