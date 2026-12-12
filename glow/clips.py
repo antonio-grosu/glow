@@ -78,6 +78,18 @@ def get_owned(clip_id: str, user_id: str) -> dict | None:
                                          (clip_id, user_id)).fetchone())
 
 
+def page(user_id: str, limit: int, before: str | None = None) -> tuple[list[dict], str | None]:
+    """The user's clips, newest first, `limit` of them, after the clip whose id is `before`; and the next page's cursor
+    (the last clip's id), or None on the last page. A cursor that is not one of the user's clips gives an empty page."""
+    rows = db.connect().execute(
+        "SELECT * FROM clips WHERE user_id = :user AND (:before IS NULL OR (created_at, id) <"
+        " (SELECT created_at, id FROM clips WHERE id = :before AND user_id = :user))"
+        " ORDER BY created_at DESC, id DESC LIMIT :limit",
+        {"user": user_id, "before": before, "limit": limit + 1}).fetchall()
+    found = [_decoded(row) for row in rows[:limit]]
+    return found, found[-1]["id"] if len(rows) > limit else None
+
+
 def events(clip_id: str) -> list[dict]:
     """The clip's events so far, in order."""
     return json.loads(db.connect().execute("SELECT events FROM clips WHERE id = ?", (clip_id,)).fetchone()["events"])
