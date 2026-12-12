@@ -16,3 +16,7 @@ runs/
 node_modules/
 dist/
 .DS_Store
+
+# Generated placeholder media (regenerate with: cd web && npm run media)
+web/public/media/
+web/tools/footage/out/
