@@ -8,15 +8,15 @@ Sign-up accepts the current terms in the same call (glow/auth_api.py), and every
 
 Upload guard: every upload route gets `dependencies=[Depends(terms_api.require_terms)]`: today `POST /api/runs`, and
 `POST /api/groups/{id}/clips` when BE-11 adds it. A signed-in fan who has not accepted the current version gets 403
-terms_not_accepted before the upload is read.
+terms_not_accepted before the upload is read; without a valid session, 401 not_signed_in.
 """
 from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Response
 
-from glow import auth, auth_api, terms
+from glow import auth_api, terms
 from glow.errors import ApiError
 
 router = APIRouter()
@@ -40,17 +40,9 @@ def accept_terms(user: dict = Depends(auth_api.current_user), body: dict = Depen
     return Response(status_code=204)
 
 
-def require_terms(request: Request) -> None:
-    """Upload guard (US-17): 403 terms_not_accepted when a signed-in fan has not accepted the current version. Staff are
-    not asked: the team makes their accounts and they do not upload fan clips.
-
-    Uploads without a valid session pass as before: until runs have owners (BE-03/BE-04), the demo upload works
-    signed out. As a route dependency it runs before the endpoint reads the body."""
-    if not request.cookies.get(auth.SESSION_COOKIE):
-        return
-    try:
-        user = auth_api.current_user(request)
-    except ApiError:
-        return                                      # expired or unknown session: treated as signed out
+def require_terms(user: dict = Depends(auth_api.current_user)) -> None:
+    """Upload guard (US-17): 401 not_signed_in without a valid session (uploads have owners, BE-04), 403
+    terms_not_accepted when a fan has not accepted the current version. Staff are not asked: the team makes their
+    accounts and they do not upload fan clips. As a route dependency it runs before the endpoint reads the body."""
     if user["role"] == "fan" and not terms.accepted_current(user["id"]):
         raise ApiError(403, "terms_not_accepted", "accept the current terms before uploading")

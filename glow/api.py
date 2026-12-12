@@ -4,10 +4,13 @@
     GET  /api/runs/<id>/events        Server-Sent Events, one per step, then "finished" or "failed"; a "heartbeat"
                                       event every 2 s while nothing happens, so a client notices a dead connection
     GET  /api/runs/<id>/files/<name>  final.mp4, sync.json, sent.json, hook.json, edit.edl.json, glow.json
+    POST /api/runs/<id>/retry         -> 202 {"id": ...}: a failed clip is edited again from the same upload
 
-Runs are processed one at a time, in the order they arrive, and are kept in memory: a restarted server forgets them
-(their files stay in runs/web/). At startup the database is brought up to date (glow/db.py) and the terms are loaded.
-A signed-in fan who has not accepted the current terms cannot upload: 403 terms_not_accepted (glow/terms_api.py).
+Every endpoint needs sign-in (401 not_signed_in). A run is a clip owned by the fan who uploaded it (glow/clips.py):
+another user's run answers 404 not_found. A fan has at most 3 clips queued or processing (429 too_many_in_progress).
+Runs are processed one at a time, in the order they arrive; their events are stored, and a restarted server queues
+again the clips it had not finished. At startup the database is brought up to date (glow/db.py) and the terms are
+loaded. A fan who has not accepted the current terms cannot upload: 403 terms_not_accepted (glow/terms_api.py).
 Errors answer {"detail": ..., "code": ...} (glow/errors.py).
 Run: docker compose up   ->   http://127.0.0.1:8000/health
 """
@@ -15,9 +18,8 @@ import asyncio
 import json
 import logging
 import shutil
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
@@ -25,7 +27,7 @@ from uuid import uuid4
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import FileResponse, StreamingResponse
 
-from glow import auth_api, db, doctor, errors, orchestrator, password_reset_api, terms, terms_api
+from glow import auth_api, clips, db, doctor, errors, orchestrator, password_reset_api, terms, terms_api
 from glow.errors import ApiError
 from glow.media import FFmpegError, probe
 
@@ -42,11 +44,25 @@ logger = logging.getLogger("glow.api")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """At startup: apply the database migrations that are missing, then load the terms (a broken file stops GLOW)."""
+    """At startup: apply the database migrations that are missing, load the terms (a broken file stops GLOW), then
+    queue again the clips the last server did not finish."""
     applied = await asyncio.to_thread(db.migrate)
     logger.info("database %s: %s", db.path(), f"applied {', '.join(applied)}" if applied else "up to date")
     logger.info("terms: current version %s", terms.current().version)   # reads and checks every version
+    unfinished = await asyncio.to_thread(requeue_at_startup)
+    if unfinished:
+        logger.info("queued again after a restart: %s", ", ".join(unfinished))
+    for clip_id in unfinished:
+        queue(clip_id)
     yield
+
+
+def requeue_at_startup() -> list[str]:
+    """clips.requeue_unfinished(), skipped when 002_clips.sql's table is not there (a test may start the API with
+    other migrations)."""
+    if not db.connect().execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'clips'").fetchone():
+        return []
+    return clips.requeue_unfinished()
 
 
 app = FastAPI(title="GLOW", lifespan=lifespan)
@@ -57,18 +73,6 @@ app.include_router(password_reset_api.router)  # /api/auth/password-reset[/confi
 worker = ThreadPoolExecutor(max_workers=1)
 
 
-@dataclass
-class Run:
-    id: str
-    dir: Path
-    clip: Path
-    events: list[dict] = field(default_factory=list)
-    context: dict = field(default_factory=dict)  # festival, event, recorded_at (+ source), candidates; in glow.json
-    event_step: dict | None = None               # the first live step: which event (festival · stage · night)
-
-
-runs: dict[str, Run] = {}
-
 
 @app.get("/health")
 def health() -> dict:
@@ -77,22 +81,23 @@ def health() -> dict:
 
 
 @app.post("/api/runs", status_code=201, dependencies=[Depends(terms_api.require_terms)])
-async def create_run(request: Request, name: str) -> dict:
-    """Store the uploaded clip and queue it for the agents."""
+async def create_run(request: Request, name: str, festival: str | None = None, recorded_at: str | None = None,
+                     user: dict = Depends(auth_api.current_user)) -> dict:
+    """Store the uploaded clip as the user's clip and queue it for the agents. Everything that can refuse it (type,
+    festival, time, event, the 3-in-progress limit) is checked before the body is stored: a refused upload writes
+    nothing."""
     from glow import festivals, media
 
     clip_name = Path(name).name
     if Path(clip_name).suffix.lower() not in VIDEO_SUFFIXES or clip_name.startswith("."):
         raise ApiError(400, "bad_type", f"GLOW takes {', '.join(sorted(VIDEO_SUFFIXES))} videos, not '{name}'")
-    # ?festival= and ?recorded_at= are read here rather than as parameters, so the route's signature stays as it is.
-    # Both are checked, and the event found, before the body is stored: a refused upload writes nothing.
-    festival_id = request.query_params.get("festival")
-    if not festival_id:
+    if not festival:
         logger.warning("upload without a festival: using beachplease until the web app sends one (FE-02)")
-        festival_id = "beachplease"
-    festival = festivals.get(festival_id)                                               # 400 unknown_festival
-    fan_time = festivals.parse_recorded_at(request.query_params.get("recorded_at"))    # 400 bad_recorded_at
-    resolution = festivals.resolve(festival.id, fan_time)                               # 409 no_reference
+        festival = "beachplease"
+    festival_id = festivals.get(festival).id                                            # 400 unknown_festival
+    fan_time = festivals.parse_recorded_at(recorded_at)                                 # 400 bad_recorded_at
+    resolution = festivals.resolve(festival_id, fan_time)                               # 409 no_reference
+    await asyncio.to_thread(clips.check_room, user["id"])                               # 429 too_many_in_progress
     run_id = f"{Path(clip_name).stem}_{datetime.now():%Y%m%d-%H%M%S}_{uuid4().hex[:6]}"
     run_dir = RUNS_DIR / run_id
     clip = run_dir / "upload" / clip_name
@@ -102,14 +107,14 @@ async def create_run(request: Request, name: str) -> dict:
         await asyncio.to_thread(check_video, clip)
         if fan_time is None:     # the file's own recording time may name the event; it never refuses (festivals.py)
             file_time = await asyncio.to_thread(media.creation_time, clip)
-            resolution = festivals.resolve(festival.id, file_time=file_time)
+            resolution = festivals.resolve(festival_id, file_time=file_time)
+        context = resolution.public()
+        await asyncio.to_thread(clips.create, run_id, user["id"], clip_name, run_dir, context, resolution.step())
     except Exception:
         shutil.rmtree(run_dir)
         raise
-    run = Run(id=run_id, dir=run_dir, clip=clip, context=resolution.public(), event_step=resolution.step())
-    runs[run_id] = run
-    worker.submit(process, run)
-    return {"id": run_id, **run.context}
+    queue(run_id)
+    return {"id": run_id, **context}
 
 
 async def save_upload(request: Request, path: Path) -> None:
@@ -142,40 +147,51 @@ def list_festivals() -> dict:
     return {"festivals": festivals.catalogue()}
 
 
-def process(run: Run) -> None:
-    """Runs in the worker thread: the whole chain, every step reported as an event."""
-    if run.event_step:
-        run.events.append(run.event_step)    # first: the event the clip is from (glow/festivals.py)
-        if run.context.get("candidates", 1) > 1:
-            logger.info("run %s: %s", run.id, run.event_step["line"])
+def queue(clip_id: str) -> None:
+    """Hand the clip to the worker. A crash outside the agents (the database, say) is logged, not lost in the thread."""
+    worker.submit(process, clip_id).add_done_callback(log_crash)
+
+
+def log_crash(job: Future) -> None:
+    if job.exception():
+        logger.error("the worker crashed", exc_info=job.exception())
+
+
+def process(clip_id: str) -> None:
+    """Runs in the worker thread, on its own database connection: the whole chain, every step stored as an event."""
+    clip = clips.start(clip_id)
+    run_dir = Path(clip["run_dir"])
+    if clip["context"]["candidates"] > 1:
+        logger.info("run %s: %s", clip_id, clip["events"][0]["line"])
     try:
-        report = orchestrator.run(run.clip, run_dir=run.dir, log=logger.info, on_step=run.events.append,
-                                  context=run.context or None)
+        report = orchestrator.run(run_dir / "upload" / clip["original_name"], run_dir=run_dir, log=logger.info,
+                                  on_step=lambda event: clips.append_event(clip_id, event), context=clip["context"])
     except Exception as e:
-        logger.exception("run %s failed", run.id)
-        run.events.append({"state": "failed", "error": f"{type(e).__name__}: {e}"})
+        logger.exception("run %s failed", clip_id)
+        clips.fail(clip_id, f"{type(e).__name__}: {e}")
         return
-    failed_checks = [c["name"] for c in report.get("checks", []) if not c["ok"]]
-    run.events.append({"state": "finished", "ok": report["ok"], "problems": report["problems"],
-                       "failed_checks": failed_checks, "seconds": report["seconds"]})
+    clips.finish(clip_id, run_dir, report)
 
 
-def find_run(run_id: str) -> Run:
-    if run_id not in runs:
-        raise ApiError(404, "not_found", f"no run '{run_id}' (runs are forgotten when the server restarts)")
-    return runs[run_id]
+def find_run(run_id: str, user: dict) -> dict:
+    """The user's clip with this id; 404 for a clip that does not exist and for anyone else's alike."""
+    clip = clips.get_owned(run_id, user["id"])
+    if clip is None:
+        raise ApiError(404, "not_found", f"no run '{run_id}'")
+    return clip
 
 
 @app.get("/api/runs/{run_id}/events")
-def run_events(run_id: str) -> StreamingResponse:
-    """Every event of the run so far, then the new ones as they happen; the stream ends after the last one."""
-    run = find_run(run_id)
+def run_events(run_id: str, user: dict = Depends(auth_api.current_user)) -> StreamingResponse:
+    """Every event of the run so far, then the new ones as they happen; the stream ends after the last one. The events
+    are read from the database, so a stream opened after a restart replays them all."""
+    find_run(run_id, user)
 
     async def stream():
         sent = 0
         quiet_s = 0.0
         while True:
-            for event in run.events[sent:]:
+            for event in (await asyncio.to_thread(clips.events, run_id))[sent:]:
                 sent += 1
                 quiet_s = 0.0
                 yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
@@ -191,9 +207,18 @@ def run_events(run_id: str) -> StreamingResponse:
 
 
 @app.get("/api/runs/{run_id}/files/{file_name}")
-def run_file(run_id: str, file_name: str) -> FileResponse:
-    run = find_run(run_id)
-    path = run.dir / file_name
+def run_file(run_id: str, file_name: str, user: dict = Depends(auth_api.current_user)) -> FileResponse:
+    path = Path(find_run(run_id, user)["run_dir"]) / file_name
     if file_name not in RESULT_FILES or not path.exists():
         raise ApiError(404, "not_found", f"run '{run_id}' has no file '{file_name}' (yet)")
     return FileResponse(path)
+
+
+@app.post("/api/runs/{run_id}/retry", status_code=202)
+def retry_run(run_id: str, user: dict = Depends(auth_api.current_user)) -> dict:
+    """Edit a failed clip again from the same upload; 409 not_failed for a clip that did not fail."""
+    find_run(run_id, user)
+    if not clips.requeue_failed(run_id):
+        raise ApiError(409, "not_failed", f"run '{run_id}' did not fail: only a failed run can be tried again")
+    queue(run_id)
+    return {"id": run_id}
