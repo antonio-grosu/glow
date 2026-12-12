@@ -1,10 +1,11 @@
 """Screenshot the running prototype for quick visual checks (final checks happen in real Chrome).
-usage: shoot.py OUTDIR route[@t1,t2,...] ...   e.g. login@3 clips@4 studio/fan_01@2,6,12,20,27
+usage: [GLOW_PORT=5174] shoot.py OUTDIR route[@t1,t2,...] ... [--w=1440 --h=691]   e.g. login@3 clips@4 studio/fan_01@2,6,12,20,27
 """
 import asyncio, sys
 from playwright.async_api import async_playwright
 ARGS = ["--use-gl=angle", "--use-angle=vulkan", "--enable-gpu", "--ignore-gpu-blocklist", "--autoplay-policy=no-user-gesture-required"]
-BASE = "http://127.0.0.1:5173/"
+import os
+BASE = f"http://127.0.0.1:{os.environ.get('GLOW_PORT', '5173')}/"
 async def main(out, items, w=1440, h=900):
     async with async_playwright() as p:
         b = await p.chromium.launch(headless=True, args=ARGS)
