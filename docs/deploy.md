@@ -19,8 +19,8 @@ docker compose up -d      # restarts the API with the new code
 
 ## 2. The environment for tonight (12 Dec)
 
-`docker-compose.yml` on main passes only two GLOW variables into the container: `GLOW_STATS_SIMULATED` and
-`GLOW_TIKTOK_DEMO`. Both default to `1`. A variable that is only exported in the server's shell does **not** reach the
+`docker-compose.yml` on main passes three demo switches into the container: `GLOW_STATS_SIMULATED`,
+`GLOW_TIKTOK_DEMO` and `GLOW_DEMO_NO_REFERENCE`. All three default to `1`. A variable that is only exported in the server's shell does **not** reach the
 API. Put them all in a `docker-compose.override.yml` next to `docker-compose.yml`. Compose reads that file automatically
 and adds its `environment` to the service's. It is a server file: don't commit it.
 
@@ -32,17 +32,22 @@ services:
       GLOW_PUBLIC_URL: https://glow.grosu-development.com    # the address in password-reset links
       GLOW_STATS_SIMULATED: "1"                              # post stats are simulated, labelled "simulat" in the app
       GLOW_TIKTOK_DEMO: "1"                                  # TikTok connect is the labelled DEMO stand-in, no real OAuth
-      # GLOW_DEMO_NO_REFERENCE: "1"                          # only once task A is merged to main: read its README section first
+      GLOW_DEMO_NO_REFERENCE: "1"                            # uploads work without a reference recording (DEMO, below)
 ```
 
 Then `docker compose up -d` again. `docker compose config` shows the environment the container will get.
 
-If task A changes `docker-compose.yml` to pass these variables itself, follow its README section instead.
+`GLOW_DEMO_NO_REFERENCE=1` is a labelled DEMO fallback (`glow/festivals.py`). When the festival has no event with a
+ready reference recording, the upload is accepted instead of `409 no_reference`. The clip is kept with
+`"reference": "demo_none"` and no event, and its first step in the app says "DEMO: no official recording yet, the edit
+uses your footage only". SYNC then finds nothing, so the edit uses the fan's own sound and picture, with no official
+cameras. When an event's reference is ready, uploads use it as before. Set it to `"0"` to get `409 no_reference` back.
 
 ## 3. Optional: the synthetic test footage
 
-The server has no footage: `/health` says `footage: 0 fan clips, 0 official cameras`, and every upload answers
-`409 no_reference` until the test event has its reference recording (`footage/official/stage_cam.mp4`). The footage is
+The server has no footage: `/health` says `footage: 0 fan clips, 0 official cameras`. Until the test event has its
+reference recording (`footage/official/stage_cam.mp4`), uploads work only through `GLOW_DEMO_NO_REFERENCE` (section 2),
+without official cameras; with it off they answer `409 no_reference`. The footage is
 gitignored, so `git pull` never brings it. To make it on the server:
 
 ```bash
@@ -77,8 +82,8 @@ server.
 
 What failures mean:
 
-- `upload 409 no_reference`: there is no reference recording yet. See section 3, or switch on
-  `GLOW_DEMO_NO_REFERENCE` once task A is merged.
+- `upload 409 no_reference`: there is no reference recording yet and `GLOW_DEMO_NO_REFERENCE` is off. See section 3,
+  or switch it on (section 2). `docker compose config` shows whether the container gets it.
 - `me/perks 404 not_found`: the server runs code older than the perks (BE-09). See section 1.
 - `run finished … ok: False` with `failed check: sound in place` is still a `PASS`. The whole chain ran and rendered;
   GLOW's own render check fails on a test pattern with a pure tone. This is what a local run gives.

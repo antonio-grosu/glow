@@ -4,29 +4,32 @@ reference recording SYNC can search (CLAUDE.md section 12; plan: BE-03).
 FESTIVALS mirrors `FESTIVALS` in web/src/shared/data.ts (id, name, family): it is the one list of festivals on the
 backend. Change both together.
 
-Until BE-17 moves events into the database, the catalogue holds one SIMULATED event: footage/metadata.json says what was
-played and where its reference is, SIMULATED_EVENT below says when. BE-17 replaces `events_for()` and `metadata_for()`;
-the rules in `pick()` stay:
+The events and their references are in the database (glow/events.py, BE-17): `events_for()` reads them and
+`metadata_for()` writes an event's metadata for the agents. The rules of `pick()`:
 
-1. A time from the fan is strict: the event whose [starts_at - 1 h, ends_at + 1 h] contains it, and whose reference is
-   ready (and covers that time, when its span is known). Otherwise 409 no_reference, before the upload is stored.
-2. A time from the file (`creation_time`) is only a hint: used when it is plausible and lands in such an event, else
-   ignored. Phone clocks and re-encoded files are often wrong, and refusing after the upload would waste it.
+1. A time from the fan is strict: the events whose [starts_at - 1 h, ends_at + 1 h] contains it must have a reference
+   that is ready (and covers that time, when its span is known). None of them: 409 no_reference, before the upload is
+   stored. Only some of them: those are the candidates, and none is named as certain (the clip may be from another).
+2. A time from the file (`creation_time`) is a hint: ignored when implausible, outside every event, or outside the
+   span of the events' ready recordings (phone clocks and re-encoded files are often wrong, and the clip is already
+   uploaded). Inside an event whose reference is not ready it counts like the fan's time and refuses the clip (409,
+   after the upload; the API deletes it) instead of sending it to another night.
 3. No usable time: the festival's events with a ready reference are the candidates (newest first, at most 8).
    None: 409 no_reference.
+
+DEMO fallback (GLOW_DEMO_NO_REFERENCE=1, on in docker-compose.yml for the 12 Dec 2026 demo, off in the tests): instead
+of 409 no_reference the upload is accepted with no event and context "reference": "demo_none". SYNC then finds
+nothing, so the edit uses the fan's own footage only (no official cameras). Labelled in the clip's first step.
 """
 from __future__ import annotations
 
-import json
 import logging
+import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from glow.errors import ApiError
-
-ROOT = Path(__file__).resolve().parent.parent
-METADATA = ROOT / "footage" / "metadata.json"
 
 WINDOW_SLACK = timedelta(hours=1)      # a clip up to 1 h before an event starts or after it ends still belongs to it
 COVERS_SLACK = timedelta(minutes=10)   # phone clocks are often minutes off: this close to the reference's span counts
@@ -34,7 +37,8 @@ CLOCK_SKEW = timedelta(minutes=5)      # this far "in the future" is a phone clo
 EARLIEST = datetime(2020, 1, 1, tzinfo=timezone.utc)
 MAX_CANDIDATES = 8
 
-logger = logging.getLogger("glow.festivals")
+# uvicorn shows only its own loggers; as a child of "uvicorn.error" these lines appear in the server's output
+logger = logging.getLogger("uvicorn.error").getChild("glow.festivals")
 
 
 @dataclass(frozen=True)
@@ -68,11 +72,12 @@ class Event:
     starts_at: datetime
     ends_at: datetime
     reference: str = "none"                           # "ready" | "processing" | "none"
-    covers: tuple[datetime, datetime] | None = None   # the span the reference records (BE-17); None: not known
-    metadata: Path = METADATA                         # shaped like footage/metadata.json, for SYNC, POW and HOOK
+    covers: tuple[datetime, datetime] | None = None   # the span the reference records; None: not known
+    simulated: bool = False                           # the development seed (glow/events.py): labelled in the API
+    reference_id: str | None = None                   # the ready reference the agents get (metadata_for)
 
     def public(self) -> dict:
-        return {"id": self.id, "name": self.name, "stage": self.stage, "night": self.night}
+        return {"id": self.id, "name": self.name, "stage": self.stage, "night": self.night, "simulated": self.simulated}
 
     def listing(self) -> dict:
         return {**self.public(), "starts_at": iso(self.starts_at), "ends_at": iso(self.ends_at),
@@ -98,23 +103,33 @@ class Resolution:
     candidates: tuple[Event, ...]          # newest first
     recorded_at: datetime | None = None
     recorded_at_source: str | None = None  # "fan" | "file" | None
+    certain: bool = True                   # False: another event at that time has no usable reference
+    reference: str = "ready"               # "demo_none": no event has a reference (DEMO fallback, module docstring)
 
     @property
     def event(self) -> Event | None:
-        return self.candidates[0] if len(self.candidates) == 1 else None
+        return self.candidates[0] if len(self.candidates) == 1 and self.certain else None
 
     def public(self) -> dict:
         """The upload's answer (POST /api/runs, without the id) and the context kept in glow.json."""
-        return {"festival": self.festival.id, "event": self.event.public() if self.event else None,
-                "candidates": len(self.candidates), "recorded_at": iso(self.recorded_at) if self.recorded_at else None,
-                "recorded_at_source": self.recorded_at_source}
+        answer = {"festival": self.festival.id, "event": self.event.public() if self.event else None,
+                  "candidates": len(self.candidates), "recorded_at": iso(self.recorded_at) if self.recorded_at else None,
+                  "recorded_at_source": self.recorded_at_source}
+        if self.reference != "ready":
+            answer["reference"] = self.reference
+        return answer
 
     def step(self) -> dict:
         """The run's first live step: the event, as "Beach, Please! · Main Stage · Noaptea 4"."""
+        if not self.candidates:
+            return {"step": "event", "state": "done",
+                    "line": f"{self.festival.name} · DEMO: no official recording yet, the edit uses your footage only"}
         first = self.candidates[0]
-        line = f"{self.festival.name} · {first.stage} · {first.night}"
+        line = f"{self.festival.name} · {first.stage} · {first.night}" + (" (simulat)" if first.simulated else "")
         if len(self.candidates) > 1:
             line += f" (first of {len(self.candidates)} possible events)"
+        elif not self.certain:
+            line += " (not certain: another event at this time has no official recording yet)"
         return {"step": "event", "state": "done", "line": line}
 
 
@@ -157,26 +172,42 @@ def parse_recorded_at(text: str | None, now: datetime | None = None) -> datetime
     return t.astimezone(timezone.utc)
 
 
+def _at(festival: Festival, events: list[Event], t: datetime, source: str) -> Resolution | None:
+    """The events around t whose reference is usable then (rules 1 and 2); None when no event is around t, or when
+    the time is the file's and only falls outside the events' ready recordings. 409 no_reference when none is usable."""
+    around = [e for e in events if e.around(t)]
+    if not around:
+        return None
+    usable = [e for e in around if e.usable_at(t)]
+    if not usable:
+        if all(e.reference == "ready" for e in around):      # ready, but the recording does not reach that time
+            if source == "file":                             # a phone clock minutes off: a hint, not a refusal
+                return None
+            raise ApiError(409, "no_reference", f"the official recording of {festival.name} does not cover "
+                           f"{iso(t)}: GLOW cannot place clips from outside it")
+        raise ApiError(409, "no_reference", f"the official recording of {festival.name} at {iso(t)} "
+                       "is not ready yet: try again later")
+    return Resolution(festival, tuple(usable[:MAX_CANDIDATES]), t.astimezone(timezone.utc), source,
+                      certain=len(usable) == len(around))
+
+
 def pick(festival: Festival, events: list[Event], recorded_at: datetime | None = None,
          file_time: datetime | None = None, now: datetime | None = None) -> Resolution:
     """The rules of the module docstring, on a given list of the festival's events (no files, no database)."""
     events = sorted(events, key=lambda e: e.starts_at, reverse=True)
     if recorded_at is not None:
-        around = [e for e in events if e.around(recorded_at)]
-        if not around:
+        found = _at(festival, events, recorded_at, "fan")
+        if found is None:
             raise ApiError(409, "no_reference", f"{festival.name} has no event at {iso(recorded_at)}")
-        usable = [e for e in around if e.usable_at(recorded_at)]
-        if not usable:
-            raise ApiError(409, "no_reference", f"the official recording of {festival.name} at {iso(recorded_at)} "
-                           "is not ready yet: try again later")
-        return Resolution(festival, tuple(usable[:MAX_CANDIDATES]), recorded_at, "fan")
+        return found
     if file_time is not None:
         problem = implausible(file_time, now)
-        usable = [] if problem else [e for e in events if e.around(file_time) and e.usable_at(file_time)]
-        if usable:
-            return Resolution(festival, tuple(usable[:MAX_CANDIDATES]), file_time.astimezone(timezone.utc), "file")
-        logger.info("the file's time %s is ignored: %s", iso(file_time),
-                    problem or f"no {festival.name} event with a ready reference then")
+        found = None if problem else _at(festival, events, file_time, "file")
+        if found:
+            return found
+        logger.info("the file's time %s is ignored: %s", file_time.isoformat(),     # iso() fails on years like 0001
+                    problem or (f"outside the official recording of {festival.name}"
+                                if any(e.around(file_time) for e in events) else f"no {festival.name} event then"))
     usable = [e for e in events if e.usable_at(None)]
     if not usable:
         raise ApiError(409, "no_reference", f"{festival.name} has no event with an official recording yet: "
@@ -184,10 +215,22 @@ def pick(festival: Festival, events: list[Event], recorded_at: datetime | None =
     return Resolution(festival, tuple(usable[:MAX_CANDIDATES]))
 
 
+def demo_no_reference() -> bool:
+    """GLOW_DEMO_NO_REFERENCE=1: accept uploads when no event has a reference (DEMO fallback, module docstring)."""
+    return os.environ.get("GLOW_DEMO_NO_REFERENCE") == "1"
+
+
 def resolve(festival_id: str, recorded_at: datetime | None = None, file_time: datetime | None = None) -> Resolution:
-    """The event of a clip from this festival: 400 unknown_festival, 409 no_reference (see pick)."""
+    """The event of a clip from this festival: 400 unknown_festival, 409 no_reference (see pick), or with
+    GLOW_DEMO_NO_REFERENCE no event at all ("reference": "demo_none") instead of 409."""
     festival = get(festival_id)
-    return pick(festival, events_for(festival.id), recorded_at, file_time)
+    try:
+        return pick(festival, events_for(festival.id), recorded_at, file_time)
+    except ApiError as error:
+        if error.code != "no_reference" or not demo_no_reference():
+            raise
+        logger.warning("DEMO: %s; accepted without a reference (GLOW_DEMO_NO_REFERENCE)", error.detail)
+        return Resolution(festival, (), recorded_at, "fan" if recorded_at else None, reference="demo_none")
 
 
 def catalogue() -> list[dict]:
@@ -204,27 +247,27 @@ def logo(festival_id: str | None, event_name: str = "") -> str:
     return "nibiru" if "nibiru" in event_name.lower() else "beachplease"
 
 
-# --------------------------------------------------------------- the interim catalogue (until BE-17's events table)
-# SIMULATED: when the test event took place. footage/metadata.json says what was played and where the reference is,
-# not when. This puts it on night 4 of Beach, Please! 2026, so the web app's example clip (fan_01, "10 iul · 00:41")
-# falls inside it.
-SIMULATED_EVENT = {"id": "beachplease-2026-n4-main", "festival": "beachplease", "night": "Noaptea 4",
-                   "starts_at": "2026-07-09T20:00:00+03:00", "ends_at": "2026-07-10T04:00:00+03:00"}
-
-
+# --------------------------------------------------------------- the catalogue: the events table (glow/events.py)
 def events_for(festival_id: str) -> list[Event]:
-    """The festival's events, newest first. Interim: the SIMULATED test event, for beachplease only; its reference is
-    ready when the metadata's reference_audio file is on disk. BE-17 reads the events table instead."""
-    if festival_id != SIMULATED_EVENT["festival"] or not METADATA.exists():
-        return []
-    meta = json.loads(METADATA.read_text())
-    reference = meta.get("reference_audio")
-    return [Event(id=SIMULATED_EVENT["id"], festival=festival_id, name=meta["event"], stage=meta["sets"][0]["stage"],
-                  night=SIMULATED_EVENT["night"], starts_at=datetime.fromisoformat(SIMULATED_EVENT["starts_at"]),
-                  ends_at=datetime.fromisoformat(SIMULATED_EVENT["ends_at"]),
-                  reference="ready" if reference and (ROOT / reference).exists() else "none", metadata=METADATA)]
+    """The festival's events, newest first, each with its reference's state and span (glow/events.py)."""
+    from glow import events     # glow.events imports this module
+
+    return events.catalogue(festival_id)
 
 
-def metadata_for(event: Event) -> Path:
-    """The event's metadata file for the agents (shaped like footage/metadata.json). Interim: that file itself."""
-    return event.metadata
+CLIP_METADATA = "event.metadata.json"   # in a clip's run folder: its event's metadata, written at upload
+
+
+def metadata_for(event: Event, out: Path | None = None) -> Path:
+    """The event's metadata file for SYNC, POW and HOOK (shaped like footage/metadata.json), with the reference the
+    event was resolved with; written to `out` when given (the API keeps it in the clip's folder)."""
+    from glow import events
+
+    return events.metadata_for(event, out)
+
+
+def clip_metadata(run_dir: Path) -> Path | None:
+    """The event metadata kept with a clip at upload (glow/api.py), for the agents. None for clips uploaded before
+    events were in the database: their event was the test event, and the agents read footage/metadata.json."""
+    path = Path(run_dir) / CLIP_METADATA
+    return path if path.exists() else None

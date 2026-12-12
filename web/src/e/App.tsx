@@ -6,6 +6,10 @@ import { useStore, setState } from '../shared/store';
 import { type FestivalId } from '../shared/data';
 import { canOpen, initialsOf, redirectFor, restoreSession, signOut } from '../shared/auth';
 import { Login } from './screens/Login';
+import { ResetPassword } from './screens/ResetPassword';
+import { screenFor } from '../shared/auth';
+import { Terms } from './screens/Terms';
+import { mustAcceptTerms } from '../shared/terms';
 import { Clips } from './screens/Clips';
 import { Upload } from './screens/Upload';
 import { Studio } from './screens/Studio';
@@ -55,14 +59,16 @@ export function App() {
     const target = user && redirectFor(user, route);
     if (target) go(target);
   }, [user, route]);
-  const screen = !authChecked ? 'boot' : !user ? 'login' : canOpen(user.role, route) ? route.name : 'boot';
+  const screen = screenFor(user, authChecked, route);
+  // the terms first (screenFor): without the top bar, so nothing else opens until they are accepted (US-17)
+  const termsFirst = mustAcceptTerms(user);
   useEffect(() => { uni?.setSkin(skinOf(festival)); core?.setSkin(skinOf(festival)); }, [uni, core, festival]);
   useEffect(() => {
     if (!uni) return;
     void festival;
-    const map: Record<string, Shot> = { login: 'login', clips: 'clips', upload: 'upload', studio: 'studio', result: 'result', crew: 'clips', join: 'clips', perks: 'overview', staff: 'overview' };
+    const map: Record<string, Shot> = { login: 'login', reset: 'login', terms: 'overview', clips: 'clips', upload: 'upload', studio: 'studio', result: 'result', crew: 'clips', join: 'clips', perks: 'overview', staff: 'overview' };
     if (screen === 'result') uni.setShot('result'); else if (screen !== 'upload' && screen !== 'studio') uni.setShot(map[screen] ?? 'overview');
-    if (screen !== 'studio') uni.setLabelMode(screen === 'result' || screen === 'staff' || screen === 'perks' ? 'none' : 'all');
+    if (screen !== 'studio') uni.setLabelMode(screen === 'result' || screen === 'staff' || screen === 'perks' || screen === 'terms' ? 'none' : 'all');
     if (screen !== 'studio') { uni.setActive(null); uni.setBusy(false); uni.setPanelRect(null); }
     if (screen !== 'login') uni.onBodyClick = null;
   }, [uni, screen, resultMode, festival]);
@@ -74,9 +80,11 @@ export function App() {
       <div className="core-stage" aria-hidden={!coreOn}><canvas ref={coreCanvas} /><div className="core-labels" ref={coreLabels} /></div>
       <div className="e-vignette" />
       <Ctx.Provider value={uni}><CoreCtx.Provider value={core}>
-        {screen !== 'login' && screen !== 'boot' && <TopBar screen={screen} page={route.param} />}
-        <main className="e-screen" key={screen + (route.param ?? '')}>
+        {user && !termsFirst && screen !== 'login' && screen !== 'reset' && screen !== 'boot' && <TopBar screen={screen} page={route.param} />}
+        <main className="e-screen" key={screen === 'terms' ? screen : screen + (route.param ?? '')}>
           {screen === 'login' && <Login />}
+          {screen === 'reset' && <ResetPassword token={route.param} />}
+          {screen === 'terms' && <Terms gate={termsFirst} />}
           {screen === 'clips' && <Clips />}
           {screen === 'upload' && <Upload />}
           {(screen === 'studio' || screen === 'result') && <Studio clipId={route.param ?? 'fan_01'} startInResult={screen === 'result'} onResult={setResultMode} onCore={setCoreOn} />}
@@ -125,7 +133,7 @@ function TopBar({ screen, page }: { screen: string; page?: string }) {
         <span className="brand-sub">univers · {festival === 'beachplease' ? 'Beach, Please! 2027' : 'NIBIRU 2027'}</span>
       </button>
       <nav className="nav">
-        {screen === 'staff'
+        {user?.role === 'staff'
           ? STAFF_NAV.map(([k, l]) => <button key={k} className={page === k ? 'on' : ''} onClick={() => go(`/staff/${k}`)}>{l}</button>)
           : ([['clips', 'Clipurile mele', '/clips'], ['upload', 'Clip nou', '/upload'], ['crew', 'Crew', '/crew'], ['perks', 'Perks', '/perks'], ['studio', 'Studio', '/studio/fan_01']] as const).map(([k, l, p]) => (
             <button key={k} className={screen === k || (k === 'studio' && screen === 'result') ? 'on' : ''} onClick={() => go(p)}>{l}</button>
@@ -138,6 +146,7 @@ function TopBar({ screen, page }: { screen: string; page?: string }) {
         {!!user?.badges?.length && (
           <button className="badge-chip" title={user.badges.map((b) => b.title).join(', ')} aria-label={`Insignele tale: ${user.badges.map((b) => b.title).join(', ')}`} onClick={() => go('/perks')}>★ {user.badges.length}</button>
         )}
+        {!demo && <a className="bar-terms" href="#/terms" aria-current={screen === 'terms' ? 'page' : undefined}>Termeni</a>}
         <button className="avatar" title="Ieși" aria-label="Ieși din cont" onClick={leave}>{user && initialsOf(user)}</button>
       </div>
     </header>

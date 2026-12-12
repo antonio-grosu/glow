@@ -84,7 +84,7 @@ if [ "$CODE" = 200 ]; then
     if [ "$(json "any(e['reference'] == 'ready' for f in b.get('festivals', []) for e in f['events'])")" = True ]; then
         note "an event has a ready reference: uploads can work"
     else
-        note "no event has a ready reference: uploads will be refused (409 no_reference)"
+        note "no event has a ready reference: uploads need GLOW_DEMO_NO_REFERENCE=1, else 409 no_reference"
     fi
 else
     fail festivals "$(why)"
@@ -129,7 +129,7 @@ if [ "$SIGNED_IN" = 1 ]; then
     call POST "/api/runs?name=smoke.mp4&festival=beachplease" -H 'Content-Type: video/mp4' --data-binary "@$CLIP"
     if [ "$CODE" = 201 ]; then
         RUN_ID=$(json "b['id']")
-        pass upload "run $RUN_ID, event $(json "(b.get('event') or {}).get('id', '?')") ($CLIP_FROM)"
+        pass upload "run $RUN_ID, event $(json "(b.get('event') or {}).get('id') or b.get('reference', '?')") ($CLIP_FROM)"
     else
         fail upload "$(why) ($CLIP_FROM)"
     fi

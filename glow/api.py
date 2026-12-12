@@ -33,6 +33,7 @@ from glow import (auth_api, clips, clips_api, db, doctor, errors, groups_api, or
 from glow.errors import ApiError
 from glow.media import FFmpegError, probe, write_frame
 from glow.worker import Worker
+from glow import events_api, festivals
 
 RUNS_DIR = orchestrator.ROOT / "runs" / "web"
 VIDEO_SUFFIXES = {".mp4", ".mov", ".m4v"}
@@ -80,11 +81,14 @@ errors.install(app)
 app.include_router(auth_api.router)   # accounts: /api/auth/*, /api/me (glow/auth_api.py)
 app.include_router(terms_api.router)  # terms: /api/terms, /api/terms/accept (glow/terms_api.py)
 app.include_router(password_reset_api.router)  # /api/auth/password-reset[/confirm] (glow/password_reset_api.py)
+app.include_router(events_api.router)  # staff: events and reference recordings, /api/staff/events (glow/events_api.py)
 app.include_router(clips_api.router)  # my clips: /api/clips[/{id}[/download|/original|/poster.jpg]] (glow/clips_api.py)
 app.include_router(groups_api.router)  # crews: /api/groups/* (glow/groups_api.py)
 app.include_router(posts_api.router)   # TikTok posts: /api/clips/{id}/posts[/{post_id}] (glow/posts_api.py)
 app.include_router(stats_api.router)   # post stats: /api/clips/{id}/posts/{post_id}/stats|refresh, /api/me/stats
 app.include_router(perks_api.router)   # perks: /api/me/perks (glow/perks_api.py)
+from glow import assign, staff_api  # noqa: E402
+app.include_router(staff_api.router)  # staff review queue: /api/staff/clips, /workload (glow/staff_api.py)
 worker = Worker(run=lambda clip_id: run_job(clip_id), with_priority=perks.with_priority)   # two lanes (BE-09)
 
 
@@ -111,7 +115,7 @@ async def create_run(request: Request, name: str, festival: str | None = None, r
         festival = "beachplease"
     festival_id = festivals.get(festival).id                                            # 400 unknown_festival
     fan_time = festivals.parse_recorded_at(recorded_at)                                 # 400 bad_recorded_at
-    resolution = festivals.resolve(festival_id, fan_time)                               # 409 no_reference
+    resolution = await asyncio.to_thread(festivals.resolve, festival_id, fan_time)     # 409 no_reference
     await asyncio.to_thread(clips.check_room, user["id"])                               # 429 too_many_in_progress
     run_id = f"{Path(clip_name).stem}_{datetime.now():%Y%m%d-%H%M%S}_{uuid4().hex[:6]}"
     run_dir = RUNS_DIR / run_id
@@ -120,10 +124,13 @@ async def create_run(request: Request, name: str, festival: str | None = None, r
     try:
         await save_upload(request, clip)
         await asyncio.to_thread(check_video, clip)
-        if fan_time is None:     # the file's own recording time may name the event; it never refuses (festivals.py)
+        if fan_time is None:     # the file's own time may name the event; 409 if that one is not ready (festivals.py)
             file_time = await asyncio.to_thread(media.creation_time, clip)
-            resolution = festivals.resolve(festival_id, file_time=file_time)
+            resolution = await asyncio.to_thread(festivals.resolve, festival_id, file_time=file_time)
         context = resolution.public()
+        # the event's metadata as resolved now, its reference included, is kept with the clip for the agents
+        if resolution.candidates:   # the DEMO fallback (GLOW_DEMO_NO_REFERENCE) has no event: agents read footage/metadata.json
+            await asyncio.to_thread(festivals.metadata_for, resolution.candidates[0], run_dir / festivals.CLIP_METADATA)
         await asyncio.to_thread(clips.create, run_id, user["id"], clip_name, run_dir, context, resolution.step())
     except Exception:
         shutil.rmtree(run_dir)
@@ -181,13 +188,15 @@ def process(clip_id: str) -> None:
         logger.info("run %s: %s", clip_id, clip["events"][0]["line"])
     try:
         report = orchestrator.run(run_dir / "upload" / clip["original_name"], run_dir=run_dir, log=logger.info,
-                                  on_step=lambda event: clips.append_event(clip_id, event), context=clip["context"])
+                                  on_step=lambda event: clips.append_event(clip_id, event), context=clip["context"],
+                                  metadata_path=festivals.clip_metadata(run_dir))
     except Exception as e:
         logger.exception("run %s failed", clip_id)
         clips.fail(clip_id, f"{type(e).__name__}: {e}")
         return
     write_poster(run_dir, run_dir / "upload" / clip["original_name"])
     clips.finish(clip_id, run_dir, report)
+    assign.assign_finished(clip_id)  # BE-15: to the next staff member, if ok and the fan accepted the usage clause
 
 
 def write_poster(run_dir: Path, upload: Path) -> None:
@@ -203,8 +212,9 @@ def write_poster(run_dir: Path, upload: Path) -> None:
 
 
 def find_run(run_id: str, user: dict) -> dict:
-    """The user's clip with this id; 404 for a clip that does not exist and for anyone else's alike."""
-    clip = clips.get_owned(run_id, user["id"])
+    """The clip with this id if the user may read it: its owner, or the staff member it is assigned to (BE-15). 404 for
+    a clip that does not exist and for anyone else's alike."""
+    clip = clips.get_readable(run_id, user)
     if clip is None:
         raise ApiError(404, "not_found", f"no run '{run_id}'")
     return clip
@@ -245,8 +255,10 @@ def run_file(run_id: str, file_name: str, user: dict = Depends(auth_api.current_
 
 @app.post("/api/runs/{run_id}/retry", status_code=202)
 def retry_run(run_id: str, user: dict = Depends(auth_api.current_user)) -> dict:
-    """Edit a failed clip again from the same upload; 409 not_failed for a clip that did not fail."""
-    find_run(run_id, user)
+    """Edit a failed clip again from the same upload; 409 not_failed for a clip that did not fail. Owner only: the staff
+    member a clip is assigned to may read it (find_run), not edit it again."""
+    if clips.get_owned(run_id, user["id"]) is None:
+        raise ApiError(404, "not_found", f"no run '{run_id}'")
     if not clips.requeue_failed(run_id):
         raise ApiError(409, "not_failed", f"run '{run_id}' did not fail: only a failed run can be tried again")
     queue(run_id)

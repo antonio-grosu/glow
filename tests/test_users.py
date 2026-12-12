@@ -130,7 +130,8 @@ def test_staff_made_by_the_command_signs_in_as_staff(capsys):
         assert r.status_code == 200
         assert r.json()["user"] == {"id": r.json()["user"]["id"], "role": "staff", "display_name": "Ioana",
                                     "email_masked": "i•••@beachplease.ro",
-                                    "terms": {"current_version": terms.current().version, "accepted_version": None}}
+                                    "terms": {"current_version": terms.current().version, "accepted_version": None},
+                                    "active": True}
 
 
 def test_set_password_ends_a_login_lockout(typed, capsys):

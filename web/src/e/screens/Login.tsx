@@ -5,8 +5,11 @@ import { AGENTS, FESTIVAL, type FestivalId } from '../../shared/data';
 import { ApiError } from '../../shared/api';
 import { enterDemo, looksLikeEmail, MAX_DISPLAY_NAME_CHARS, minutesToWait, passwordRules, signIn, signUp, type User } from '../../shared/auth';
 import { errorCopy } from '../../shared/errors';
+import { ForgotPassword } from './ForgotPassword';
+import { takeEmailForSignIn } from '../../shared/passwordReset';
+import { TERMS_HINT_ID, TermsConsent, useTerms } from './Terms';
 
-type Mode = 'signin' | 'signup';
+type Mode = 'signin' | 'signup' | 'forgot';
 type Problem = { text: string; offerSignIn: boolean };
 
 function useSecondsLeft(until: number | null): number {
@@ -77,10 +80,13 @@ function DemoEntry({ onEnter }: { onEnter: () => void }) {
 
 function AccountForm({ leaving, onSignedIn }: { leaving: boolean; onSignedIn: (user: User) => void }) {
   const [mode, setMode] = useState<Mode>('signin');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(takeEmailForSignIn);
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [agreedVersion, setAgreedVersion] = useState<string | null>(null);   // the terms version the fan ticked
+  const terms = useTerms(mode === 'signup');
+  const agreed = !!terms.terms && agreedVersion === terms.terms.version;   // another version on screen: not ticked
   const [problem, setProblem] = useState<Problem | null>(null);
   const [busy, setBusy] = useState(false);
   const [lock, setLock] = useState<{ mode: Mode; email: string; until: number } | null>(null);
@@ -91,10 +97,10 @@ function AccountForm({ leaving, onSignedIn }: { leaving: boolean; onSignedIn: (u
   const signup = mode === 'signup';
   const waitS = lock?.mode === mode && (signup || lock.email === email.trim().toLowerCase()) ? lockLeftS : 0;
   const rules = passwordRules(password);
-  const ready = looksLikeEmail(email) && password.length > 0 && (!signup || rules.every((r) => r.ok));
+  const ready = looksLikeEmail(email) && password.length > 0 && (!signup || (rules.every((r) => r.ok) && agreed));
 
   const edit = (apply: () => void) => { setProblem(null); apply(); };
-  const switchTo = (next: Mode) => { setMode(next); setProblem(null); setShowPassword(false); };
+  const switchTo = (next: Mode) => { setMode(next); setProblem(null); setShowPassword(false); setAgreedVersion(null); };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -102,16 +108,19 @@ function AccountForm({ leaving, onSignedIn }: { leaving: boolean; onSignedIn: (u
     setBusy(true);
     setProblem(null);
     try {
-      onSignedIn(signup ? await signUp(email, password, name) : await signIn(email, password));
+      onSignedIn(signup ? await signUp(email, password, name, agreedVersion as string) : await signIn(email, password));
     } catch (error) {
       setBusy(false);
       if (error instanceof ApiError && error.code === 'too_many_attempts') {
         setLock({ mode, email: email.trim().toLowerCase(), until: Date.now() + Number(error.extra.retry_after_s ?? 60) * 1000 });
         return;
       }
+      if (error instanceof ApiError && error.code === 'not_current_version') { setAgreedVersion(null); terms.reload(); }
       setProblem({ text: errorCopy(error), offerSignIn: error instanceof ApiError && error.code === 'email_taken' });
     }
   };
+
+  if (mode === 'forgot') return <ForgotPassword initialEmail={email} onBack={(typed) => { setEmail(typed); switchTo('signin'); setTimeout(() => emailInput.current?.focus()); }} />;
 
   return (
     <form className="login-form" onSubmit={submit} noValidate>
@@ -128,6 +137,7 @@ function AccountForm({ leaving, onSignedIn }: { leaving: boolean; onSignedIn: (u
         <input id="login-password" name="password" type={showPassword ? 'text' : 'password'} autoComplete={signup ? 'new-password' : 'current-password'} value={password} onChange={(e) => edit(() => setPassword(e.target.value))} />
         <button type="button" className="pw-toggle" aria-pressed={showPassword} aria-controls="login-password" onClick={() => setShowPassword((s) => !s)}>{showPassword ? 'Ascunde' : 'Arată'}</button>
       </div>
+      {!signup && <button type="button" className="lnk reset-forgot" onClick={() => switchTo('forgot')}>Am uitat parola</button>}
       {signup && (
         <>
           <ul className="pw-rules" aria-live="polite">
@@ -138,6 +148,7 @@ function AccountForm({ leaving, onSignedIn }: { leaving: boolean; onSignedIn: (u
           <div className="field plain">
             <input id="login-name" name="nickname" autoComplete="nickname" maxLength={MAX_DISPLAY_NAME_CHARS} value={name} onChange={(e) => edit(() => setName(e.target.value))} />
           </div>
+          <TermsConsent state={terms} agreed={agreed} onAgree={(on) => edit(() => setAgreedVersion(on ? terms.terms?.version ?? null : null))} />
         </>
       )}
       {waitS > 0 && <p className="login-error" role="alert">Prea multe încercări · încearcă peste {minutesToWait(waitS)} min</p>}
@@ -147,12 +158,13 @@ function AccountForm({ leaving, onSignedIn }: { leaving: boolean; onSignedIn: (u
           {problem.offerSignIn && <> <button type="button" className="lnk" onClick={() => switchTo('signin')}>Intră în cont</button></>}
         </p>
       )}
-      <button className="btn" type="submit" disabled={!ready || busy || waitS > 0}>{leaving ? 'Aterizezi…' : busy ? 'Se verifică…' : signup ? 'Creează cont' : 'Intră în univers'}</button>
+      <button className="btn" type="submit" disabled={!ready || busy || waitS > 0} aria-describedby={signup && terms.terms && !agreed ? TERMS_HINT_ID : undefined}>{leaving ? 'Aterizezi…' : busy ? 'Se verifică…' : signup ? 'Creează cont' : 'Intră în univers'}</button>
       <div className="or"><span>sau</span></div>
       <div className="duo">
         <button type="button" className="btn-o" disabled>Apple · în curând</button>
         <button type="button" className="btn-o" disabled>Google · în curând</button>
       </div>
+      {!signup && <a className="lnk terms-link" href="#/terms" target="_blank" rel="noopener">Termenii GLOW (tab nou)</a>}
     </form>
   );
 }

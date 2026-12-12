@@ -1,9 +1,11 @@
 /**
  * The one way the app calls GLOW's API: same-origin cookies, `{detail, code}` errors become an ApiError, and a 401
- * remembers the route and sends the user to sign in. With VITE_API_MOCKS=1 the mocks answer first (shared/mocks).
+ * remembers the route and sends the user to sign in; a 403 terms_not_accepted shows the terms. With VITE_API_MOCKS=1
+ * the mocks answer first (shared/mocks).
  */
+import type { User } from './auth';
 import { answerFromMocks } from './mocks';
-import { go, parse } from './router';
+import { go, isPublic, parse } from './router';
 import { setState } from './store';
 
 export const RETURN_ROUTE_KEY = 'glow.returnTo';
@@ -22,8 +24,9 @@ export async function failure(response: Response, url: string): Promise<ApiError
   return new ApiError(response.status, typeof code === 'string' ? code : null, message, extra);
 }
 
+/** A 401 on a signed-out route (sign-in, a reset link) stays there: that route is never remembered, so neither is a token. */
 function sendToSignIn() {
-  if (parse(location.hash).name === 'login') return;
+  if (isPublic(parse(location.hash))) return;
   sessionStorage.setItem(RETURN_ROUTE_KEY, location.hash);
   setState({ user: null });
   go('/login');
@@ -31,10 +34,18 @@ function sendToSignIn() {
 
 export const mocksOn = () => import.meta.env.VITE_API_MOCKS === '1';
 
+/** 403 terms_not_accepted (an upload, BE-20): the terms changed since the user was read. The user read again says so,
+ * and App shows the new terms before anything else (shared/terms.ts). */
+function readTermsAgain() {
+  void getJson<{ user: User }>('/api/me').then(({ user }) => setState({ user }), () => {});
+}
+
 export async function checked(response: Response, url: string): Promise<Response> {
   if (response.status === 401) sendToSignIn();
-  if (!response.ok) throw await failure(response, url);
-  return response;
+  if (response.ok) return response;
+  const error = await failure(response, url);
+  if (error.code === 'terms_not_accepted') readTermsAgain();
+  throw error;
 }
 
 export async function apiFetch(url: string, init: RequestInit = {}): Promise<Response> {
