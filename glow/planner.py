@@ -30,8 +30,6 @@ import threading
 import time
 from pathlib import Path
 
-import anthropic
-
 from glow import edl as E
 from glow import fonts
 from glow.agents import hook as HOOK
@@ -355,44 +353,57 @@ def plan(rule_edl: dict, facts: dict, run_dir: str | Path, timeout_s: float = TI
            "tokens": dict.fromkeys(PRICES, 0), "cost_usd": 0.0, "seconds": 0.0, "why_rules": None}
     log: dict = {"model": MODEL, "effort": effort, "prompt_sha": PROMPT_SHA, "timeout_s": timeout_s, "facts": facts,
                  "rule_plan": _plan_part(rule_edl), "replies": []}
+    if client is None and not os.environ.get("ANTHROPIC_API_KEY"):
+        res["why_rules"] = "no_key"                                    # no call is made
+    else:
+        _ask(client, rule_edl, facts, t0 + timeout_s, effort, res, log)
+    res["seconds"] = round(time.perf_counter() - t0, 2)
+    res["cost_usd"] = round(sum(res["tokens"][k] * PRICES[k] for k in PRICES) / 1e6, 4)
+    Path(run_dir).mkdir(parents=True, exist_ok=True)
+    final = {"final_plan": _plan_part(res["edl"])} if res["used"] == "llm" else {}
+    (Path(run_dir) / "planner.json").write_text(json.dumps({**report(res), **log, **final}, indent=2, ensure_ascii=False) + "\n")
+    return res
+
+
+def _ask(client, rule_edl: dict, facts: dict, deadline: float, effort: str, res: dict, log: dict) -> None:
+    """The conversation with Claude, at most MAX_TRIES answers before `deadline` (time.perf_counter()); fills res
+    (the EDL, used, tries, problems, reasons, tokens, why_rules) and log (every reply, the error)."""
+    import anthropic                                                   # here, not at the top: the import takes ~2 s
+
     messages = [{"role": "user", "content": _first_message(rule_edl, facts)}]
     try:
-        if client is None and not os.environ.get("ANTHROPIC_API_KEY"):
-            res["why_rules"] = "no_key"
-        else:
-            client = client or anthropic.Anthropic()
-            for attempt in range(1, MAX_TRIES + 1):
-                left = t0 + timeout_s - time.perf_counter()
-                if left <= 0:
-                    raise _Deadline
-                res["tries"] = attempt
-                reply = _call(client, messages, left, effort)
-                entry = {"try": attempt, "stop_reason": reply.stop_reason, "model": getattr(reply, "model", None),
-                         "content": [_brief(b) for b in reply.content], "usage": _count(res["tokens"], reply.usage)}
-                log["replies"].append(entry)
-                if reply.stop_reason in ("refusal", "max_tokens"):     # checked before the content is read
-                    details = getattr(reply, "stop_details", None)
-                    entry["stop_details"] = {k: getattr(details, k, None) for k in ("category", "explanation")} if details else None
-                    res["why_rules"] = reply.stop_reason
-                    break
-                call = next((b for b in reply.content if b.type == "tool_use" and b.name == TOOL), None)
-                messages.append({"role": "assistant", "content": _echo(reply.content)})
-                if call is None:
-                    problems = [f"no {TOOL} call: answer only by calling the {TOOL} tool"]
-                    messages.append({"role": "user", "content": problems[0]})
-                else:
-                    edl, reasons, problems = check(call.input, rule_edl, facts)
-                    if not problems:
-                        res.update(edl=edl, used="llm", reasons=reasons)
-                        break
-                    messages.append({"role": "user", "content": [{
-                        "type": "tool_result", "tool_use_id": call.id, "is_error": True,
-                        "content": "GLOW's checks refused this edit:\n- " + "\n- ".join(problems)
-                                   + f"\nFix every problem and call {TOOL} again with the whole edit."}]})
-                entry["problems"] = problems
-                res["problems"] += [f"try {attempt}: {p}" for p in problems]
-            else:                                                       # no break: the last try was not valid either
-                res["why_rules"] = "invalid"
+        client = client or anthropic.Anthropic()
+        for attempt in range(1, MAX_TRIES + 1):
+            left = deadline - time.perf_counter()
+            if left <= 0:
+                raise _Deadline
+            res["tries"] = attempt
+            reply = _call(client, messages, left, effort)
+            entry = {"try": attempt, "stop_reason": reply.stop_reason, "model": getattr(reply, "model", None),
+                     "content": [_brief(b) for b in reply.content], "usage": _count(res["tokens"], reply.usage)}
+            log["replies"].append(entry)
+            if reply.stop_reason in ("refusal", "max_tokens"):         # checked before the content is read
+                details = getattr(reply, "stop_details", None)
+                entry["stop_details"] = {k: getattr(details, k, None) for k in ("category", "explanation")} if details else None
+                res["why_rules"] = reply.stop_reason
+                return
+            call = next((b for b in reply.content if b.type == "tool_use" and b.name == TOOL), None)
+            messages.append({"role": "assistant", "content": _echo(reply.content)})
+            if call is None:
+                problems = [f"no {TOOL} call: answer only by calling the {TOOL} tool"]
+                messages.append({"role": "user", "content": problems[0]})
+            else:
+                edl, reasons, problems = check(call.input, rule_edl, facts)
+                if not problems:
+                    res.update(edl=edl, used="llm", reasons=reasons)
+                    return
+                messages.append({"role": "user", "content": [{
+                    "type": "tool_result", "tool_use_id": call.id, "is_error": True,
+                    "content": "GLOW's checks refused this edit:\n- " + "\n- ".join(problems)
+                               + f"\nFix every problem and call {TOOL} again with the whole edit."}]})
+            entry["problems"] = problems
+            res["problems"] += [f"try {attempt}: {p}" for p in problems]
+        res["why_rules"] = "invalid"                                   # the last try was not valid either
     except (_Deadline, anthropic.APITimeoutError):
         res["why_rules"] = "timeout"
     except anthropic.APIStatusError as e:                              # 4xx / 5xx, rate limits included
@@ -402,12 +413,6 @@ def plan(rule_edl: dict, facts: dict, run_dir: str | Path, timeout_s: float = TI
     except Exception as e:                                             # a planner bug must not stop the clip either
         res.update(edl=rule_edl, used="rules", reasons=rule_reasons(rule_edl, facts), why_rules="error")
         log["error"] = f"{type(e).__name__}: {e}"
-    res["seconds"] = round(time.perf_counter() - t0, 2)
-    res["cost_usd"] = round(sum(res["tokens"][k] * PRICES[k] for k in PRICES) / 1e6, 4)
-    Path(run_dir).mkdir(parents=True, exist_ok=True)
-    final = {"final_plan": _plan_part(res["edl"])} if res["used"] == "llm" else {}
-    (Path(run_dir) / "planner.json").write_text(json.dumps({**report(res), **log, **final}, indent=2, ensure_ascii=False) + "\n")
-    return res
 
 
 def _call(client, messages: list, seconds: float, effort: str):
