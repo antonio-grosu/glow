@@ -60,7 +60,7 @@ describe("the bubble's place", () => {
   });
 
   it('above the crab: slides and narrows to end before the clips, still over the crab', () => {
-    const b = fitBubble(lane, [clips], 768, { beside: false, fromLeft: true, max: 300 });
+    const b = fitBubble(lane, [clips], 768, { beside: false, fromLeft: true, max: 300 })!;
     const left = lane.left + b.x;
     expect(left + b.width).toBeLessThanOrEqual(clips.left - GAP_PX);
     expect(left).toBeGreaterThanOrEqual(GAP_PX);
@@ -72,7 +72,7 @@ describe("the bubble's place", () => {
   it('beside the crab: narrows to the gap before the videos, or gives up under the minimum', () => {
     const corner = box(16, 662, 131, 800);
     const videos = box(357, 192, 923, 692);
-    const b = fitBubble(corner, [videos], 1280, { beside: true, fromLeft: true, max: 248 });
+    const b = fitBubble(corner, [videos], 1280, { beside: true, fromLeft: true, max: 248 })!;
     expect(corner.left + b.x).toBe(corner.right - 8);    // its tail still at the crab
     expect(corner.left + b.x + b.width).toBeLessThanOrEqual(videos.left - GAP_PX);
     expect(b.width).toBeGreaterThanOrEqual(BUBBLE_MIN_PX);

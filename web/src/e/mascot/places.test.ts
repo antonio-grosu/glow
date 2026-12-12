@@ -16,7 +16,7 @@ describe('what is on screen, read from the page', () => {
         <div class="pair"></div></div></main>
       </div></div>`;
     expect(readPage(document)).toEqual({ screen: 'studio', resultShown: true, agentsShown: false, resultSimulated: true });
-    document.querySelector('.e-root').setAttribute('data-core', '1');
+    document.querySelector('.e-root')!.setAttribute('data-core', '1');
     expect(readPage(document).agentsShown).toBe(true);
   });
 
