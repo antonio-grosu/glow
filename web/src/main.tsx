@@ -6,5 +6,6 @@ import '@fontsource/jetbrains-mono/600.css';
 import './e/e.css';
 import './e/core/core.css';
 import { App } from './e/App';
+import { MascotHost } from './e/mascot/MascotHost';
 
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(<><App /><MascotHost /></>);
