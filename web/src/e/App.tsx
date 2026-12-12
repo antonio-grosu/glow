@@ -3,7 +3,8 @@ import { Universe, type Shot } from './universe';
 import { CoreWorld } from './core/world';
 import { useRoute, go } from '../shared/router';
 import { useStore, setState } from '../shared/store';
-import { USER, type FestivalId } from '../shared/data';
+import { type FestivalId } from '../shared/data';
+import { canOpen, initialsOf, redirectFor, restoreSession, signOut } from '../shared/auth';
 import { Login } from './screens/Login';
 import { Clips } from './screens/Clips';
 import { Upload } from './screens/Upload';
@@ -20,7 +21,8 @@ export const skinOf = (f: FestivalId) => (f === 'beachplease' ? 'bp' : 'nibiru')
 
 export function App() {
   const route = useRoute();
-  const signedIn = useStore((s) => s.signedIn);
+  const user = useStore((s) => s.user);
+  const authChecked = useStore((s) => s.authChecked);
   const festival = useStore((s) => s.festival);
   const canvas = useRef<HTMLCanvasElement>(null);
   const labels = useRef<HTMLDivElement>(null);
@@ -41,8 +43,12 @@ export function App() {
     return () => { window.clearTimeout(id); u.dispose(); c.dispose(); };
   }, []);
 
-  const screen = !signedIn ? 'login' : route.name === 'login' ? 'clips' : route.name;
-  useEffect(() => { if (signedIn && route.name === 'login') go('/clips'); }, [signedIn, route.name]);
+  useEffect(() => { void restoreSession(); }, []);
+  useEffect(() => {
+    const target = user && redirectFor(user, route);
+    if (target) go(target);
+  }, [user, route]);
+  const screen = !authChecked ? 'boot' : !user ? 'login' : canOpen(user.role, route) ? route.name : 'boot';
   useEffect(() => { uni?.setSkin(skinOf(festival)); core?.setSkin(skinOf(festival)); }, [uni, core, festival]);
   useEffect(() => {
     if (!uni) return;
@@ -61,7 +67,7 @@ export function App() {
       <div className="core-stage" aria-hidden={!coreOn}><canvas ref={coreCanvas} /><div className="core-labels" ref={coreLabels} /></div>
       <div className="e-vignette" />
       <Ctx.Provider value={uni}><CoreCtx.Provider value={core}>
-        {screen !== 'login' && <TopBar screen={screen} page={route.param} />}
+        {screen !== 'login' && screen !== 'boot' && <TopBar screen={screen} page={route.param} />}
         <main className="e-screen" key={screen + (route.param ?? '')}>
           {screen === 'login' && <Login />}
           {screen === 'clips' && <Clips />}
@@ -95,6 +101,9 @@ const STAFF_NAV = [['insights', 'Ce funcționează'], ['events', 'Evenimente']] 
 
 function TopBar({ screen, page }: { screen: string; page?: string }) {
   const festival = useStore((s) => s.festival);
+  const user = useStore((s) => s.user);
+  const demo = useStore((s) => s.demo);
+  const leave = () => signOut(demo).then(() => go('/login'), () => go('/login'));
   return (
     <header className="bar">
       <button className="brand" onClick={() => go('/clips')} aria-label="GLOW, clipurile mele">
@@ -111,7 +120,8 @@ function TopBar({ screen, page }: { screen: string; page?: string }) {
       </nav>
       <div className="bar-right">
         <SkinSwitch />
-        <button className="avatar" title="Ieși" onClick={() => { setState({ signedIn: false }); go('/login'); }}>{USER.initials}</button>
+        {demo && <span className="demo-tag">mod demo · simulat</span>}
+        <button className="avatar" title="Ieși" aria-label="Ieși din cont" onClick={leave}>{user && initialsOf(user)}</button>
       </div>
     </header>
   );

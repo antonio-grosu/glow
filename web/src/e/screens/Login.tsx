@@ -1,18 +1,32 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useUniverse, Hud } from '../App';
 import { setState, useStore } from '../../shared/store';
-import { go } from '../../shared/router';
 import { AGENTS, FESTIVAL, type FestivalId } from '../../shared/data';
+import { ApiError } from '../../shared/api';
+import { enterDemo, looksLikeEmail, MAX_DISPLAY_NAME_CHARS, minutesToWait, passwordRules, signIn, signUp, type User } from '../../shared/auth';
+import { errorCopy } from '../../shared/errors';
+
+type Mode = 'signin' | 'signup';
+type Problem = { text: string; offerSignIn: boolean };
+
+function useSecondsLeft(until: number | null): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!until) return;
+    setNow(Date.now());
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [until]);
+  return until ? Math.max(0, Math.ceil((until - now) / 1000)) : 0;
+}
 
 /** Sign-in: a cinematic dive into the GLOW universe. Pick your festival by clicking its planet. */
 export function Login() {
   const uni = useUniverse();
   const festival = useStore((s) => s.festival);
-  const [step, setStep] = useState<'phone' | 'code' | 'in'>('phone');
-  const [phone, setPhone] = useState('');
-  const [code, setCode] = useState('');
+  const demo = useStore((s) => s.demo);
+  const [leaving, setLeaving] = useState(false);
   const [tick, setTick] = useState(0);
-  const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!uni) return;
@@ -21,22 +35,14 @@ export function Login() {
     return () => { uni.onBodyClick = null; };
   }, [uni]);
   useEffect(() => { const id = setInterval(() => setTick((t) => t + 1), 2800); return () => clearInterval(id); }, []);
-  useEffect(() => { const id = setTimeout(() => input.current?.focus(), 1800); return () => clearTimeout(id); }, [step]);
-  useEffect(() => {
-    if (step !== 'code') return;
-    let i = 0;
-    const id = setInterval(() => { i++; setCode('2027'.slice(0, i)); uni?.pulse(0.3); if (i >= 4) clearInterval(id); }, 260);
-    return () => clearInterval(id);
-  }, [step, uni]);
 
-  const enter = () => { setStep('in'); uni?.pulse(1.4); setTimeout(() => { setState({ signedIn: true }); go('/clips'); }, 850); };
-  const pretty = phone.replace(/\D/g, '').slice(0, 9).replace(/(\d{3})(\d{0,3})(\d{0,3})/, (_, a, b, c) => [a, b, c].filter(Boolean).join(' '));
+  const land = (enter: () => void) => { setLeaving(true); uni?.pulse(1.4); setTimeout(enter, 850); };
   const agents = AGENTS.filter((a) => a.id !== 'glow');
   const line = agents[tick % agents.length];
   const f = FESTIVAL[festival];
 
   return (
-    <div className={`login ${step === 'in' ? 'leaving' : ''}`}>
+    <div className={`login ${leaving ? 'leaving' : ''}`}>
       <div className="login-title">
         <span className="kicker">HACKSTAGE 2026 · Fans &amp; Audience</span>
         <h1 className="title-xl" aria-label="GLOW">{'GLOW'.split('').map((c, i) => <span key={i} style={{ animationDelay: `${2.2 + i * 0.09}s` }}>{c}</span>)}</h1>
@@ -48,34 +54,105 @@ export function Login() {
         <p>Atinge <b className="t-bp">Beach, Please!</b> sau <b className="t-nb">NIBIRU</b> pe hartă. Acum: <b>{f.family === 'NIBIRU' ? `NIBIRU · ${f.name}` : f.name}</b></p>
       </div>
 
-      <Hud title="Acces fan" code={`RO · ${new Date(2027, 6, 10).getFullYear()}`} className="login-card">
+      <Hud title={demo ? 'Mod demo · simulat' : 'Acces'} code={`RO · ${new Date(2027, 6, 10).getFullYear()}`} className="login-card">
         <div className="agent-tick" key={tick}><i style={{ background: line.color, color: line.color }} /><b>{line.name}</b><span>{line.ambient[tick % line.ambient.length]}</span></div>
-        <form onSubmit={(e) => { e.preventDefault(); if (step === 'phone' && pretty.length >= 11) setStep('code'); else if (step === 'code' && code.length === 4) enter(); }}>
-          {step === 'phone' ? (
-            <>
-              <label className="lbl" htmlFor="ph">Numărul tău de telefon</label>
-              <div className="field"><span>RO +40</span><input id="ph" ref={input} inputMode="tel" autoComplete="tel" placeholder="7xx xxx xxx" value={pretty} onChange={(e) => setPhone(e.target.value)} /></div>
-              <button className="btn" type="submit" disabled={pretty.length < 11}>Primește codul</button>
-              <div className="or"><span>sau</span></div>
-              <div className="duo">
-                <button type="button" className="btn-o" onClick={() => { setPhone('712345678'); setStep('code'); }}>Apple</button>
-                <button type="button" className="btn-o" onClick={() => { setPhone('712345678'); setStep('code'); }}>Google</button>
-              </div>
-            </>
-          ) : (
-            <>
-              <label className="lbl">Cod trimis prin SMS la +40 {pretty || '712 345 678'}</label>
-              <div className="otp">{[0, 1, 2, 3].map((i) => <span key={i} className={code[i] ? 'on' : ''}>{code[i] ?? ''}</span>)}</div>
-              <button className="btn" type="submit" disabled={code.length < 4}>{step === 'in' ? 'Aterizezi…' : 'Intră în univers'}</button>
-              <button type="button" className="lnk" onClick={() => { setStep('phone'); setCode(''); }}>Alt număr</button>
-            </>
-          )}
-        </form>
+        {demo ? <DemoEntry onEnter={() => land(enterDemo)} /> : <AccountForm leaving={leaving} onSignedIn={(user) => land(() => setState({ user }))} />}
       </Hud>
 
       <footer className="login-foot">
         <span>Fără recunoaștere facială</span><i /><span>Sunetul tău rămâne al tău — nimic fals</span><i /><span>9 festivaluri · 8 agenți</span>
       </footer>
     </div>
+  );
+}
+
+function DemoEntry({ onEnter }: { onEnter: () => void }) {
+  return (
+    <div className="login-form">
+      <p className="login-demo">Serverul GLOW nu răspunde, așa că intri în <b>modul demo</b>: fără cont real, cu clipuri și date simulate.</p>
+      <button className="btn" onClick={onEnter}>Intră în demo</button>
+    </div>
+  );
+}
+
+function AccountForm({ leaving, onSignedIn }: { leaving: boolean; onSignedIn: (user: User) => void }) {
+  const [mode, setMode] = useState<Mode>('signin');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [name, setName] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [lock, setLock] = useState<{ email: string; until: number } | null>(null);
+  const lockLeftS = useSecondsLeft(lock?.until ?? null);
+  const emailInput = useRef<HTMLInputElement>(null);
+  useEffect(() => { const id = setTimeout(() => emailInput.current?.focus(), 1800); return () => clearTimeout(id); }, []);
+
+  const signup = mode === 'signup';
+  const waitS = !signup && lock?.email === email.trim().toLowerCase() ? lockLeftS : 0;
+  const rules = passwordRules(password);
+  const ready = looksLikeEmail(email) && password.length > 0 && (!signup || rules.every((r) => r.ok));
+
+  const edit = (apply: () => void) => { setProblem(null); apply(); };
+  const switchTo = (next: Mode) => { setMode(next); setProblem(null); setShowPassword(false); };
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!ready || busy || waitS > 0) return;
+    setBusy(true);
+    setProblem(null);
+    try {
+      onSignedIn(signup ? await signUp(email, password, name) : await signIn(email, password));
+    } catch (error) {
+      setBusy(false);
+      if (error instanceof ApiError && error.code === 'too_many_attempts') {
+        setLock({ email: email.trim().toLowerCase(), until: Date.now() + Number(error.extra.retry_after_s ?? 60) * 1000 });
+        return;
+      }
+      setProblem({ text: errorCopy(error), offerSignIn: error instanceof ApiError && error.code === 'email_taken' });
+    }
+  };
+
+  return (
+    <form className="login-form" onSubmit={submit} noValidate>
+      <div className="skin login-modes" role="tablist" aria-label="Cont">
+        <button type="button" role="tab" aria-selected={!signup} onClick={() => switchTo('signin')}>Intră</button>
+        <button type="button" role="tab" aria-selected={signup} onClick={() => switchTo('signup')}>Creează cont</button>
+      </div>
+      <label className="lbl" htmlFor="login-email">Email</label>
+      <div className="field plain">
+        <input id="login-email" ref={emailInput} name="email" type="email" inputMode="email" autoComplete="email" placeholder="nume@exemplu.ro" value={email} onChange={(e) => edit(() => setEmail(e.target.value))} />
+      </div>
+      <label className="lbl" htmlFor="login-password">Parola</label>
+      <div className="field plain">
+        <input id="login-password" name="password" type={showPassword ? 'text' : 'password'} autoComplete={signup ? 'new-password' : 'current-password'} value={password} onChange={(e) => edit(() => setPassword(e.target.value))} />
+        <button type="button" className="pw-toggle" aria-pressed={showPassword} aria-controls="login-password" onClick={() => setShowPassword((s) => !s)}>{showPassword ? 'Ascunde' : 'Arată'}</button>
+      </div>
+      {signup && (
+        <>
+          <ul className="pw-rules" aria-live="polite">
+            {rules.map((r) => <li key={r.text} className={r.ok ? 'ok' : ''}><span aria-hidden="true">{r.ok ? '✓' : '·'}</span> {r.text}{r.ok ? '' : ' (încă nu)'}</li>)}
+            <li><span aria-hidden="true">·</span> nu una dintre cele mai folosite parole</li>
+          </ul>
+          <label className="lbl" htmlFor="login-name">Nume afișat (opțional)</label>
+          <div className="field plain">
+            <input id="login-name" name="nickname" autoComplete="nickname" maxLength={MAX_DISPLAY_NAME_CHARS} value={name} onChange={(e) => edit(() => setName(e.target.value))} />
+          </div>
+        </>
+      )}
+      {waitS > 0 && <p className="login-error" role="alert">Prea multe încercări · încearcă peste {minutesToWait(waitS)} min</p>}
+      {problem && (
+        <p className="login-error" role="alert">
+          {problem.text}
+          {problem.offerSignIn && <> <button type="button" className="lnk" onClick={() => switchTo('signin')}>Intră în cont</button></>}
+        </p>
+      )}
+      <button className="btn" type="submit" disabled={!ready || busy || waitS > 0}>{leaving ? 'Aterizezi…' : busy ? 'Se verifică…' : signup ? 'Creează cont' : 'Intră în univers'}</button>
+      <div className="or"><span>sau</span></div>
+      <div className="duo">
+        <button type="button" className="btn-o" disabled>Apple · în curând</button>
+        <button type="button" className="btn-o" disabled>Google · în curând</button>
+      </div>
+    </form>
   );
 }
