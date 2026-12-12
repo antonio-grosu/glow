@@ -219,8 +219,10 @@ def phone_mic(x):
     return x
 
 
-def fan_track(cam, cfg, mstr, crwd, seed):
-    """Full-length (master timeline) mono track as heard by this phone, plus ground-truth events."""
+def fan_track(cam, cfg, mstr, crwd, seed, parts=False):
+    """Full-length (master timeline) mono track as heard by this phone, plus ground-truth events.
+    parts=True also returns {"music", "voice"}: the two components exactly as they are summed into the track
+    (ground truth for SENT's separation). The track itself is the same either way."""
     rng = np.random.default_rng(seed)
     mix = phone_mic(mstr * 0.75 + crwd * 0.9)
     voice = np.zeros(N)
@@ -244,7 +246,10 @@ def fan_track(cam, cfg, mstr, crwd, seed):
     for d in (TL["drop"], TL["drop2"]):
         events.append({"type": "cheering", "start": d, "end": d + 2.5, "strength": 0.9})
     full = mix * 0.7 + voice
-    full = full / (np.max(np.abs(full)) + 1e-9) * 0.92
+    scale = 0.92 / (np.max(np.abs(full)) + 1e-9)
+    full = full * scale
+    if parts:
+        return full, events, {"music": mix * 0.7 * scale, "voice": voice * scale}
     return full, events
 
 

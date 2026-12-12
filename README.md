@@ -3,6 +3,9 @@
 Turns every fan video from Beach, Please! and NIBIRU into a clip that looks edited by the festival, keeping the fan's
 real emotion. Project context: [CLAUDE.md](CLAUDE.md). Web app: [web/README.md](web/README.md).
 
+**New on the project? Start with [docs/onboarding.md](docs/onboarding.md)**: setup, which branch to start from, how the
+backend fits together, rules of the repo. Trying a model in SENT: [docs/sent-yamnet.md](docs/sent-yamnet.md).
+
 ## Backend: start here (Linux and Mac)
 
 Everything Python runs inside Docker, so every laptop and the server use exactly the same Python, ffmpeg and fonts.
@@ -45,7 +48,15 @@ You only install Docker.
    docker compose run --rm glow python scripts/sync_demo_edl.py   # the demo edit with SYNC's offset, rendered and checked
    ```
    `sync.png` shows how it decided.
-8. **Start the API:** `docker compose up`, then open http://127.0.0.1:8000/health. Stop it with Ctrl+C.
+8. **SENT: find the emotion and plan the mix:**
+   ```bash
+   docker compose run --rm glow python -m glow.agents.sent footage/fans/fan_01.mp4
+   docker compose run --rm glow python -m glow.agents.sent --eval          # score against the ground truth
+   docker compose run --rm glow python scripts/sent_demo_edl.py            # SYNC -> SENT -> render -> checks
+   ```
+   The tests that measure the voice need the clean voice of the test footage once:
+   `docker compose run --rm glow python scripts/sent_ground_truth.py`.
+9. **Start the API:** `docker compose up`, then open http://127.0.0.1:8000/health. Stop it with Ctrl+C.
 
 ### Good to know
 

@@ -26,6 +26,8 @@ MIN_FAN_POV = 0.6          # CLAUDE.md 4.2: the fan's footage is the spine of th
 MIN_SEGMENT_S = 0.3
 SPEED_RANGE = (0.25, 4.0)
 GAIN_RANGE_DB = (-24.0, 6.0)    # boosting a phone recording that is already at max only hits the limiter
+NEAR_GAIN_RANGE_DB = (-24.0, 9.0)
+STEM_DURATION_TOLERANCE_S = 0.05
 MAX_TEXT_CHARS = 90
 FPS_ALLOWED = (24, 25, 30, 50, 60)
 
@@ -52,10 +54,14 @@ class Source(_Strict):
 class AudioPlan(_Strict):
     source: str = Field(description="key of the fan source whose own recording is the soundtrack of the whole clip")
     loudness_lufs: float = Field(-15.0, description="target loudness of the final clip (LUFS)")
+    near_stem: str | None = Field(None, description="SENT's near.wav for that fan clip: the sound near the phone (the fan "
+                                                    "and the people around), same timing as the clip; needed for near_gain_db")
 
 
 class SegmentAudio(_Strict):
     gain_db: float = Field(0.0, description="volume change of the fan recording during this segment")
+    near_gain_db: float = Field(0.0, description="volume change of only the sound near the phone (the fan's scream up, "
+                                                 "nearby talking down); the concert in the recording is left as it is")
 
 
 class Segment(_Strict):
@@ -129,6 +135,24 @@ def compute_metrics(edl: EDL) -> dict:
         "official_s": round((total - fan) / fps, 3),
         "cuts": len(edl.segments) - 1,
     }
+
+
+def apply_mix_plan(data: dict, sent: dict, min_overlap: float = 0.3) -> dict:
+    """Copy SENT's mix plan into an EDL (a new dict): every segment gets the near_gain_db of the plan interval that
+    covers most of the fan audio under it (if it covers at least min_overlap of the segment), else 0."""
+    out = json.loads(json.dumps(data))
+    edl = parse(out)
+    out["audio"]["near_stem"] = sent["near_stem"]
+    for raw, seg in zip(out["segments"], edl.segments, strict=True):
+        a = fan_audio_start(edl, seg)
+        b = a + segment_frames(seg, edl.output.fps) / edl.output.fps     # the sound under it runs in real time
+        best, cover = 0.0, 0.0
+        for m in sent["mix_plan"]:
+            o = max(0.0, min(b, m["end"]) - max(a, m["start"])) / (b - a)
+            if o > cover:
+                best, cover = m["near_gain_db"], o
+        raw.setdefault("audio", {})["near_gain_db"] = best if cover >= min_overlap else 0.0
+    return out
 
 
 # ------------------------------------------------------------------ loading + validation
@@ -206,6 +230,18 @@ def validate(data: dict | EDL, check_files: bool = True, root: Path = ROOT) -> l
     else:
         fan_ok = True
 
+    if edl.audio.near_stem is None and any(s.audio.near_gain_db != 0 for s in edl.segments):
+        problems.append("near_gain_db is set but audio.near_stem is missing: run SENT on the fan clip first")
+    if edl.audio.near_stem is not None and check_files:
+        stem = resolve(edl.audio.near_stem, root)
+        if not stem.exists():
+            problems.append(f"audio.near_stem: file not found: {edl.audio.near_stem}")
+        elif fan_ok and edl.audio.source in durations:
+            d_stem, d_fan = probe(str(stem))["duration"], durations[edl.audio.source]
+            if abs(d_stem - d_fan) > STEM_DURATION_TOLERANCE_S:
+                problems.append(f"audio.near_stem lasts {d_stem:.2f} s but the fan clip lasts {d_fan:.2f} s: "
+                                "it must be SENT's output for this exact clip")
+
     for i, s in enumerate(edl.segments, 1):
         src = edl.sources.get(s.source)
         if src is None:
@@ -229,6 +265,9 @@ def validate(data: dict | EDL, check_files: bool = True, root: Path = ROOT) -> l
             problems.append(f"segment {i}: reason is empty; every cut needs a reason for the edit report")
         if not GAIN_RANGE_DB[0] <= s.audio.gain_db <= GAIN_RANGE_DB[1]:
             problems.append(f"segment {i}: audio.gain_db {s.audio.gain_db} is outside {GAIN_RANGE_DB[0]}..{GAIN_RANGE_DB[1]} dB")
+        if not NEAR_GAIN_RANGE_DB[0] <= s.audio.near_gain_db <= NEAR_GAIN_RANGE_DB[1]:
+            problems.append(f"segment {i}: audio.near_gain_db {s.audio.near_gain_db} is outside "
+                            f"{NEAR_GAIN_RANGE_DB[0]}..{NEAR_GAIN_RANGE_DB[1]} dB")
         if fan_ok:
             a = fan_audio_start(edl, s)
             fan_len = durations.get(edl.audio.source)

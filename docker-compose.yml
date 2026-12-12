@@ -11,6 +11,9 @@ services:
     volumes:
       - .:/app
     working_dir: /app
+    environment:
+      # librosa compiles some functions on first use (~5 s); keep the compiled code between runs
+      NUMBA_CACHE_DIR: /app/runs/cache/numba
     # Files the container writes (runs/, renders) belong to you, not to root. UID/GID default to 1000.
     user: "${UID:-1000}:${GID:-1000}"
     # Only reachable from this laptop.
