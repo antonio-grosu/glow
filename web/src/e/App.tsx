@@ -9,6 +9,7 @@ import { Clips } from './screens/Clips';
 import { Upload } from './screens/Upload';
 import { Studio } from './screens/Studio';
 import { Insights } from './screens/staff/Insights';
+import { Events } from './screens/staff/Events';
 
 const Ctx = createContext<Universe | null>(null);
 export const useUniverse = () => useContext(Ctx);
@@ -60,13 +61,14 @@ export function App() {
       <div className="core-stage" aria-hidden={!coreOn}><canvas ref={coreCanvas} /><div className="core-labels" ref={coreLabels} /></div>
       <div className="e-vignette" />
       <Ctx.Provider value={uni}><CoreCtx.Provider value={core}>
-        {screen !== 'login' && <TopBar screen={screen} />}
+        {screen !== 'login' && <TopBar screen={screen} page={route.param} />}
         <main className="e-screen" key={screen + (route.param ?? '')}>
           {screen === 'login' && <Login />}
           {screen === 'clips' && <Clips />}
           {screen === 'upload' && <Upload />}
           {(screen === 'studio' || screen === 'result') && <Studio clipId={route.param ?? 'fan_01'} startInResult={screen === 'result'} onResult={setResultMode} onCore={setCoreOn} />}
           {screen === 'staff' && route.param === 'insights' && <Insights />}
+          {screen === 'staff' && route.param === 'events' && <Events />}
         </main>
       </CoreCtx.Provider></Ctx.Provider>
     </div>
@@ -89,7 +91,9 @@ export function SkinSwitch() {
   );
 }
 
-function TopBar({ screen }: { screen: string }) {
+const STAFF_NAV = [['insights', 'Ce funcționează'], ['events', 'Evenimente']] as const;
+
+function TopBar({ screen, page }: { screen: string; page?: string }) {
   const festival = useStore((s) => s.festival);
   return (
     <header className="bar">
@@ -100,7 +104,7 @@ function TopBar({ screen }: { screen: string }) {
       </button>
       <nav className="nav">
         {screen === 'staff'
-          ? <button className="on" onClick={() => go('/staff/insights')}>Ce funcționează</button>
+          ? STAFF_NAV.map(([k, l]) => <button key={k} className={page === k ? 'on' : ''} onClick={() => go(`/staff/${k}`)}>{l}</button>)
           : ([['clips', 'Clipurile mele', '/clips'], ['upload', 'Clip nou', '/upload'], ['studio', 'Studio', '/studio/fan_01']] as const).map(([k, l, p]) => (
             <button key={k} className={screen === k || (k === 'studio' && screen === 'result') ? 'on' : ''} onClick={() => go(p)}>{l}</button>
           ))}
