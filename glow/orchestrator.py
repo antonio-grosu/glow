@@ -104,7 +104,7 @@ def run_choir(clips: list[str | Path], part: dict, run_dir: str | Path | None = 
 
 
 def run(fan_clip: str | Path, run_dir: str | Path | None = None, render: bool = True, backup: bool = False,
-        log=print, on_step=lambda event: None, context: dict | None = None) -> dict:
+        log=print, on_step=lambda event: None, context: dict | None = None, metadata_path: str | Path | None = None) -> dict:
     """Process one fan clip end to end. Writes everything into run_dir (default runs/<clip>_<time>/) and returns a
     report: one line per agent, the EDL problems (if any), the checks, the timings.
 
@@ -136,10 +136,10 @@ def run(fan_clip: str | Path, run_dir: str | Path | None = None, render: bool = 
 
     clip = step("constant_fps", lambda: with_constant_frame_rate(clip, run_dir / "constant_fps"))
     with refcache.counting() as report["cache"]:
-        sync = step("sync", lambda: SYNC.run(clip, run_dir=run_dir), SYNC.summary)
+        sync = step("sync", lambda: SYNC.run(clip, metadata_path=metadata_path, run_dir=run_dir), SYNC.summary)
         sent = step("sent", lambda: SENT.run(clip, sync=sync, run_dir=run_dir), SENT.summary)
-        pow_ = step("pow", lambda: POW.run(clip, sync=sync, sent=sent, run_dir=run_dir), POW.summary)
-        hook = step("hook", lambda: HOOK.run(clip, sync=sync, sent=sent, pow_res=pow_, run_dir=run_dir), HOOK.summary)
+        pow_ = step("pow", lambda: POW.run(clip, sync=sync, sent=sent, run_dir=run_dir, metadata_path=metadata_path), POW.summary)
+        hook = step("hook", lambda: HOOK.run(clip, sync=sync, sent=sent, pow_res=pow_, run_dir=run_dir, metadata_path=metadata_path), HOOK.summary)
 
     edl = hook["_edl"]
     edl_path = run_dir / "edit.edl.json"

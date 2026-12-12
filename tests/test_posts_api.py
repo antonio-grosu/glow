@@ -10,8 +10,8 @@ from tests.test_posts import (BARE_OEMBED, CANONICAL, FOUND_PAGE, MISSING_PAGE, 
                               SHORT, VIDEO_ID, FakeTikTok, ok_json)
 from glow.posts import Reply
 
-POST_KEYS = {"id", "platform", "url", "video_id", "author_name", "title", "thumbnail_url", "checked", "verified",
-             "status", "linked_at"}
+POST_KEYS = {"id", "clip_id", "origin", "festival", "platform", "url", "video_id", "author_name", "title",
+             "thumbnail_url", "checked", "verified", "status", "linked_at"}
 OTHER_VIDEO = "https://www.tiktok.com/@ana.pop/video/7399999999999999999"
 
 
@@ -41,6 +41,7 @@ def test_a_desktop_link_is_linked_and_shown_on_the_clip(owned, monkeypatch, tikt
     assert set(post) == POST_KEYS
     assert post["id"].startswith("p_") and post["linked_at"].endswith("Z")
     assert {k: v for k, v in post.items() if k not in ("id", "linked_at")} == {
+        "clip_id": clip_id, "origin": "glow", "festival": clips.get(clip_id)["festival"],
         "platform": "tiktok", "url": CANONICAL, "video_id": VIDEO_ID, "author_name": "Ana Pop",
         "title": OEMBED_ANSWER["title"], "thumbnail_url": OEMBED_ANSWER["thumbnail_url"], "checked": True,
         "verified": False, "status": "active"}

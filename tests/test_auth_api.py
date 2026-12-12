@@ -84,7 +84,8 @@ def test_signup_201_signs_in_and_returns_the_user(client):
     assert user["id"].startswith("u_")
     [row] = rows("users")
     assert row["email"] == EMAIL and row["password_hash"].startswith("scrypt$")
-    assert client.get("/api/me").json() == {"user": user}
+    no_tiktok = {"available": False, "connected": False, "display_name": None, "status": None, "demo": False}
+    assert client.get("/api/me").json() == {"user": user, "badges": [], "tiktok": no_tiktok}  # BE-09, BE-08
 
 
 def test_cookie_flags_without_https(client):

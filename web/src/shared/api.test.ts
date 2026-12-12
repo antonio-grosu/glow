@@ -1,0 +1,96 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError, apiFetch, getJson } from './api';
+import { answerFromMocks } from './mocks';
+import { getState, setState } from './store';
+
+vi.mock('./mocks', () => ({ answerFromMocks: vi.fn() }));
+
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+const fetchMock = vi.fn<typeof fetch>();
+
+beforeEach(() => {
+  vi.stubGlobal('fetch', fetchMock);
+  sessionStorage.clear();
+  location.hash = '#/clips';
+  setState({ user: { id: 'u_1', role: 'fan', display_name: null, email_masked: 'a•••@gmail.com' } });
+});
+
+afterEach(() => {
+  vi.resetAllMocks();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+describe('apiFetch', () => {
+  it('sends same-origin cookies', async () => {
+    fetchMock.mockResolvedValue(json(200, { ok: true }));
+    await apiFetch('/api/me');
+    expect(fetchMock).toHaveBeenCalledWith('/api/me', { credentials: 'same-origin' });
+  });
+
+  it('turns {detail, code} into an ApiError', async () => {
+    fetchMock.mockResolvedValue(json(409, { detail: 'already linked', code: 'already_linked' }));
+    const error = await apiFetch('/api/clips/1/post').catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 409, code: 'already_linked', message: 'already linked' });
+  });
+
+  it('keeps detail without a code, as the runs endpoints send it today', async () => {
+    fetchMock.mockResolvedValue(json(404, { detail: "no run 'x'" }));
+    await expect(apiFetch('/api/runs/x')).rejects.toMatchObject({ status: 404, code: null, message: "no run 'x'" });
+  });
+
+  it('keeps the extra fields of the error body', async () => {
+    fetchMock.mockResolvedValue(json(429, { detail: 'too many', code: 'too_many_attempts', retry_after_s: 840 }));
+    await expect(apiFetch('/api/auth/login')).rejects.toMatchObject({ code: 'too_many_attempts', extra: { retry_after_s: 840 } });
+  });
+
+  it('names the url and status when the body is not JSON', async () => {
+    fetchMock.mockResolvedValue(new Response('Bad Gateway', { status: 502 }));
+    await expect(apiFetch('/api/clips')).rejects.toMatchObject({ status: 502, code: null, message: '/api/clips: HTTP 502' });
+  });
+
+  it('on 401 remembers the route and sends the user to sign in', async () => {
+    location.hash = '#/result/fan_01';
+    fetchMock.mockResolvedValue(json(401, { detail: 'signed out', code: 'not_signed_in' }));
+    await expect(apiFetch('/api/clips')).rejects.toMatchObject({ status: 401 });
+    expect(sessionStorage.getItem('glow.returnTo')).toBe('#/result/fan_01');
+    expect(getState().user).toBeNull();
+    expect(location.hash).toBe('#/login');
+  });
+
+  it('on 401 during sign-in stays on the login screen and keeps the remembered route', async () => {
+    sessionStorage.setItem('glow.returnTo', '#/upload');
+    location.hash = '#/login';
+    fetchMock.mockResolvedValue(json(401, { detail: 'wrong code', code: 'wrong_code' }));
+    await expect(apiFetch('/api/auth/verify', { method: 'POST' })).rejects.toMatchObject({ code: 'wrong_code' });
+    expect(sessionStorage.getItem('glow.returnTo')).toBe('#/upload');
+    expect(location.hash).toBe('#/login');
+  });
+
+  it('does not ask the mocks when VITE_API_MOCKS is off', async () => {
+    fetchMock.mockResolvedValue(json(200, []));
+    await apiFetch('/api/clips');
+    expect(answerFromMocks).not.toHaveBeenCalled();
+  });
+
+  it('answers from the mocks when VITE_API_MOCKS=1', async () => {
+    vi.stubEnv('VITE_API_MOCKS', '1');
+    vi.mocked(answerFromMocks).mockResolvedValue(json(200, [{ id: 'c1' }]));
+    expect(await getJson('/api/clips')).toEqual([{ id: 'c1' }]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('goes to the backend when no mock matches', async () => {
+    vi.stubEnv('VITE_API_MOCKS', '1');
+    vi.mocked(answerFromMocks).mockResolvedValue(null);
+    fetchMock.mockResolvedValue(json(200, { id: 'run1' }));
+    expect(await getJson('/api/runs/run1')).toEqual({ id: 'run1' });
+  });
+
+  it('treats a mocked error like a real one', async () => {
+    vi.stubEnv('VITE_API_MOCKS', '1');
+    vi.mocked(answerFromMocks).mockResolvedValue(json(400, { detail: 'not TikTok', code: 'not_a_tiktok_video' }));
+    await expect(apiFetch('/api/clips/1/post', { method: 'POST' })).rejects.toMatchObject({ status: 400, code: 'not_a_tiktok_video' });
+  });
+});

@@ -1,14 +1,21 @@
-/** Minimal global store (no deps): signed-in user, current festival skin, the clip being edited. */
+/** Minimal global store (no deps): the signed-in user, current festival skin, the clip being edited. */
 import { useSyncExternalStore } from 'react';
+import type { User } from './auth';
+import type { ClipUpload } from './backend';
 import type { FestivalId } from './data';
 
-export interface AppState { signedIn: boolean; festival: FestivalId; selected: string | null; localFile: string | null; localName: string | null }
-let state: AppState = { signedIn: sessionStorage.getItem('glow.signedIn') === '1', festival: (sessionStorage.getItem('glow.festival') as FestivalId) || 'beachplease', selected: null, localFile: null, localName: null };
+export interface AppState {
+  user: User | null;
+  authChecked: boolean;
+  demo: boolean;
+  festival: FestivalId;
+  upload: ClipUpload | null;
+}
+let state: AppState = { user: null, authChecked: false, demo: false, festival: (sessionStorage.getItem('glow.festival') as FestivalId) || 'beachplease', upload: null };
 const subs = new Set<() => void>();
 export const getState = () => state;
 export function setState(p: Partial<AppState>) {
   state = { ...state, ...p };
-  sessionStorage.setItem('glow.signedIn', state.signedIn ? '1' : '0');
   sessionStorage.setItem('glow.festival', state.festival);
   subs.forEach((f) => f());
 }

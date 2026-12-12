@@ -16,6 +16,19 @@ needs_footage = pytest.mark.skipif(
 )
 
 
+# Switches docker-compose.yml (or a server's env file) may set for the demo. Every test starts without them, so the
+# suite gives the same answers in any container; a test that needs one sets it itself.
+DEMO_SWITCHES = ("GLOW_STATS_SIMULATED", "GLOW_TIKTOK_DEMO", "GLOW_DEMO_NO_REFERENCE",
+                 "TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET", "GLOW_SECRET")
+
+
+@pytest.fixture(autouse=True)
+def without_demo_switches(monkeypatch):
+    """Remove DEMO_SWITCHES from the environment for this test."""
+    for name in DEMO_SWITCHES:
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture(autouse=True)
 def temp_database(tmp_path, monkeypatch):
     """Point GLOW_DB at a fresh file in this test's temporary folder; close this thread's connections afterwards."""

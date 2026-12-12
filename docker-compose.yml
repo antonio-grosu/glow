@@ -14,6 +14,13 @@ services:
     environment:
       # librosa compiles some functions on first use (~5 s); keep the compiled code between runs
       NUMBA_CACHE_DIR: /app/runs/cache/numba
+      # Tonight's demo defaults (12 Dec 2026), all labelled in the app: simulated post stats ("simulat"; without them
+      # the stats panels are empty), the DEMO TikTok connect (glow/tiktok.py) and uploads without a reference recording
+      # (the edit uses the fan's footage only, glow/festivals.py). A real server sets them to 0 in its env file or
+      # shell. The tests ignore them: each test sets its own environment (tests/conftest.py).
+      GLOW_STATS_SIMULATED: ${GLOW_STATS_SIMULATED:-1}
+      GLOW_TIKTOK_DEMO: ${GLOW_TIKTOK_DEMO:-1}
+      GLOW_DEMO_NO_REFERENCE: ${GLOW_DEMO_NO_REFERENCE:-1}
     # Files the container writes (runs/, renders) belong to you, not to root. UID/GID default to 1000.
     user: "${UID:-1000}:${GID:-1000}"
     # Only reachable from this machine (on the server: through its reverse proxy).

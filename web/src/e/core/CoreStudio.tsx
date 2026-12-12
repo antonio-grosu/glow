@@ -7,7 +7,6 @@ import { camName, MOMENT, replayLimit, useRun, type RunScript } from '../../shar
 import { analyserFor, levels } from '../../shared/audio';
 import { count, fmtT } from '../../shared/format';
 import { go } from '../../shared/router';
-import { getState } from '../../shared/store';
 
 type Phase = 'intro' | 'running' | 'assembling' | 'done';
 const STEPS: { k: 'sync' | 'sent' | 'pow' | 'hook' | 'render'; label: string }[] = [
@@ -20,7 +19,7 @@ const STEPS: { k: 'sync' | 'sent' | 'pow' | 'hook' | 'render'; label: string }[]
  */
 export function CoreStudio({ clipId, beforeSrc, glowRun, script, onDone, onRetry }: { clipId: string; beforeSrc: string; glowRun: GlowRun; script: RunScript; onDone: () => void; onRetry: () => void }) {
   const world = useCore();
-  const local = getState().localFile;
+  const local = clipId.startsWith('local-');
   const { sent, edl } = glowRun.input;
   const [phase, setPhase] = useState<Phase>('intro');
   const [speed, setSpeed] = useState(1);
@@ -135,7 +134,7 @@ export function CoreStudio({ clipId, beforeSrc, glowRun, script, onDone, onRetry
             <b>GLOW nu a putut termina clipul</b>
             <p>{glowRun.error}</p>
             <div className="run-error-actions">
-              <button className="btn-o" onClick={onRetry}>↻ Încearcă din nou</button>
+              {glowRun.canRetry && <button className="btn-o" onClick={onRetry}>↻ Încearcă din nou</button>}
               <button className="btn-o" onClick={() => go('/upload')}>Alt clip</button>
             </div>
           </div>
@@ -227,10 +226,12 @@ function Console({ script, state, glowRun }: { script: RunScript; state: St; glo
   return (
     <div className="console">
       <div className="console-head">
-        <span className="eyebrow">Agenții la lucru</span>
+        <span className="eyebrow">Agenții la lucru{glowRun.input.event && <b className="run-event">{glowRun.input.event}</b>}</span>
         {glowRun.mode === 'simulated'
           ? <span className="live simulated" title={glowRun.simulatedWhy ?? undefined}><i />simulat</span>
-          : <span className="live"><i />{glowRun.mode === 'live' ? 'live' : 'conectez'}</span>}
+          : glowRun.error
+            ? <span className="live stopped"><i />oprit</span>
+            : <span className="live"><i />{glowRun.mode === 'live' ? 'live' : 'conectez'}</span>}
       </div>
       {rows.map(({ k, w }) => {
         const a = AGENT[k];

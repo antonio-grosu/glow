@@ -138,9 +138,20 @@ glow/
   group_clips.py    # crew videos, no HTTP: add (20 max, no duplicate, BEGIN IMMEDIATE), SYNC job on the worker, overlaps
   group_clips_api.py  # /api/groups/{id}/clips: upload, video, poster, delete; /timeline (BE-11)
   crew_runs.py      # crew edits, no HTTP (route: POST /api/groups/{id}/runs above): clips of kind crew, CREW job (BE-13)
+  perks.py          # perks (BE-09): catalogue data/perks.json, the trusted rules, evaluate() + hooks, codes, wallet
+  perks_api.py      # GET /api/me/perks (unlocked + locked with progress); badges in GET /api/me
+  perk_codes.py     # perk code rules, no database: normalise a typed code, valid/used/demo, redeem once, 30 checks a minute
+  perk_codes_api.py # staff only: GET /api/staff/perks/{code}, POST .../redeem (BEGIN IMMEDIATE, 409 already_used) (BE-19)
+  worker.py         # the editing worker: one clip at a time, priority lane first, every second start a normal clip
   echo_api.py       # GET /api/staff/insights/edits (staff only): ECHO's median views and shares per kind of edit
   posts.py          # TikTok link checks, no database: first URL, TikTok's hosts only, short links (3 redirects, 5 s), oEmbed, the video's page (checked)
-  posts_api.py      # /api/clips/{id}/posts: link (201 Post) and unlink a TikTok post; posts in the clip responses (BE-06)
+  posts_api.py      # /api/clips/{id}/posts: link (201 Post) and unlink a TikTok post; posts in the clip responses (BE-06);
+                    # /api/posts: follow, list, stop following TikToks made without GLOW, at most 50 per fan (BE-16)
+  origin_insights_api.py  # GET /api/staff/insights/origin (staff only): median views and shares with vs without GLOW (BE-16)
+  tiktok.py, tiktok_api.py  # TikTok connect (BE-08): for now a labelled DEMO stand-in (GLOW_TIKTOK_DEMO), no OAuth yet
+  assign.py         # staff share-out, no HTTP: each ok edit to the active staff member with the fewest open clips
+                    # (BEGIN IMMEDIATE); activate / deactivate; reviews (BE-15)
+  staff_api.py      # /api/staff/clips (my queue, approve / reject) and /api/staff/workload; staff only (BE-15)
 tests/              # pytest, run in Docker; sync_cases.py / look_cases.py build the hard cases
 docs/               # onboarding.md (start here), sent-yamnet.md (adding a model to SENT), tiktok-app-setup.md,
                     # planning/user-stories-plan.md (stories + tickets of the platform, section 12)
