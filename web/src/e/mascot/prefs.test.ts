@@ -1,5 +1,3 @@
-// @ts-nocheck: main has no Vitest yet (FE-01, PR #12 adds it); without it `tsc --noEmit` cannot resolve 'vitest'.
-// Remove this line once Vitest is on main, so the test is type-checked too.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { HIDDEN_KEY, isMascotHidden, markSeen, readFlag, seenKey, setMascotHidden, wasSeen, writeFlag } from './prefs';
 
