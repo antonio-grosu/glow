@@ -262,10 +262,11 @@ def run_file(run_id: str, file_name: str, user: dict = Depends(auth_api.current_
 def retry_run(run_id: str, user: dict = Depends(auth_api.current_user)) -> dict:
     """Edit a failed clip again from the same upload; 409 not_failed for a clip that did not fail. Owner only: the staff
     member a clip is assigned to may read it (find_run), not edit it again."""
-    clip = find_run(run_id, user)
-    if clip["user_id"] != user["id"]:         # BE-13: crew members may read a crew edit; only its starter retries it
+    if crew_runs.is_crew(run_id):            # BE-13: any current crew member, one crew edit at a time
+        crew_runs.retry(run_id, user)        # 404 not_found, 409 not_failed, 409 crew_run_in_progress (+ id)
+    elif clips.get_owned(run_id, user["id"]) is None:
         raise ApiError(404, "not_found", f"no run '{run_id}'")
-    if not clips.requeue_failed(run_id):
+    elif not clips.requeue_failed(run_id):
         raise ApiError(409, "not_failed", f"run '{run_id}' did not fail: only a failed run can be tried again")
     queue(run_id)
     return {"id": run_id}

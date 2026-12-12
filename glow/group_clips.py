@@ -347,6 +347,8 @@ def delete(group_id: str, clip_id: str, user_id: str) -> None:
             raise ApiError(403, "not_yours", "only the member who dropped this video can remove it")
         conn.execute("DELETE FROM group_clips WHERE id = ?", (clip_id,))
     _remove_files([clip])
+    from glow import crew_runs      # BE-13: the crew's ended edits drop their link to this video
+    crew_runs.after_removal(group_id)
     logger.info("crew %s: video %s removed by %s", group_id, clip_id, user_id)
 
 
@@ -356,6 +358,8 @@ def remove_from_crew(group_id: str, user_id: str | None = None) -> None:
 
     A helper thread opens its own BEGIN IMMEDIATE, which waits until the caller's transaction has ended, then deletes
     the files of the rows that are really gone (and the crew's folder, if the crew went too)."""
+    from glow import crew_runs      # BE-13: once saved, the crew's ended edits drop their links to these videos
+    crew_runs.after_removal(group_id)
     conn = db.connect()
     clips = conn.execute("SELECT id, group_id, path FROM group_clips WHERE group_id = ? AND (? IS NULL OR user_id = ?)",
                          (group_id, user_id, user_id)).fetchall()

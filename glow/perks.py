@@ -10,7 +10,7 @@ A perk unlocks once per fan, on one rule GLOW can trust:
 
     first_post       the fan linked their first post of a GLOW clip from this festival (BE-06)
     staff_pick       a staff member approved one of the fan's clips for repost (BE-15)
-    crew_edit        one of the fan's crews finished a combined edit (BE-13)
+    crew_edit        one of the fan's crews finished a combined edit with the fan's own video in it (BE-13)
     nights           the fan has finished GLOW edits from N different nights of the festival
     views_at_least   a linked post's latest snapshot has N views. Real only on TikTok's own numbers for a post verified
                      on the fan's account (BE-08); on simulated stats the perk unlocks as DEMO
@@ -264,7 +264,7 @@ class Facts:
     festival: str
     posts: tuple[Post, ...] = ()        # the fan's linked posts, first linked first, with and without GLOW
     picks: tuple[str, ...] = ()         # their clips a staff member approved for repost (BE-15), first approved first
-    crew_edits: tuple[str, ...] = ()    # the finished combined edits of their crews (BE-13), oldest first
+    crew_edits: tuple[str, ...] = ()    # the finished combined edits their own video is in (BE-13), oldest first
     edits: tuple[Edit, ...] = ()        # their finished GLOW edits, first finished first
 
     def counted_posts(self) -> list[Post]:
@@ -435,15 +435,25 @@ POSTS_SQL = """
          AND s.fetched_at = (SELECT MAX(fetched_at) FROM post_stats WHERE post_id = p.id)
     WHERE c.user_id = ? AND c.festival = ?
     ORDER BY p.linked_at, p.id"""
-# The fan's clips at one festival that a staff member approved for repost (BE-15), first approved first.
-PICKS_SQL = """
+# A crew edit the fan's own video is in (BE-13: context.crew.videos), whoever started it; the fan is the last `?`.
+IN_CREW_EDIT = """kind = 'crew' AND EXISTS (SELECT 1 FROM json_each(context, '$.crew.videos')
+                                          WHERE json_extract(value, '$.user_id') = ?)"""
+# The fan's clips at one festival that a staff member approved for repost (BE-15), first approved first: their solo
+# clips, and the crew edits their video is in.
+PICKS_SQL = f"""
     SELECT id FROM clips
-    WHERE user_id = ? AND festival = ? AND review_status = 'approved'
+    WHERE festival = ? AND review_status = 'approved' AND (kind = 'solo' AND user_id = ? OR {IN_CREW_EDIT})
     ORDER BY reviewed_at, id"""
-# The fan's finished, checked GLOW edits at one festival, first finished first.
+# The fan's finished, checked GLOW edits at one festival, first finished first. Solo only: a crew edit is never a
+# festival night of the member who started it (BE-13), it counts as crew_edit below.
 EDITS_SQL = """
     SELECT id, context FROM clips
-    WHERE user_id = ? AND festival = ? AND status = 'finished' AND ok = 1
+    WHERE user_id = ? AND festival = ? AND kind = 'solo' AND status = 'finished' AND ok = 1
+    ORDER BY finished_at, id"""
+# The finished, checked crew edits at one festival that the fan's own video is in, first finished first (BE-13).
+CREW_EDITS_SQL = f"""
+    SELECT id FROM clips
+    WHERE festival = ? AND status = 'finished' AND ok = 1 AND {IN_CREW_EDIT}
     ORDER BY finished_at, id"""
 
 
@@ -461,8 +471,8 @@ def read_facts(conn: sqlite3.Connection, user_id: str, festival: str) -> Facts:
     edits = tuple(Edit(row["id"], night_of(json.loads(row["context"])))
                   for row in conn.execute(EDITS_SQL, (user_id, festival)).fetchall())
     return Facts(festival, posts=posts, edits=edits,
-                 picks=tuple(row["id"] for row in conn.execute(PICKS_SQL, (user_id, festival)).fetchall()),
-                 crew_edits=())     # TODO(BE-13): the finished crew edits (kind 'crew') of the fan's crews
+                 picks=tuple(row["id"] for row in conn.execute(PICKS_SQL, (festival, user_id, user_id)).fetchall()),
+                 crew_edits=tuple(row["id"] for row in conn.execute(CREW_EDITS_SQL, (festival, user_id)).fetchall()))
 
 
 def night_end(festival: str, event_id: str | None, now: datetime) -> datetime:
@@ -521,7 +531,8 @@ def evaluate(user_id: str, reason: str, now: datetime | None = None) -> list[Unl
         have = {row["perk_id"] for row in conn.execute("SELECT perk_id FROM user_perks WHERE user_id = ?",
                                                        (user_id,)).fetchall()}
         festival_ids = [row["festival"] for row in conn.execute(
-            "SELECT DISTINCT festival FROM clips WHERE user_id = ? ORDER BY festival", (user_id,)).fetchall()]
+            f"SELECT DISTINCT festival FROM clips WHERE user_id = ? OR {IN_CREW_EDIT} ORDER BY festival",
+            (user_id, user_id)).fetchall()]
         for festival in festival_ids:
             for unlock in newly_unlocked(read_facts(conn, user_id, festival), already=have):
                 if _store(conn, user_id, unlock, now):

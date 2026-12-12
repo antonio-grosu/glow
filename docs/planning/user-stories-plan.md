@@ -1455,7 +1455,7 @@ chorus, so that the festival's and the artist's accounts get a post that shows t
   | --- | --- |
   | `first_post` | the fan links their first post of a GLOW clip from that festival; posts made without GLOW never count |
   | `staff_pick` | a staff member approves one of the fan's clips (BE-15) |
-  | `crew_edit` | the fan's crew finishes a combined edit (BE-13) |
+  | `crew_edit` | the fan's crew finishes a combined edit with the fan's own video in it (BE-13); crew edits never count for `nights` |
   | `nights` | GLOW has finished edits from N distinct event nights of the festival |
   | `views_at_least` | a linked post's latest snapshot reaches N views. It is real only if the snapshot's source is TikTok and the post is verified; otherwise `demo = true` |
 
@@ -1573,14 +1573,21 @@ chorus, so that the festival's and the artist's accounts get a post that shows t
 - **Parent:** US-10 · **Assignee:** Antonio Grosu · **Estimate:** 1 · **Depends on:** BE-12
 - **Description:** start a crew edit from the app. It reuses the clips table, the queue, the SSE stream and the files endpoint.
 - **Start from:** `glow/api.py`, `glow/clips.py`, `glow/migrations/009_crew_runs.sql`, `tests/test_group_clips.py`
-- **Migration `009_crew_runs.sql`:** `clips` gains `group_id` (nullable FK). Crew edits have `kind = 'crew'`.
+- **Migration `009_crew_runs.sql`:** `clips` gains `group_id` (nullable FK, `ON DELETE CASCADE`: the last member
+  leaving deletes the crew's edits) and `error_code` (nullable). Crew edits have `kind = 'crew'`.
 - **Contract:**
 
   | Method · path | Success | Errors |
   | --- | --- | --- |
-  | `POST /api/groups/{id}/runs` | `201 {"id": "<clip id>"}` | `404`; `409 cannot_combine` (+ `why_not`); `409 crew_run_in_progress` (+ `id`) |
-  | `GET /api/runs/{id}/events`, `/files/{name}`, `GET /api/clips/{id}/download` | allowed for every current member of the crew | `404` for others |
+  | `POST /api/groups/{id}/runs` | `201 {"id": "<clip id>"}` | `403 terms_not_accepted`; `404`; `409 crew_run_in_progress` (+ `id`); `409 cannot_combine` (+ `why_not`) |
+  | `GET /api/runs/{id}/events`, `/files/{name}`, `GET /api/clips/{id}`, `/download`, `/original`, `/poster.jpg` | allowed for every current member of the crew, and for the staff member it is assigned to (BE-15) | `404` for others |
+  | `POST /api/runs/{id}/retry` | `202`, any current member | `404`; `409 not_failed`; `409 crew_run_in_progress` (+ `id`) |
   | `GET /api/groups/{id}/timeline` | `edits`: crew `ClipSummary` items, newest first | – |
+
+  A crew `ClipSummary` is a `ClipSummary` plus `started_by_me` and `error_code` (`cannot_combine` when CREW refused the
+  videos during the run: offer to add videos, not a retry). Crew edits are not in `GET /api/clips`. A member who
+  removes their video or leaves takes their raw video out of the crew's ended edits; the rendered edit stays, and
+  `/original` plays a video still there (else `404`).
 - **Subtasks:**
   - [ ] Migration
   - [ ] Endpoint queues `orchestrator.run_crew` with the crew's placed clips
