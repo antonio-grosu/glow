@@ -1,0 +1,159 @@
+"""GLOW's accounts in the database (the `users` table), and the command the team uses to manage them.
+
+    python -m glow.users add-staff --email ana@example.com [--name "Ana"] [--random-password]
+    python -m glow.users list
+    python -m glow.users set-password --email ana@example.com [--random-password]   (also ends a login lockout)
+
+Staff accounts cannot be made by signing up: the team makes them here. The password is asked for twice (getpass, never
+shown); with --random-password, or when no one is typing (stdin is not a terminal), GLOW makes one and prints it once,
+to hand over. The password rules of sign-up apply here too. Emails are shown masked only ("a•••@gmail.com").
+"""
+from __future__ import annotations
+
+import argparse
+import getpass
+import secrets
+import sqlite3
+import sys
+
+from glow import auth, db
+
+ID_TRIES = 5   # a new user id that is already taken (1 in 2 billion) is drawn again, at most this many times
+
+
+class EmailTaken(Exception):
+    """There is already an account with this email."""
+
+
+def create_user(email: str, password: str, *, role: str = "fan", display_name: object = None) -> dict:
+    """Check, hash and save a new account; returns its row without the password hash.
+
+    Raises AuthInputError ("invalid_email", or "weak_password" with the reason) or EmailTaken. Two sign-ups with the
+    same email at the same moment are told apart by the UNIQUE constraint of users.email, not by a check before."""
+    email = auth.normalize_email(email)
+    problem = auth.password_problem(password)
+    if problem:
+        raise auth.AuthInputError("weak_password", problem)
+    now = auth.iso(auth.utc_now())
+    row = {"email": email, "role": role, "display_name": auth.clean_display_name(display_name),
+           "created_at": now, "password_changed_at": now}
+    password_hash = auth.hash_password(password)   # before touching the database: it takes a few tens of ms
+    for _ in range(ID_TRIES):
+        row["id"] = auth.new_user_id()
+        try:
+            db.connect().execute(
+                "INSERT INTO users (id, email, password_hash, role, display_name, created_at, password_changed_at)"
+                " VALUES (:id, :email, :password_hash, :role, :display_name, :created_at, :password_changed_at)",
+                {**row, "password_hash": password_hash})
+            return row
+        except sqlite3.IntegrityError as error:
+            if "users.email" in str(error):
+                raise EmailTaken(auth.mask_email(email)) from None
+            if "users.id" not in str(error):
+                raise
+    raise RuntimeError(f"no free user id after {ID_TRIES} tries")
+
+
+def find_user(email: str) -> dict | None:
+    """The account with this (normalised) email, password hash included, or None."""
+    return db.connect().execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+
+
+def list_users() -> list[dict]:
+    """Every account, oldest first, without password hashes."""
+    return db.connect().execute(
+        "SELECT id, email, role, display_name, created_at FROM users ORDER BY created_at, id").fetchall()
+
+
+def set_password(email: str, password: str) -> int:
+    """Give an account a new password, sign it out everywhere and end its login lockout (the fan can sign in with the
+    new password at once). Returns how many sessions ended.
+
+    Raises AuthInputError ("invalid_email", "weak_password") or LookupError when there is no such account."""
+    email = auth.normalize_email(email)
+    problem = auth.password_problem(password)
+    if problem:
+        raise auth.AuthInputError("weak_password", problem)
+    password_hash = auth.hash_password(password)
+    with db.transaction() as conn:
+        user = conn.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
+        if user is None:
+            raise LookupError(auth.mask_email(email))
+        conn.execute("UPDATE users SET password_hash = ?, password_changed_at = ? WHERE id = ?",
+                     (password_hash, auth.iso(auth.utc_now()), user["id"]))
+        conn.execute("DELETE FROM login_attempts WHERE email = ?", (email,))
+        return conn.execute("DELETE FROM sessions WHERE user_id = ?", (user["id"],)).rowcount
+
+
+# --- command line --------------------------------------------------------------------------------------------------
+
+def _new_password(random: bool) -> tuple[str, bool]:
+    """(password, made by GLOW?): typed twice by the person at the terminal, or random when asked or no one types."""
+    if random or not sys.stdin.isatty():
+        return secrets.token_urlsafe(12), True
+    password = getpass.getpass("New password: ")
+    if getpass.getpass("Same password again: ") != password:
+        sys.exit("the two passwords are different: nothing changed")
+    return password, False
+
+
+def _show_password_once(password: str) -> None:
+    print(f"password (shown only now, hand it over): {password}")
+
+
+def _add_staff(args) -> None:
+    password, generated = _new_password(args.random_password)
+    try:
+        user = create_user(args.email, password, role="staff", display_name=args.name)
+    except auth.AuthInputError as error:
+        sys.exit(f"not created: {error.reason or error.code}")
+    except EmailTaken as error:
+        sys.exit(f"not created: there is already an account with {error}")
+    print(f"staff account {user['id']} created for {auth.mask_email(user['email'])}")
+    if generated:
+        _show_password_once(password)
+
+
+def _list(args) -> None:
+    rows = list_users()
+    print(f"{'id':<10} {'role':<6} {'email':<32} {'display name':<20} created")
+    for row in rows:
+        print(f"{row['id']:<10} {row['role']:<6} {auth.mask_email(row['email']):<32} "
+              f"{row['display_name'] or '-':<20} {row['created_at']}")
+    print(f"{len(rows)} account(s)")
+
+
+def _set_password(args) -> None:
+    password, generated = _new_password(args.random_password)
+    try:
+        ended = set_password(args.email, password)
+    except auth.AuthInputError as error:
+        sys.exit(f"not changed: {error.reason or error.code}")
+    except LookupError as error:
+        sys.exit(f"not changed: there is no account with {error}")
+    print(f"password changed for {auth.mask_email(args.email)}; {ended} session(s) signed out")
+    if generated:
+        _show_password_once(password)
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(prog="python -m glow.users", description="Manage GLOW accounts.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    add = commands.add_parser("add-staff", help="create a staff account")
+    add.add_argument("--email", required=True)
+    add.add_argument("--name", help="display name")
+    add.add_argument("--random-password", action="store_true", help="make a password and print it once")
+    add.set_defaults(run=_add_staff)
+    commands.add_parser("list", help="every account, emails masked").set_defaults(run=_list)
+    change = commands.add_parser("set-password",
+                                 help="new password; signs the account out everywhere and ends a login lockout")
+    change.add_argument("--email", required=True)
+    change.add_argument("--random-password", action="store_true", help="make a password and print it once")
+    change.set_defaults(run=_set_password)
+    args = parser.parse_args(argv)
+    db.migrate()   # the tables exist even if the API never ran
+    args.run(args)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,4 +1,4 @@
-# Keep the image small: only requirements.txt, glow/ and scripts/ are copied into it.
+# Keep the image small: only requirements.txt, glow/, scripts/ and data/ are copied into it.
 .git
 .venv
 **/__pycache__

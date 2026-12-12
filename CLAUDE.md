@@ -125,6 +125,9 @@ glow/
   errors.py         # API error format {"detail", "code"}: ApiError + its FastAPI handler
   db.py             # SQLite (runs/glow.sqlite3, or $GLOW_DB): connect, transaction, migrate (`python -m glow.db migrate`)
   migrations/       # NNN_<name>.sql, applied in order at API startup (numbers reserved per ticket in the plan)
+  auth.py           # account rules, no database: email/password checks, scrypt hashes, session tokens + cookie, login rate limit
+  auth_api.py       # /api/auth/signup, login, logout, /api/me; dependencies current_user (401) and require_staff (403)
+  users.py          # the users table + CLI: python -m glow.users add-staff | list | set-password
 tests/              # pytest, run in Docker; sync_cases.py / look_cases.py build the hard cases
 docs/               # onboarding.md (start here), sent-yamnet.md (adding a model to SENT), tiktok-app-setup.md,
                     # planning/user-stories-plan.md (stories + tickets of the platform, section 12)
