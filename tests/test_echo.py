@@ -244,11 +244,27 @@ def test_real_without_posts():
                                          "overall": None, "dimensions": [], "headline": None}
 
 
-def test_real_rows_are_not_labelled_simulated(fixed_rows):
-    out = echo.insights(fixed_rows, "real")
-    assert out["simulated"] is False and out["n_clips"] == 10
+def test_simulated_rows_are_refused_as_real(fixed_rows):
+    """Simulated stats never count as real (card, US-11), whoever builds the rows."""
+    assert all(r["simulated"] is True for r in fixed_rows)
+    with pytest.raises(ValueError, match="never count as real"):
+        echo.insights(fixed_rows, "real")
+    with pytest.raises(ValueError, match="never count as real"):
+        echo.insights(fixed_rows[:3] + [{**fixed_rows[3], "simulated": False}], "simulated")
+    with pytest.raises(ValueError, match="never count as real"):
+        echo.insights([{k: v for k, v in fixed_rows[0].items() if k != "simulated"}], "real")   # unlabelled
     with pytest.raises(ValueError):
         echo.insights(fixed_rows, "tiktok")
+
+
+def test_real_rows_are_labelled_real():
+    features = {"hook_type": "scream", "duration_bucket": "≤15 s", "cut_len_bucket": "1–2 s", "official_bucket": "0%",
+                "slow_motion": False}
+    rows = [echo.insight_row(features, 1000 * i, 10 * i, "galaxia", simulated=False) for i in range(1, 6)]
+    assert all(r["simulated"] is False for r in rows)
+    out = echo.insights(rows, "real")
+    assert (out["source"], out["simulated"], out["n_clips"], out["overall"]) == \
+        ("real", False, 5, {"median_views": 3000, "median_shares": 30})
 
 
 def _keys_and_strings(x):

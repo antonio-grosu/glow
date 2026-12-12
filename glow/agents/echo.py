@@ -124,15 +124,16 @@ def run(run_dir: str | Path) -> dict:
 
 
 # ------------------------------------------------------------------ 2. rows
-def insight_row(features: dict, views: int, shares: int, festival: str) -> dict:
-    """One clip as insights() reads it: its edit's buckets plus its stats and festival."""
+def insight_row(features: dict, views: int, shares: int, festival: str, *, simulated: bool) -> dict:
+    """One clip as insights() reads it: its edit's buckets, its stats, its festival, and whether the stats are
+    simulated. Every row says so, so simulated stats can never be counted as real (insights refuses them)."""
     row = {key: features[key] for key in DIMENSION_KEYS}
     for key, _, groups in DIMENSIONS:
         if _value(row[key]) not in {v for v, _ in groups}:
             raise ValueError(f"{key} = {row[key]!r} is not one of the panel's groups")
     if festival not in FESTIVALS:
         raise UnknownFestival(festival)
-    return {**row, "views": int(views), "shares": int(shares), "festival": festival}
+    return {**row, "views": int(views), "shares": int(shares), "festival": festival, "simulated": bool(simulated)}
 
 
 def load_simulated(path: str | Path = MOCK_CSV) -> list[dict]:
@@ -149,7 +150,7 @@ def load_simulated(path: str | Path = MOCK_CSV) -> list[dict]:
                 "official_bucket": official_bucket(float(r["official_ratio"])),
                 "slow_motion": r["slow_motion"] == "1",
             }
-            rows.append(insight_row(features, int(r["views"]), int(r["shares"]), r["festival"]))
+            rows.append(insight_row(features, int(r["views"]), int(r["shares"]), r["festival"], simulated=True))
     return rows
 
 
@@ -169,11 +170,16 @@ def insights(rows: list[dict], source: str, festival: str | None = None, min_n: 
 
     vs_overall = the group's median views / the median views of all clips, both as shown, to 2 decimals.
     headline = the group with the largest vs_overall among those with n >= min_n (the first one on a tie), or None.
-    Groups without clips are left out; no clips at all gives overall None, no dimensions and no headline."""
+    Groups without clips are left out; no clips at all gives overall None, no dimensions and no headline.
+    Every row's `simulated` flag must match the source (ValueError otherwise): simulated stats never count as real."""
     if source not in SOURCES:
         raise ValueError(f"source must be one of {SOURCES}, not {source!r}")
     if festival is not None and festival not in FESTIVALS:
         raise UnknownFestival(festival)
+    wrong = sum(r.get("simulated") is not (source == "simulated") for r in rows)
+    if wrong:
+        raise ValueError(f"{wrong} row(s) are not labelled {source}: simulated stats never count as real, "
+                         "and real ones are never shown as simulated")
     rows = [r for r in rows if festival is None or r["festival"] == festival]
     out = {"source": source, "simulated": source == "simulated", "festival": festival, "n_clips": len(rows),
            "min_n": min_n, "overall": None, "dimensions": [], "headline": None}
