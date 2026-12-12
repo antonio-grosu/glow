@@ -485,3 +485,41 @@ a.btn-o { display: inline-flex; align-items: center; justify-content: center; co
 .stats-refresh { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--mute); }
 .stats-refresh .btn-o { height: 32px; font-size: 12px; }
 .echo-real { margin: 8px 0 0; font-size: 12.5px; }
+
+/* FE-07: perks as a constellation */
+.perks { position: absolute; inset: 64px 0 0 0; }
+.perks-panel { right: 22px; top: 16px; bottom: 18px; width: min(46vw, 640px); display: flex; flex-direction: column; gap: 12px; animation: rise 0.8s 0.1s var(--ease) both; }
+.sky { position: relative; flex: 1; min-height: 320px; margin: 8px 18px 28px; }
+.sky-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.sky-lines line { stroke: rgba(200, 215, 255, 0.35); stroke-width: 0.25; }
+.sky-lines line.dim { stroke: rgba(200, 215, 255, 0.12); stroke-dasharray: 1 1; }
+.star { position: absolute; width: 36px; height: 36px; transform: translate(-50%, -50%); display: grid; place-items: center; border-radius: 50%; }
+.star i { width: 10px; height: 10px; border-radius: 50%; background: rgba(220, 230, 255, 0.25); transition: 0.3s; }
+.star svg { position: absolute; inset: 0; width: 36px; height: 36px; transform: rotate(-90deg); }
+.star .track { fill: none; stroke: rgba(255, 255, 255, 0.1); stroke-width: 2; }
+.star .ring { fill: none; stroke: var(--acc); stroke-width: 2; stroke-linecap: round; }
+.star.lit i { width: 14px; height: 14px; background: #fff; box-shadow: 0 0 10px 3px var(--acc), 0 0 28px 8px var(--acc-soft); }
+.star.used i { width: 12px; height: 12px; background: rgba(255, 255, 255, 0.55); box-shadow: 0 0 8px 2px rgba(255, 255, 255, 0.25); }
+.star.demo i { width: 14px; height: 14px; background: transparent; border: 1.5px dashed #ffd36b; box-shadow: 0 0 12px 2px rgba(255, 211, 107, 0.35); }
+.star span { position: absolute; top: 34px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 130px; font-size: 10.5px; color: var(--mute); text-align: center; pointer-events: none; }
+.star.on span, .star:focus-visible span { color: var(--ink); }
+.star.on { outline: 1px solid var(--acc); outline-offset: 2px; }
+.star:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.perk-detail { left: 28px; bottom: 18px; width: min(36vw, 460px); display: flex; flex-direction: column; gap: 10px; font-size: 13.5px; animation: rise 0.6s var(--ease) both; }
+.perk-detail p { margin: 0; line-height: 1.5; }
+.perk-active, .perk-how { color: var(--mute); }
+.perk-tag { font: 500 10px/1.4 var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--mute); }
+.perk-tag.demo { color: #ffd36b; }
+.crew-invite b.spent { text-decoration: line-through; opacity: 0.55; }
+.perk-progress { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--mute); }
+.perk-progress progress { flex: 1; height: 6px; accent-color: var(--acc); }
+.badge-chip { height: 32px; padding: 0 10px; border: 1px solid var(--acc); border-radius: 3px; color: var(--acc); font: 600 12px/1 var(--mono); }
+.card-badge { position: absolute; top: 8px; right: 8px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; background: rgba(0, 0, 0, 0.55); color: var(--acc); font-size: 12px; }
+@media (max-width: 720px) {
+  .perks { overflow-y: auto; }
+  .perks .orbit-note { position: relative; left: auto; top: auto; max-width: none; margin: 16px; }
+  .perks-panel, .perk-detail { position: relative; left: auto; right: auto; top: auto; bottom: auto; width: auto; margin: 12px; }
+  .sky { min-height: 360px; }
+  .star span { display: none; }
+  .star.on span { display: block; color: var(--ink); }
+}

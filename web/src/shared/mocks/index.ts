@@ -6,6 +6,7 @@ import { authMocks } from './auth';
 import { clipsMocks } from './clips';
 import { crewsMocks } from './crews';
 import { postsMocks } from './posts';
+import { perksMocks } from './perks';
 import { statsMocks } from './stats';
 import { eventsMocks } from './events';
 import { festivalsMocks } from './festivals';
@@ -15,7 +16,7 @@ export interface MockRequest { params: Record<string, string>; query: URLSearchP
 export interface MockAnswer { status?: number; body?: unknown }
 export interface MockRoute { method: string; path: string; answer: (request: MockRequest) => MockAnswer | null }
 
-const ROUTES: MockRoute[] = [...authMocks, ...insightsMocks, ...eventsMocks, ...festivalsMocks, ...clipsMocks, ...crewsMocks, ...postsMocks, ...statsMocks];
+const ROUTES: MockRoute[] = [...authMocks, ...insightsMocks, ...eventsMocks, ...festivalsMocks, ...clipsMocks, ...crewsMocks, ...postsMocks, ...statsMocks, ...perksMocks];
 const LATENCY_MS = 300;
 
 export function matchPath(pattern: string, path: string): Record<string, string> | null {

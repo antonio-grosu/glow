@@ -3,6 +3,7 @@
  * staff@glow.ro / staff-glow-2027 (staff). The session lives in sessionStorage so a reload keeps it, like the cookie.
  */
 import type { User } from '../auth';
+import { mockBadges } from './perks';
 import type { MockAnswer, MockRoute } from '.';
 
 const SESSION_KEY = 'glow.mockSession';
@@ -61,7 +62,7 @@ function login(body: unknown): MockAnswer {
 
 function me(): MockAnswer {
   const found = accounts.find((a) => a.user.id === sessionStorage.getItem(SESSION_KEY));
-  return found ? { body: { user: found.user } } : error(401, 'not_signed_in', 'sign in first');
+  return found ? { body: { user: found.user, badges: mockBadges() } } : error(401, 'not_signed_in', 'sign in first');
 }
 
 export const authMocks: MockRoute[] = [

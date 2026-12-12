@@ -11,6 +11,7 @@ import { Upload } from './screens/Upload';
 import { Studio } from './screens/Studio';
 import { Crew } from './screens/Crew';
 import { Join } from './screens/Join';
+import { Perks } from './screens/Perks';
 import { Insights } from './screens/staff/Insights';
 import { Events } from './screens/staff/Events';
 
@@ -55,9 +56,9 @@ export function App() {
   useEffect(() => {
     if (!uni) return;
     void festival;
-    const map: Record<string, Shot> = { login: 'login', clips: 'clips', upload: 'upload', studio: 'studio', result: 'result', crew: 'clips', join: 'clips', staff: 'overview' };
+    const map: Record<string, Shot> = { login: 'login', clips: 'clips', upload: 'upload', studio: 'studio', result: 'result', crew: 'clips', join: 'clips', perks: 'overview', staff: 'overview' };
     if (screen === 'result') uni.setShot('result'); else if (screen !== 'upload' && screen !== 'studio') uni.setShot(map[screen] ?? 'overview');
-    if (screen !== 'studio') uni.setLabelMode(screen === 'result' || screen === 'staff' ? 'none' : 'all');
+    if (screen !== 'studio') uni.setLabelMode(screen === 'result' || screen === 'staff' || screen === 'perks' ? 'none' : 'all');
     if (screen !== 'studio') { uni.setActive(null); uni.setBusy(false); uni.setPanelRect(null); }
     if (screen !== 'login') uni.onBodyClick = null;
   }, [uni, screen, resultMode, festival]);
@@ -77,6 +78,7 @@ export function App() {
           {(screen === 'studio' || screen === 'result') && <Studio clipId={route.param ?? 'fan_01'} startInResult={screen === 'result'} onResult={setResultMode} onCore={setCoreOn} />}
           {screen === 'crew' && <Crew crewId={route.param} />}
           {screen === 'join' && <Join code={route.param} />}
+          {screen === 'perks' && <Perks perkId={route.param} />}
           {screen === 'staff' && route.param === 'insights' && <Insights />}
           {screen === 'staff' && route.param === 'events' && <Events />}
         </main>
@@ -118,13 +120,16 @@ function TopBar({ screen, page }: { screen: string; page?: string }) {
       <nav className="nav">
         {screen === 'staff'
           ? STAFF_NAV.map(([k, l]) => <button key={k} className={page === k ? 'on' : ''} onClick={() => go(`/staff/${k}`)}>{l}</button>)
-          : ([['clips', 'Clipurile mele', '/clips'], ['upload', 'Clip nou', '/upload'], ['crew', 'Crew', '/crew'], ['studio', 'Studio', '/studio/fan_01']] as const).map(([k, l, p]) => (
+          : ([['clips', 'Clipurile mele', '/clips'], ['upload', 'Clip nou', '/upload'], ['crew', 'Crew', '/crew'], ['perks', 'Perks', '/perks'], ['studio', 'Studio', '/studio/fan_01']] as const).map(([k, l, p]) => (
             <button key={k} className={screen === k || (k === 'studio' && screen === 'result') ? 'on' : ''} onClick={() => go(p)}>{l}</button>
           ))}
       </nav>
       <div className="bar-right">
         <SkinSwitch />
         {demo && <span className="demo-tag">mod demo · simulat</span>}
+        {!!user?.badges?.length && (
+          <button className="badge-chip" title={user.badges.map((b) => b.title).join(', ')} aria-label={`Insignele tale: ${user.badges.map((b) => b.title).join(', ')}`} onClick={() => go('/perks')}>★ {user.badges.length}</button>
+        )}
         <button className="avatar" title="Ieși" aria-label="Ieși din cont" onClick={leave}>{user && initialsOf(user)}</button>
       </div>
     </header>
