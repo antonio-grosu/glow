@@ -102,20 +102,34 @@ def test_only_clips_sync_placed_for_sure_are_used():
     assert {s["source"] for s in segments(res)} == {"fan:fan_01.mp4", "fan:fan_03.mp4"}
 
 
-def test_no_crew_edit_without_two_placed_clips():
+@pytest.mark.parametrize("change, says", [
+    ({"fan_02": {"status": "not_found"}}, "at least 2 clips that SYNC placed"),
+    ({"fan_02": {"offset": 30.0}}, "none of them overlap"),
+    ({"fan_02": {"offset": 23.0, "dur": 10.0}}, "overlap for only"),                # 2 s of overlap is not enough
+], ids=["one placed", "no overlap", "under 3 s"])
+def test_no_crew_edit_says_why_for_every_clip(change, says):
     with pytest.raises(CREW.CrewError) as err:
-        crew(["fan_01", "fan_02"], fan_02={"status": "not_found"})
-    assert "at least 2 clips" in str(err.value)
-    assert [r["used"] for r in err.value.clips] == [False, False]
-    with pytest.raises(CREW.CrewError):                                         # 2 s of overlap is not enough
-        crew(["fan_01", "fan_02"], fan_02={"offset": 23.0, "dur": 10.0})
+        crew(["fan_01", "fan_02"], **change)
+    assert says in str(err.value)
+    assert all(not r["used"] and r["why_not"] for r in err.value.clips)          # every clip says why it is out
 
 
 def test_the_soundtrack_covers_the_longest_stretch_of_the_overlap():
-    # 2+ phones record 3-8 s and 12-22.4 s: fan_02 covers all 15.4 s, fan_03 / fan_04 10.4 s, fan_01 (1-8 s) 5 s
-    res = crew(["fan_01", "fan_03", "fan_02", "fan_04"], fan_01={"offset": 1.0, "dur": 7.0, "events": [], "unusable": []})
+    # with a friend, in one stretch: fan_02 records 3-22.4 s (19.4 s), fan_03 6-22.4 s, fan_04 12-22.4 s, fan_01 3-8 s
+    res = crew(["fan_01", "fan_03", "fan_02", "fan_04"], fan_01={"offset": 1.0, "dur": 7.0, "events": [], "unusable": []},
+               fan_03={"offset": 6.0, "dur": 16.4, "events": [], "unusable": []})
     assert res["soundtrack"] == "fan:fan_02.mp4" and res["edl"]["audio"]["source"] == "fan:fan_02.mp4"
-    assert "A9" in res["soundtrack_why"]
+    assert "A9" in res["soundtrack_why"] and "19.4 s" in res["soundtrack_why"]
+
+
+def test_the_soundtrack_is_the_longest_stretch_in_one_piece_not_a_sum():
+    """A records 0-30 s with B (0-6 s) and C (24-30 s): 12 s in total but only 6 s in one piece. D and E share 10 s."""
+    rows = [phone(n, off, dur, [], []) for n, off, dur in
+            (("A", 0.0, 30.0), ("B", 0.0, 6.0), ("C", 24.0, 6.0), ("D", 40.0, 10.0), ("E", 40.0, 10.0))]
+    clips, syncs, sents, looks = (list(x) for x in zip(*rows, strict=True))
+    res = CREW.plan(clips, syncs, sents, looks, music(60.0), META)
+    assert res["soundtrack"] == "fan:D.mp4"                                     # tie with E, no moments: first given
+    assert res["window"]["seconds"] == pytest.approx(10.0)
 
 
 @pytest.mark.parametrize("names", [["fan_01", "fan_02"], ["fan_02", "fan_01"]])
@@ -152,6 +166,23 @@ def test_a_long_window_is_capped_with_room_for_the_hook():
     assert w["seconds"] >= E.PLATFORM_MAX_S - CREW.HOOK_ROOM_S - BEAT - 1e-9
     assert on_grid(w["master_start_s"]) and on_grid(w["master_end_s"])
     assert w["master_start_s"] <= 150.0 and 161.2 <= w["master_end_s"]          # the emotional part is in
+
+
+@pytest.mark.parametrize("period, phase", [(0.4, 0.0), (15.125 / 30, 0.0173), (15.125 / 30, 0.1557)],
+                         ids=["150 BPM", "119 BPM a", "119 BPM b"])
+def test_the_hooked_clip_still_fits_the_longest_short(period, phase):
+    """HOOK's last beat may sit a frame after 2 s (119 BPM: 4 beats = 2.017 s, on frame 61): the cap leaves room."""
+    a = phone("fan_01", 0.0, 290.0, [("singing", 5.0, 285.0, 0.9), ("scream", 120.0, 121.3, 0.95)], [])
+    b = phone("fan_02", 0.0, 290.0, [], [])
+    for x in a[2]["bins"]:
+        x["energy"] = 1.0                                                       # a loud, singing crowd all along
+    clips, syncs, sents, looks = (list(x) for x in zip(a, b, strict=True))
+    beats = {"bpm": 60 / period, "beats": [round(phase + i * period, 4) for i in range(int(299 / period))], "drops": []}
+    res = CREW.plan(clips, syncs, sents, looks, beats, META)
+    h = HOOK.plan(Path(clips[0]["path"]), syncs[0], sents[0], res["hook_input"], META)
+    assert h["hook"]
+    assert E.compute_metrics(E.parse(h["_edl"]))["duration_s"] <= E.PLATFORM_MAX_S
+    assert E.validate(h["_edl"], check_files=False) == []
 
 
 # ------------------------------------------------------------------ 4-5. the shots
@@ -195,6 +226,40 @@ def test_the_soundtrack_fans_moments_stay_on_their_own_usable_view(names):
     assert any("own view is blocked here (LOOK)" in r for r in reasons)
 
 
+def test_a_moment_right_after_a_held_6_s_is_held_too():
+    """Singing through the build-up (13.0-19.0 s), then the scream at the drop (19.0-20.1 s): the singing hold stops at
+    6 s, and the scream is a new moment, on the soundtrack fan's own view."""
+    res = crew(["fan_01", "fan_02"], fan_01={"events": [("singing", 13.0, 19.0, 0.8), ("scream", 19.0, 20.1, 0.96)],
+                                             "unusable": []}, fan_02={"events": [], "unusable": []})
+    during = {s["source"] for s in segments(res) if s["a"] < 20.1 - 0.05 and 19.0 + 0.05 < s["b"]}
+    assert during == {"fan:fan_01.mp4"}
+    holds = [s for s in res["shots"] if "held while" in s["reason"]]
+    assert any("scream" in s["reason"] for s in holds)
+    assert all(s["master_out_s"] - s["master_in_s"] <= CREW.HOLD_MAX_S + 1e-9 for s in holds)
+
+
+def test_a_1_beat_moment_is_held_when_the_beats_around_it_are_blocked():
+    res = crew(["fan_01", "fan_02"], fan_01={"events": [("scream", 11.8, 12.15, 0.95)],
+                                             "unusable": [(11.45, 11.75, "blocked"), (12.25, 12.55, "blocked")]},
+               fan_02={"events": [], "unusable": []})
+    during = {s["source"] for s in segments(res) if s["a"] < 12.15 and 11.8 < s["b"]}
+    assert during == {"fan:fan_01.mp4"}
+    _assert_nothing_unusable_shown(res)
+    assert E.validate(res["edl"], check_files=False) == []
+
+
+def test_merged_shots_keep_the_hold_cap_and_say_what_they_are():
+    # fan_02 is dark next to fan_01's singing: the rules are relaxed and fan_01's shots run on
+    res = crew(["fan_01", "fan_02"], fan_02={"unusable": [(8.0, 15.0, "dark")]})
+    assert any("relaxed" in n for n in res["notes"])
+    for s in res["shots"]:
+        n = s["beats"][1] - s["beats"][0]
+        assert f"{n} beats" in s["reason"] and s["reason"].count("beats") == 1, s["reason"]
+        assert len(s["reason"]) < 300 and s["reason"].count("held while") <= 1
+        if "held while" in s["reason"]:
+            assert s["master_out_s"] - s["master_in_s"] <= CREW.HOLD_MAX_S + 1e-9, s
+
+
 @pytest.mark.parametrize("names", CREWS)
 def test_no_unusable_frame_is_ever_shown(names):
     res = crew(names)
@@ -229,6 +294,35 @@ def test_only_one_usable_angle_relaxes_the_rules_and_says_so():
     assert any("relaxed" in n for n in res["notes"])
     _assert_nothing_unusable_shown(res)
     assert E.validate(res["edl"], check_files=False) == []
+
+
+@pytest.mark.parametrize("change, says", [
+    ({"fan_01": {"unusable": [(0.0, 24.0, "dark")]}, "fan_02": {"unusable": [(0.0, 20.0, "dark")]}}, "no angle has a usable"),
+    ({"fan_01": {"unusable": [(0.0, 10.0, "dark"), (10.45, 24.0, "dark")]}, "fan_02": {"unusable": [(0.0, 20.0, "dark")]}},
+     "no angle has a usable"),
+    ({"fan_01": {"unusable": [(0.0, 10.2, "dark"), (11.0, 24.0, "dark")]},
+      "fan_02": {"unusable": [(0.0, 9.0, "dark"), (9.8, 20.0, "dark")]}}, "only 1.6 s"),
+    ({"fan_02": {"unusable": [(0.0, 20.0, "shaky")]}}, "make a solo edit (POW)"),
+], ids=["nothing usable", "less than a beat", "under 3 s usable", "one usable angle"])
+def test_too_little_usable_picture_is_a_crew_error(change, says):
+    with pytest.raises(CREW.CrewError) as err:
+        crew(["fan_01", "fan_02"], **change)
+    assert says in str(err.value)
+    assert all(not r["used"] and r["why_not"] for r in err.value.clips)
+
+
+def test_the_music_is_heard_around_the_soundtrack_only(monkeypatch):
+    """A clip placed much later in the night does not widen the music map (finding 10)."""
+    import glow.music
+
+    calls = []
+    monkeypatch.setattr(glow.music, "music_map", lambda path, a, b, offset_s: calls.append((a, b, offset_s)) or music())
+    rows = [phone(n, *PHONES[n]) for n in ("fan_01", "fan_02")] + [phone("late", 3000.0, 20.0, [], [])]
+    clips, syncs, sents, looks = (list(x) for x in zip(*rows, strict=True))
+    _, cands = CREW.candidates(clips, syncs, sents, looks)
+    S, _ = CREW.choose_soundtrack(cands)
+    CREW._music(S, syncs)
+    assert calls == [(1.0, 25.0, 0.0)]                                          # fan_01's own span, in reference time
 
 
 def test_a_beat_no_angle_can_show_is_cut_out():

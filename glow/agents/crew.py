@@ -6,20 +6,23 @@ Output: the cuts as an EDL (CLAUDE.md section 6) + runs/<id>/crew.json + crew.pn
 first; orchestrator.run_crew validates, renders and checks the clip. Explainable rules, like POW:
 
 1. Who is in: only clips SYNC placed for sure (status ok). crew.json says why any clip was left out.
-2. The soundtrack (assumption A9): the clip that covers the longest stretch of the overlap (where 2+ clips record).
-   On a tie, the one with the strongest SENT moment there (emotion first), then the first given. Its sound plays under
-   the whole clip, re-mixed by SENT's plan; nothing is added (CLAUDE.md 4.3, 6).
+2. The soundtrack (assumption A9): the clip that records the longest stretch in one piece with at least one friend
+   recording too (the window it would give). On a tie, the one with the strongest SENT moment there (emotion first),
+   then the first given; with 2 clips it is always a tie (both share the same overlap), so the strongest moment decides.
+   Its sound plays under the whole clip, re-mixed by SENT's plan; nothing is added (CLAUDE.md 4.3, 6).
 3. The window: the longest stretch where the soundtrack is recording and at least one friend too, from a beat to a
    beat, at most max_duration_s minus room for HOOK (if longer, the part with the most emotion, as POW values it).
 4. Holds: at the soundtrack fan's own moments (SENT peaks: a scream, singing) the picture stays on their own view, from
-   the beat at the moment's start to the beat after its end, at most 6 s (style guide: hold 3-6 s on a genuine moment),
-   wherever that picture is usable. Cheering is left to the montage: it is the people around the phone, and SENT's
-   weakest label.
+   the beat at the moment's start to the beat after its end, at most 6 s per moment (style guide: hold 3-6 s on a
+   genuine moment), wherever that picture is usable, even for a single beat. Cheering is left to the montage: it is the
+   people around the phone, and SENT's weakest label.
 5. Montage everywhere else: shots of whole beats, 2-4 beats (a bar of 4 first), each a different angle from the one
    before, the angle shown least recently first. An angle is only used where LOOK finds its picture usable for the
    whole shot: no unusable frame is ever shown. If no split keeps every rule (e.g. one usable angle left), the rules
    are relaxed one at a time and crew.json notes which. A beat where no angle is usable is cut out (the sound jumps).
 6. No official cameras in v1 (Q9): every source is a fan.
+No crew edit (CrewError, with the reason on every clip) when fewer than 2 clips are placed, none overlap, they overlap
+for less than 3 s on the beat, less than 3 s of usable picture is left, or only one angle is usable (a solo edit, POW).
 
     python -m glow.agents.crew footage/fans/fan_01.mp4 footage/fans/fan_02.mp4 [--run runs/x] [--no-render]
 """
@@ -43,7 +46,8 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 FPS = POW.FPS
 LOUDNESS_LUFS = POW.LOUDNESS_LUFS
 MIN_WINDOW_S = 3.0                    # the overlap the crew page asks for before "Faceți clipul crew-ului" (BE-11)
-HOOK_ROOM_S = HOOK.HOOK_RANGE_S[1]    # HOOK adds up to 2 s in front: the whole clip stays <= max_duration_s
+# HOOK adds up to 2 s in front, and its last beat may sit a frame later: the whole clip stays <= max_duration_s
+HOOK_ROOM_S = HOOK.HOOK_RANGE_S[1] + 1 / FPS
 SHOT_BEATS = (4, 3, 2)                # montage shot lengths in beats, preferred first (a bar)
 HOLD_TYPES = ("scream", "singing")    # the soundtrack fan's own voice
 HOLD_MAX_S = 6.0                      # style guide section 4: hold 3-6 s on a genuine emotional moment
@@ -75,35 +79,63 @@ def _name(path: str | Path) -> str:
 
 
 # ------------------------------------------------------------------ 1-2. who is in, the soundtrack
-def covered_by_two(spans: list[tuple[float, float]]) -> list[tuple[float, float]]:
-    """Stretches of the master timeline where at least 2 of the spans record (touching spans do not overlap)."""
-    events = sorted([(a, 1) for a, _ in spans] + [(b, -1) for _, b in spans])
-    out, count, start = [], 0, 0.0
-    for t, d in events:
-        if count < 2 <= count + d:
-            start = t
-        elif count >= 2 > count + d and t > start:
-            out.append((start, t))
-        count += d
-    return out
+def candidates(clips: list[dict], syncs: list[dict], sents: list[dict], looks: list[dict | None]) -> tuple[list[dict], list[dict]]:
+    """One crew.json row per clip, and the clips SYNC placed for sure (rule 1) with what the plan needs of each."""
+    rows, cands, keys = [], [], set()
+    for i, (c, sy, se, lk) in enumerate(zip(clips, syncs, sents, looks, strict=True)):
+        key = f"fan:{Path(c['path']).name}"
+        key = key if key not in keys else f"fan:{i + 1:02d}_{Path(c['path']).name}"
+        keys.add(key)
+        row = {"clip": show_path(c["path"]), "key": key, "master_offset_s": sy.get("master_offset_s"), "usable_s": None,
+               "used": False, "why_not": None}
+        rows.append(row)
+        if sy.get("status") != "ok" or sy.get("master_offset_s") is None:
+            row["why_not"] = ("SYNC did not find it in the concert" if sy.get("status") == "not_found"
+                              else "SYNC is not sure where it sits in the concert") + f" ({sy.get('status')})"
+            continue
+        dur = min(c["duration_s"], lk["duration"]) if lk else c["duration_s"]
+        bad = (lk or {}).get("unusable", [])
+        row["usable_s"] = round(max(0.0, dur - sum(min(u["end"], dur) - u["start"] for u in bad)), 2)
+        off = float(sy["master_offset_s"])
+        cands.append({"i": i, "key": key, "name": _name(c["path"]), "path": c["path"], "offset": off, "dur": dur,
+                      "span": (off, off + dur), "sent": se, "unusable": bad, "row": row})
+    return rows, cands
 
 
-def _seconds_inside(span: tuple[float, float], stretches: list[tuple[float, float]]) -> float:
-    return sum(max(0.0, min(b, span[1]) - max(a, span[0])) for a, b in stretches)
+def shared_stretch(c: dict, cands: list[dict]) -> tuple[float, float] | None:
+    """The longest stretch (master seconds) where c records and at least one other clip too: the window c would give."""
+    merged: list[list[float]] = []
+    for a, b in sorted((max(c["span"][0], o["span"][0]), min(c["span"][1], o["span"][1])) for o in cands if o is not c):
+        if b <= a:
+            continue
+        if merged and a <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    return tuple(max(merged, key=lambda r: r[1] - r[0])) if merged else None
 
 
-def choose_soundtrack(cands: list[dict], overlap: list[tuple[float, float]]) -> tuple[dict, str]:
-    """A9: the clip covering the longest stretch of the overlap; tie -> strongest SENT moment in it -> first given."""
+def choose_soundtrack(cands: list[dict]) -> tuple[dict, str] | None:
+    """A9: the clip whose recording gives the longest stretch in one piece with a friend recording too (the window).
+    Tie -> the strongest SENT moment in that stretch (emotion first) -> the first given. With 2 clips it is always a
+    tie (both share the same overlap), so for a 2-friend crew the strongest moment decides."""
+    stretch = {c["i"]: shared_stretch(c, cands) for c in cands}
+    have = [c for c in cands if stretch[c["i"]]]
+    if not have:
+        return None
+
+    def length(c: dict) -> float:
+        return stretch[c["i"]][1] - stretch[c["i"]][0]
+
     def top_moment(c: dict) -> float:
-        return max((p["strength"] for p in c["sent"].get("peaks", [])
-                    if _seconds_inside((c["offset"] + p["t"], c["offset"] + p["end"]), overlap) > 0), default=0.0)
+        a, b = stretch[c["i"]]
+        return max((p["strength"] for p in c["sent"].get("peaks", []) if a < c["offset"] + p["end"] and c["offset"] + p["t"] < b),
+                   default=0.0)
 
-    cover = {c["i"]: _seconds_inside(c["span"], overlap) for c in cands}
-    best = max(cover.values())
-    tied = [c for c in cands if cover[c["i"]] >= best - 1 / FPS]
+    best = max(length(c) for c in have)
+    tied = [c for c in have if length(c) >= best - 1 / FPS]
     pick = max(tied, key=lambda c: (top_moment(c), -c["i"]))
-    total = sum(b - a for a, b in overlap)
-    why = f"its recording covers {cover[pick['i']]:.1f} s of the {total:.1f} s where 2+ friends record (A9)"
+    why = f"with a friend recording too, it records {length(pick):.1f} s in one stretch, the longest (A9)"
     if len(tied) > 1:
         why += f"; tie with {', '.join(c['name'] for c in tied if c is not pick)}, won by the strongest moment ({top_moment(pick):.2f})"
     return pick, why
@@ -133,13 +165,14 @@ def choose_window(others: np.ndarray, beats: list[int], sent: dict, max_frames: 
     longest = max(b - a for a, b in spans)
     full = [(a, b) for a, b in spans if b - a >= longest - (inside[1] - inside[0]) // 2]   # as long as the cap allows
     A, B = max(full, key=lambda s: (total[s[1]] - total[s[0]], -s[0]))
-    return A, B, why + f"; cut to {max_frames / FPS:.0f} s (with HOOK in front, the longest Short), the most emotional part"
+    return A, B, why + f"; cut to {(B - A) / FPS:.0f} s (with HOOK in front, the longest Short), the most emotional part"
 
 
 # ------------------------------------------------------------------ 4-5. holds and montage
 def hold_runs(ok_s: list[bool], peaks: list[dict], wb: list[int]) -> list[list]:
-    """[j0, j1, peak]: runs of beat intervals held on the soundtrack fan's own view (rule 4). A run stops after 6 s;
-    a 1-beat run takes a usable beat next to it, or is dropped (a shot is at least 2 beats)."""
+    """[j0, j1, peak]: beat intervals held on the soundtrack fan's own view (rule 4), one run per moment where their
+    view is usable. A moment is held at most 6 s (the rest of it goes to the montage; the next moment starts its own
+    hold). A 1-beat hold takes a free usable beat next to it if there is one, else it stays 1 beat."""
     tol = _f(POW.PEAK_TOLERANCE_S)
     m = len(wb) - 1
     why: list[dict | None] = [None] * m
@@ -151,15 +184,16 @@ def hold_runs(ok_s: list[bool], peaks: list[dict], wb: list[int]) -> list[list]:
     runs: list[list] = []
     j = 0
     while j < m:
-        if why[j] is None:
+        p = why[j]
+        if p is None:
             j += 1
             continue
         k = j
-        while k < m and why[k] is not None and wb[k + 1] - wb[j] <= HOLD_MAX_S * FPS + 1:
+        while k < m and why[k] is p and wb[k + 1] - wb[j] <= HOLD_MAX_S * FPS + 1:
             k += 1
-        runs.append([j, k, max((why[x] for x in range(j, k)), key=lambda p: p["strength"])])
+        runs.append([j, k, p])
         j = k
-        while j < m and why[j] is not None:      # held 6 s already: the rest of the moment goes to the montage
+        while j < m and why[j] is p:             # this moment was held 6 s already: the rest of it goes to the montage
             j += 1
     taken = {x for r in runs for x in range(r[0], r[1])}
     for r in runs:
@@ -169,7 +203,7 @@ def hold_runs(ok_s: list[bool], peaks: list[dict], wb: list[int]) -> list[list]:
             elif r[0] > 0 and ok_s[r[0] - 1] and r[0] - 1 not in taken:
                 r[0] -= 1
             taken |= set(range(r[0], r[1]))
-    return [r for r in runs if r[1] - r[0] >= 2]
+    return runs
 
 
 def split_run(j0: int, j1: int, ok: dict[str, list[bool]], order: list[str], prev: str | None, avoid_last: str | None,
@@ -212,38 +246,57 @@ def _context(a: int, b: int, sent: dict, drops: list[int], soundtrack: str, voic
     return ", ".join(dict.fromkeys(words))
 
 
+def _reason(s: dict, S: dict, c: dict, wb: list[int], sent: dict, drops: list[int]) -> str:
+    """Why this shot, after merging: its real length, one clause per kind (hold, montage, relaxed rule), the moment."""
+    a, b, n = wb[s["j"]], wb[s["e"]], s["e"] - s["j"]
+    beats = f"{n} beat{'s' if n != 1 else ''}"
+    held: list[dict] = []
+    for part in s["parts"]:
+        if part["hold"] is not None and not any(part["hold"] is q for q in held):
+            held.append(part["hold"])
+    if held:
+        what = " and ".join(dict.fromkeys(VERB[p["type"]] for p in held))
+        when = ", ".join(f"{p['t']:.1f}-{p['end']:.1f} s" for p in held)
+        text = f"{S['name']}'s own view, {beats}, held while they {what} ({when}): their sound is the soundtrack, their emotion the spine"
+        if any(part["hold"] is None for part in s["parts"]):
+            text += "; its turn in the montage too"
+    else:
+        text = f"{c['name']}'s angle, {beats}: the friends' angles take turns on the beat"
+        blocked = [why for ua, ub, why in S["bad"] if ua < b and a < ub]
+        if blocked and c is not S:
+            text += f"; {S['name']}'s own view is {blocked[0]} here (LOOK)"
+    relaxed = dict.fromkeys(part["relaxed"] for part in s["parts"] if part["relaxed"])
+    if relaxed:
+        text += f" (relaxed: {'; '.join(relaxed)})"
+    ctx = _context(a, b, sent, drops, S["name"], voice=not held)
+    return text + (f"; {ctx}" if ctx else "")
+
+
 # ------------------------------------------------------------------ all together
 def plan(clips: list[dict], syncs: list[dict], sents: list[dict], looks: list[dict | None], music: dict, metadata: dict,
          max_duration_s: float = E.PLATFORM_MAX_S) -> dict:
     """Decide the soundtrack, the window and the shots; returns the CREW result with its EDL (nothing read or written).
     clips: [{"path", "duration_s"}]; one SYNC, SENT and LOOK result per clip (LOOK None where SYNC is not ok);
-    music: {"bpm", "beats", "drops": [{"t"}]} in master seconds."""
-    rows, cands, keys = [], [], set()
-    for i, (c, sy, se, lk) in enumerate(zip(clips, syncs, sents, looks, strict=True)):
-        key = f"fan:{Path(c['path']).name}"
-        key = key if key not in keys else f"fan:{i + 1:02d}_{Path(c['path']).name}"
-        keys.add(key)
-        row = {"clip": show_path(c["path"]), "key": key, "master_offset_s": sy.get("master_offset_s"), "usable_s": None,
-               "used": False, "why_not": None}
-        rows.append(row)
-        if sy.get("status") != "ok" or sy.get("master_offset_s") is None:
-            row["why_not"] = ("SYNC did not find it in the concert" if sy.get("status") == "not_found"
-                              else "SYNC is not sure where it sits in the concert") + f" ({sy.get('status')})"
-            continue
-        dur = min(c["duration_s"], lk["duration"]) if lk else c["duration_s"]
-        bad = (lk or {}).get("unusable", [])
-        row["usable_s"] = round(max(0.0, dur - sum(min(u["end"], dur) - u["start"] for u in bad)), 2)
-        off = float(sy["master_offset_s"])
-        cands.append({"i": i, "key": key, "name": _name(c["path"]), "path": c["path"], "offset": off, "dur": dur,
-                      "span": (off, off + dur), "sent": se, "unusable": bad, "row": row})
-    overlap = covered_by_two([c["span"] for c in cands])
-    if not overlap:
-        raise CrewError("CREW needs at least 2 clips filmed at the same moment of the concert "
-                        f"({len(cands)} of {len(clips)} placed by SYNC, none overlapping)", rows)
+    music: {"bpm", "beats", "drops": [{"t"}]} in master seconds. Raises CrewError (every clip's row says why) if no
+    crew edit is possible."""
+    rows, cands = candidates(clips, syncs, sents, looks)
+
+    def fail(message: str, why) -> None:
+        for c in cands:
+            c["row"]["why_not"] = c["row"]["why_not"] or (why(c) if callable(why) else why)
+        raise CrewError(message, rows)
+
+    if len(cands) < 2:
+        fail(f"CREW needs at least 2 clips that SYNC placed on the concert; {len(cands)} of {len(clips)} placed",
+             "no other clip was placed on the concert to cut with")
     for c in cands:
-        if _seconds_inside(c["span"], overlap) == 0:
+        if shared_stretch(c, cands) is None:
             c["row"]["why_not"] = "it does not overlap any other clip"
-    S, sound_why = choose_soundtrack(cands, overlap)
+    pick = choose_soundtrack(cands)
+    if pick is None:
+        fail("the clips were not filmed at the same moment of the concert: none of them overlap",
+             "it does not overlap any other clip")
+    S, sound_why = pick
     off_s, sent = S["offset"], S["sent"]
     n = int(math.floor(S["dur"] * FPS + EDGE))
 
@@ -264,7 +317,8 @@ def plan(clips: list[dict], syncs: list[dict], sents: list[dict], looks: list[di
         notes.append("no steady beat heard: cuts every 0.5 s")
     win = choose_window(others, beats, sent, _f(max_duration_s - HOOK_ROOM_S))
     if win is None or (win[1] - win[0]) < MIN_WINDOW_S * FPS - 1:
-        raise CrewError(f"the clips overlap for less than {MIN_WINDOW_S:.0f} s on the beat: no crew edit", rows)
+        fail(f"the clips overlap for only {(win[1] - win[0]) / FPS if win else 0:.1f} s on the beat; a crew edit needs at "
+             f"least {MIN_WINDOW_S:.0f} s", f"the clips overlap for less than {MIN_WINDOW_S:.0f} s on the beat")
     A, B, win_why = win
     wb = [b for b in beats if A <= b <= B]
     m = len(wb) - 1
@@ -283,7 +337,7 @@ def plan(clips: list[dict], syncs: list[dict], sents: list[dict], looks: list[di
     while j < m:                                               # in time order: holds, cut-out beats, montage runs
         if j in held:
             j0, j1, p = held[j]
-            shots.append({"j": j0, "e": j1, "key": S["key"], "hold": p})
+            shots.append({"j": j0, "e": j1, "key": S["key"], "parts": [{"hold": p, "relaxed": None}]})
             shown[S["key"]] = j0
             j = j1
             continue
@@ -303,41 +357,39 @@ def plan(clips: list[dict], syncs: list[dict], sents: list[dict], looks: list[di
         if relaxed:
             notes.append(f"beats {j}-{e}: no split kept every rule; relaxed to allow {relaxed}")
         for a, b, k in got:
-            shots.append({"j": a, "e": b, "key": k, "relaxed": relaxed})
+            shots.append({"j": a, "e": b, "key": k, "parts": [{"hold": None, "relaxed": relaxed}]})
             shown[k] = a
         j = e
 
+    merged: list[dict] = []
+    for s in shots:                       # the same angle right after itself is one longer shot (a hold: at most 6 s)
+        last = merged[-1] if merged else None
+        if last and last["key"] == s["key"] and last["e"] == s["j"] and (
+                all(part["hold"] is None for part in last["parts"] + s["parts"])
+                or wb[s["e"]] - wb[last["j"]] <= HOLD_MAX_S * FPS + 1):
+            last["e"], last["parts"] = s["e"], last["parts"] + s["parts"]
+        else:
+            merged.append(s)
+    shots = merged
+    used = {s["key"] for s in shots}
+    shown_s = sum(wb[s["e"]] - wb[s["j"]] for s in shots) / FPS
+    if not shots:
+        fail("no angle has a usable picture where the clips overlap (LOOK)", "its picture is unusable where the clips overlap (LOOK)")
+    if shown_s < MIN_WINDOW_S - 1 / FPS:
+        fail(f"only {shown_s:.1f} s of the overlap has a usable picture; a crew edit needs at least {MIN_WINDOW_S:.0f} s",
+             "too little usable picture where the clips overlap (LOOK)")
+    if len(used) < 2:
+        fail("the friends' pictures are unusable here: make a solo edit (POW)",
+             lambda c: "only its own picture is usable here" if c is S else "its picture is unusable where the clips overlap (LOOK)")
     by_key = {c["key"]: c for c in cands}
     drops = [_f(d["t"] - off_s) for d in music.get("drops", [])]
     for s in shots:
-        a, b, c = wb[s["j"]], wb[s["e"]], by_key[s["key"]]
-        ctx = _context(a, b, sent, drops, S["name"], voice=not s.get("hold"))
-        if s.get("hold"):
-            p = s["hold"]
-            s["reason"] = (f"{S['name']}'s own view, held while they {VERB[p['type']]} ({p['t']:.1f}-{p['end']:.1f} s): "
-                           "their sound is the soundtrack, their emotion the spine")
-        else:
-            s["reason"] = f"{c['name']}'s angle, {s['e'] - s['j']} beats: the friends' angles take turns on the beat"
-            blocked = [why for ua, ub, why in by_key[S["key"]]["bad"] if ua < b and a < ub]
-            if blocked and s["key"] != S["key"]:
-                s["reason"] += f"; {S['name']}'s own view is {blocked[0]} here (LOOK)"
-            if s.get("relaxed"):
-                s["reason"] += f" (relaxed: {s['relaxed']})"
-        if ctx:
-            s["reason"] += f"; {ctx}"
-    merged: list[dict] = []
-    for s in shots:                       # the same angle again right after itself is one longer shot
-        if merged and merged[-1]["key"] == s["key"] and merged[-1]["e"] == s["j"]:
-            merged[-1].update(e=s["e"], reason=merged[-1]["reason"] + " + " + s["reason"])
-        else:
-            merged.append(dict(s))
-    shots = merged
+        s["reason"] = _reason(s, S, by_key[s["key"]], wb, sent, drops)
     cut_out = [(wb[j], wb[j + 1]) for j in range(m) if not live[j]]
     if cut_out:
         notes.append(f"{len(cut_out)} beat(s) cut out: no angle has a usable picture there")
 
     edl = build_edl(shots, wb, cands, S, sent, metadata, max_duration_s)
-    used = {s["key"] for s in shots}
     for c in cands:
         c["row"]["used"] = c["key"] in used or c is S
         if c["row"]["used"] or c["row"]["why_not"]:
@@ -397,18 +449,17 @@ def _metadata(path: Path | None) -> dict:
     return json.loads(p.read_text()) if p.exists() else {}
 
 
-def _music(paths: list[Path], syncs: list[dict]) -> dict:
-    """Beats and drops in master seconds, heard from the reference around every placed clip."""
+def _music(S: dict | None, syncs: list[dict]) -> dict:
+    """Beats and drops in master seconds, heard from the reference around the soundtrack's recording (the window is
+    inside it; a clip from later in the night must not widen the beat grid)."""
     from glow.music import music_map
 
-    placed = [(p, s) for p, s in zip(paths, syncs, strict=True) if s.get("status") == "ok"]
-    if not placed:
+    if S is None:
         return {"bpm": None, "beats": [], "drops": [], "heard_from": None}
-    ref = placed[0][1]["reference"]
-    ref_master = placed[0][1]["master_offset_s"] - placed[0][1]["ref_offset_s"]     # where the reference starts
-    lo = min(s["ref_offset_s"] for _, s in placed)
-    hi = max(s["ref_offset_s"] + probe(str(p))["duration"] for p, s in placed)
-    return {**music_map(ROOT / ref, max(0.0, lo), hi, offset_s=ref_master), "heard_from": ref}
+    sy = syncs[S["i"]]
+    ref_master = sy["master_offset_s"] - sy["ref_offset_s"]                     # where the reference starts
+    return {**music_map(ROOT / sy["reference"], max(0.0, sy["ref_offset_s"]), sy["ref_offset_s"] + S["dur"],
+                        offset_s=ref_master), "heard_from": sy["reference"]}
 
 
 def run(clips: list[str | Path], syncs: list[dict], sents: list[dict], run_dir: str | Path | None = None,
@@ -425,9 +476,10 @@ def run(clips: list[str | Path], syncs: list[dict], sents: list[dict], run_dir: 
     t0 = time.perf_counter()
     looks = [look_at(p) if s.get("status") == "ok" else None for p, s in zip(paths, syncs, strict=True)]
     t1 = time.perf_counter()
-    music = _music(paths, syncs)
-    t2 = time.perf_counter()
     info = [{"path": p, "duration_s": probe(str(p))["duration"]} for p in paths]
+    pick = choose_soundtrack(candidates(info, syncs, sents, looks)[1])
+    music = _music(pick[0] if pick else None, syncs)
+    t2 = time.perf_counter()
     try:
         p = plan(info, syncs, sents, looks, music, meta)
     except CrewError as err:
