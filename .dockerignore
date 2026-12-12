@@ -1,0 +1,13 @@
+# Keep the image small: only requirements.txt, glow/ and scripts/ are copied into it.
+.git
+.venv
+**/__pycache__
+web/node_modules
+web/public/media
+web/tools/footage/out
+web/dist
+footage/**/*.mp4
+footage/**/*.mov
+footage/**/*.wav
+runs/
+demo/*.mp4

@@ -1,1 +1,49 @@
 # GLOW
+
+Turns every fan video from Beach, Please! and NIBIRU into a clip that looks edited by the festival, keeping the fan's
+real emotion. Project context: [CLAUDE.md](CLAUDE.md). Web app: [web/README.md](web/README.md).
+
+## Backend: start here (Linux and Mac)
+
+Everything Python runs inside Docker, so every laptop and the server use exactly the same Python, ffmpeg and fonts.
+You only install Docker.
+
+1. **Install Docker.** Mac: [Docker Desktop](https://www.docker.com/products/docker-desktop/) (pick "Apple chip" on
+   M1/M2/M3/M4 Macs) and open it once so it runs. Linux: Docker Engine + the compose plugin.
+2. **Build the image** (from this folder; the first time takes a few minutes):
+   ```bash
+   docker compose build
+   ```
+   Build again only when `requirements.txt` or `Dockerfile` change. Code changes need no rebuild.
+3. **Check that everything is in place:**
+   ```bash
+   docker compose run --rm glow python -m glow.doctor
+   ```
+   Every line should say `OK`. `footage` says `WARN` until step 4.
+4. **Get the test footage** (the video files are not in git):
+   - Linux, with the synthetic concert already generated in `web/public/media`
+     (`cd web && npm run media` makes it):
+     ```bash
+     docker compose run --rm glow python scripts/use_synthetic_footage.py
+     ```
+   - Mac: ask a teammate for the `footage/` videos and copy them into `footage/fans/` and `footage/official/`.
+     `footage/metadata.json` and `footage/ground_truth.json` are already in git.
+5. **Run the tests** (about 40 s):
+   ```bash
+   docker compose run --rm glow pytest
+   ```
+6. **Render the demo edit and check it:**
+   ```bash
+   docker compose run --rm glow python -m glow.render demo/fan_01.edl.json
+   docker compose run --rm glow python -m glow.verify demo/fan_01.edl.json runs/<folder it printed>/final.mp4
+   ```
+   The clip, `contact_sheet.jpg` (a frame from every cut) and the reports land in `runs/` on your laptop.
+7. **Start the API:** `docker compose up`, then open http://127.0.0.1:8000/health. Stop it with Ctrl+C.
+
+### Good to know
+
+- `docker compose run --rm glow <command>` runs one command in a fresh container and removes it afterwards.
+  The repo folder is shared with the container, so it reads your files and writes results next to them.
+- Linux: if `id -u` is not 1000, run `export UID; export GID=$(id -g)` first, so the files the container writes
+  belong to you.
+- Is the EDL right? `docker compose run --rm glow python -m glow.edl check <edl.json>` lists every problem in plain words.

@@ -1,6 +1,277 @@
-"""Edit Decision List (EDL): schema + validation. See CLAUDE.md section 6."""
+"""Edit Decision List (EDL) v1: the contract between GLOW, the agents and the renderer. See CLAUDE.md section 6.
+
+Two kinds of time:
+  in_s / out_s      seconds inside the segment's own source file
+  master_offset_s   where t=0 of a source file sits on the concert's master timeline
+                    (from SYNC for fan clips, from footage/metadata.json for official cameras)
+The soundtrack is always the fan's own recording: for every segment the renderer takes the fan audio of the same
+concert moment, even when the picture is an official camera.
+
+    python -m glow.edl check demo/fan_01.edl.json   # list problems + metrics
+    python -m glow.edl schema                       # JSON Schema (for the LLM tool call in milestone 6)
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Annotated, Literal, Union
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from glow.media import FFmpegError, probe
+
+ROOT = Path(__file__).resolve().parent.parent
+MIN_FAN_POV = 0.6          # CLAUDE.md 4.2: the fan's footage is the spine of the clip
+MIN_SEGMENT_S = 0.3
+SPEED_RANGE = (0.25, 4.0)
+GAIN_RANGE_DB = (-24.0, 6.0)    # boosting a phone recording that is already at max only hits the limiter
+MAX_TEXT_CHARS = 90
+FPS_ALLOWED = (24, 25, 30, 50, 60)
 
 
-def validate(edl: dict) -> list[str]:
-    """Return a list of problems with the EDL (empty list = valid). Not implemented yet."""
-    raise NotImplementedError
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Output(_Strict):
+    width: int = 1080
+    height: int = 1920
+    fps: int = 30
+    max_duration_s: float = 30.0
+
+
+class Source(_Strict):
+    path: str = Field(description="file path, relative to the repo root")
+    kind: Literal["fan", "official"] = Field(description="fan phone clip, or an official festival camera (never CCTV)")
+    master_offset_s: float = Field(description="where t=0 of this file sits on the concert's master timeline, in seconds")
+
+
+class AudioPlan(_Strict):
+    source: str = Field(description="key of the fan source whose own recording is the soundtrack of the whole clip")
+    loudness_lufs: float = Field(-15.0, description="target loudness of the final clip (LUFS)")
+
+
+class SegmentAudio(_Strict):
+    gain_db: float = Field(0.0, description="volume change of the fan recording during this segment")
+
+
+class Segment(_Strict):
+    source: str = Field(description="key in `sources`")
+    in_s: float = Field(description="start, seconds inside the source file")
+    out_s: float = Field(description="end, seconds inside the source file")
+    speed: float = Field(1.0, description="1 = real time, 0.5 = slow motion (picture only; the sound stays real time)")
+    layout: Literal["fill", "letterbox"] = Field("fill", description="fill = crop to full screen; letterbox = whole frame centred on black")
+    reason: str = Field(description="why this cut, shown in the edit report")
+    audio: SegmentAudio = SegmentAudio()
+
+
+class TextOverlay(_Strict):
+    type: Literal["text"]
+    text: str
+    start_s: float
+    end_s: float
+    position: Literal["top", "lower"] = "top"
+
+
+class LogoOverlay(_Strict):
+    type: Literal["logo"]
+    festival: Literal["beachplease", "nibiru"] = "beachplease"
+    start_s: float
+    end_s: float
+
+
+Overlay = Annotated[Union[TextOverlay, LogoOverlay], Field(discriminator="type")]
+
+
+class EDL(_Strict):
+    version: Literal[1] = 1
+    output: Output = Output()
+    sources: dict[str, Source]
+    audio: AudioPlan
+    segments: list[Segment] = Field(min_length=1)
+    overlays: list[Overlay] = []
+    metrics: dict | None = Field(None, description="filled in by GLOW (compute_metrics); ignored when validating")
+
+
+# ------------------------------------------------------------------ timing shared by validator, renderer and checks
+def segment_frames(seg: Segment, fps: int) -> int:
+    """Length of a segment in the final clip, in frames."""
+    return round((seg.out_s - seg.in_s) / seg.speed * fps)
+
+
+def segment_starts(edl: EDL) -> list[int]:
+    """Frame at which every segment starts in the final clip."""
+    starts, pos = [], 0
+    for s in edl.segments:
+        starts.append(pos)
+        pos += segment_frames(s, edl.output.fps)
+    return starts
+
+
+def fan_audio_start(edl: EDL, seg: Segment) -> float:
+    """Second inside the fan recording that plays under this segment (same concert moment as the picture)."""
+    src, fan = edl.sources[seg.source], edl.sources[edl.audio.source]
+    return src.master_offset_s + seg.in_s - fan.master_offset_s
+
+
+def compute_metrics(edl: EDL) -> dict:
+    fps = edl.output.fps
+    frames = [segment_frames(s, fps) for s in edl.segments]
+    total = sum(frames)
+    fan = sum(f for f, s in zip(frames, edl.segments, strict=True) if s.source in edl.sources and edl.sources[s.source].kind == "fan")
+    return {
+        "duration_s": round(total / fps, 3),
+        "fan_pov_ratio": round(fan / total, 3) if total else 0.0,
+        "fan_s": round(fan / fps, 3),
+        "official_s": round((total - fan) / fps, 3),
+        "cuts": len(edl.segments) - 1,
+    }
+
+
+# ------------------------------------------------------------------ loading + validation
+def resolve(path: str, root: Path = ROOT) -> Path:
+    p = Path(path)
+    return p if p.is_absolute() else root / p
+
+
+def parse(data: dict | EDL) -> EDL:
+    return data if isinstance(data, EDL) else EDL.model_validate(data)
+
+
+def load(path: str | Path) -> dict:
+    return json.loads(Path(path).read_text())
+
+
+def _pydantic_message(err: dict) -> str:
+    loc = list(err["loc"])
+    if len(loc) >= 2 and loc[0] in ("segments", "overlays") and isinstance(loc[1], int):
+        head = f"{loc[0][:-1]} {loc[1] + 1}"
+        loc = loc[2:]
+        if loc and loc[0] in ("text", "logo"):  # discriminated union adds the type name
+            loc = loc[1:]
+    else:
+        head = ""
+    where = ".".join(str(x) for x in loc)
+    return f"{head}{': ' if head and where else ''}{where}: {err['msg']}" if (head or where) else err["msg"]
+
+
+def validate(data: dict | EDL, check_files: bool = True, root: Path = ROOT) -> list[str]:
+    """Return every problem with the EDL in plain words (empty list = valid).
+    With check_files, also opens the source files (existence, duration, audio track)."""
+    try:
+        edl = parse(data)
+    except ValidationError as e:
+        return [_pydantic_message(x) for x in e.errors()]
+
+    problems: list[str] = []
+    out = edl.output
+    if out.width % 2 or out.height % 2:
+        problems.append(f"output: width and height must be even numbers (got {out.width}x{out.height})")
+    if out.height <= out.width:
+        problems.append(f"output: must be vertical (height > width), e.g. 1080x1920; got {out.width}x{out.height}")
+    if out.fps not in FPS_ALLOWED:
+        problems.append(f"output: fps must be one of {FPS_ALLOWED}, got {out.fps}")
+    if not 0 < out.max_duration_s <= 90:
+        problems.append(f"output: max_duration_s must be between 0 and 90, got {out.max_duration_s}")
+
+    durations: dict[str, float] = {}
+    has_audio: dict[str, bool] = {}
+    if check_files:
+        for key, src in edl.sources.items():
+            path = resolve(src.path, root)
+            if not path.exists():
+                problems.append(f"source '{key}': file not found: {src.path}")
+                continue
+            try:
+                info = probe(str(path))
+            except FFmpegError as e:
+                problems.append(f"source '{key}': cannot read {src.path} ({e})")
+                continue
+            if not info["video"]:
+                problems.append(f"source '{key}': {src.path} has no video track")
+            durations[key] = info["duration"]
+            has_audio[key] = info["audio"] is not None
+
+    fan = edl.sources.get(edl.audio.source)
+    fan_ok = False
+    if fan is None:
+        problems.append(f"audio.source '{edl.audio.source}' is not one of the sources")
+    elif fan.kind != "fan":
+        problems.append(f"audio.source '{edl.audio.source}' is an official camera: the soundtrack must be the fan's own recording (CLAUDE.md 6)")
+    elif check_files and edl.audio.source in has_audio and not has_audio[edl.audio.source]:
+        problems.append(f"audio.source '{edl.audio.source}' has no audio track")
+    else:
+        fan_ok = True
+
+    for i, s in enumerate(edl.segments, 1):
+        src = edl.sources.get(s.source)
+        if src is None:
+            problems.append(f"segment {i}: source '{s.source}' is not declared in sources")
+            continue
+        if s.in_s < 0:
+            problems.append(f"segment {i}: in_s ({s.in_s}) cannot be negative")
+        if s.out_s <= s.in_s:
+            problems.append(f"segment {i}: out_s ({s.out_s}) must be after in_s ({s.in_s})")
+            continue
+        dur = durations.get(s.source)
+        if dur is not None and s.out_s > dur + 1e-3:
+            problems.append(f"segment {i}: out_s ({s.out_s}) is past the end of {src.path} ({dur:.2f} s)")
+        if not SPEED_RANGE[0] <= s.speed <= SPEED_RANGE[1]:
+            problems.append(f"segment {i}: speed {s.speed} is outside {SPEED_RANGE[0]}-{SPEED_RANGE[1]}")
+            continue
+        length = segment_frames(s, out.fps) / out.fps
+        if length < MIN_SEGMENT_S - 1e-9:
+            problems.append(f"segment {i}: lasts {length:.2f} s in the clip; the minimum is {MIN_SEGMENT_S} s")
+        if not s.reason.strip():
+            problems.append(f"segment {i}: reason is empty; every cut needs a reason for the edit report")
+        if not GAIN_RANGE_DB[0] <= s.audio.gain_db <= GAIN_RANGE_DB[1]:
+            problems.append(f"segment {i}: audio.gain_db {s.audio.gain_db} is outside {GAIN_RANGE_DB[0]}..{GAIN_RANGE_DB[1]} dB")
+        if fan_ok:
+            a = fan_audio_start(edl, s)
+            fan_len = durations.get(edl.audio.source)
+            if a < -1e-3 or (fan_len is not None and a + length > fan_len + 1e-3):
+                rec = f"0-{fan_len:.2f} s" if fan_len is not None else "from 0 s"
+                problems.append(f"segment {i}: the fan was not recording at that moment of the concert (it needs fan audio "
+                                f"{a:.2f}-{a + length:.2f} s, the recording is {rec}); GLOW never invents sound")
+
+    m = compute_metrics(edl)
+    if m["duration_s"] > out.max_duration_s + 1e-9:
+        problems.append(f"the clip lasts {m['duration_s']:.2f} s, longer than max_duration_s ({out.max_duration_s} s)")
+    if m["fan_pov_ratio"] < MIN_FAN_POV:
+        problems.append(f"fan footage is {m['fan_pov_ratio']:.0%} of the clip; it must be at least {MIN_FAN_POV:.0%} (CLAUDE.md 4.2)")
+
+    for j, o in enumerate(edl.overlays, 1):
+        if o.end_s <= o.start_s:
+            problems.append(f"overlay {j}: end_s ({o.end_s}) must be after start_s ({o.start_s})")
+        if o.start_s < 0 or o.end_s > m["duration_s"] + 1 / out.fps:
+            problems.append(f"overlay {j}: {o.start_s}-{o.end_s} s is outside the clip (0-{m['duration_s']:.2f} s)")
+        if isinstance(o, TextOverlay):
+            if not o.text.strip():
+                problems.append(f"overlay {j}: text is empty")
+            elif len(o.text) > MAX_TEXT_CHARS:
+                problems.append(f"overlay {j}: text has {len(o.text)} characters; keep it under {MAX_TEXT_CHARS}")
+    return problems
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    if args[:1] == ["schema"]:
+        print(json.dumps(EDL.model_json_schema(), indent=2))
+        return
+    if len(args) == 2 and args[0] == "check":
+        data = load(args[1])
+        problems = validate(data)
+        if not problems:
+            print(f"OK  {args[1]}")
+            print(json.dumps(compute_metrics(parse(data)), indent=2))
+            return
+        print(f"{len(problems)} problem(s) in {args[1]}:")
+        for p in problems:
+            print(f"  - {p}")
+        sys.exit(1)
+    sys.exit("usage: python -m glow.edl check <edl.json> | python -m glow.edl schema")
+
+
+if __name__ == "__main__":
+    main()

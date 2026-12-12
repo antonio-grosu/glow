@@ -47,64 +47,89 @@ GLOW runs the child agents in this order: **SYNC → SENT → POW → HOOK**, wi
 | **DIRECTOR** | official camera footage | festival-style highlight clips + a "moment library" POW can use | Highlight detection by crowd-cheer score, audio energy, motion; cut using the style guide. |
 | **ECHO** | performance data per clip (views, completion) | updated style/edit parameters | **Simulated** for the demo: mock dataset of past clips with views; simple bandit/regression over edit parameters (cut length, % official footage, hook type). Labelled as simulated. |
 
-## 6. Edit Decision List (EDL) — draft schema
+## 6. Edit Decision List (EDL) — schema v1
 
-GLOW and the agents communicate through this JSON. The renderer only reads the EDL.
+GLOW and the agents communicate through this JSON. The renderer only reads the EDL. Source of truth: `glow/edl.py` (Pydantic model; `python -m glow.edl schema` prints the JSON Schema used for the LLM tool call). Example: `demo/fan_01.edl.json`.
 
 ```json
 {
+  "version": 1,
   "output": {"width": 1080, "height": 1920, "fps": 30, "max_duration_s": 30},
+  "sources": {
+    "fan:fan_01.mp4":     {"path": "footage/fans/fan_01.mp4",     "kind": "fan",      "master_offset_s": 1.0},
+    "official:drone.mp4": {"path": "footage/official/drone.mp4", "kind": "official", "master_offset_s": 0.0}
+  },
+  "audio": {"source": "fan:fan_01.mp4", "loudness_lufs": -15},
   "segments": [
-    {
-      "source": "fan:clip_01.mp4",
-      "in_s": 12.4, "out_s": 14.1,
-      "speed": 1.0,
-      "reason": "hook: scream peak at drop",
-      "audio": {"fan_gain_db": 4, "concert_gain_db": 0, "ambient_gain_db": -8}
-    },
-    {
-      "source": "official:drone.mp4",
-      "in_s": 3604.2, "out_s": 3605.0,
-      "speed": 0.5,
-      "reason": "scale shot at drop",
-      "audio": {"use": "fan_track_continuous"}
-    }
+    {"source": "fan:fan_01.mp4", "in_s": 19.4, "out_s": 21.0, "speed": 1.0, "layout": "fill",
+     "reason": "HOOK: strongest scream peak, second drop", "audio": {"gain_db": 0}},
+    {"source": "official:drone.mp4", "in_s": 10.0, "out_s": 10.8, "speed": 1.0, "layout": "fill",
+     "reason": "scale shot at the drop", "audio": {"gain_db": 0}}
   ],
-  "overlays": [{"type": "text", "text": "FE!N — Beach, Please! 2026", "start_s": 0, "end_s": 2}],
-  "metrics": {"fan_pov_ratio": 0.68}
+  "overlays": [
+    {"type": "text", "text": "POV: drop-ul la Yeat și tot Costineștiul sare", "start_s": 0, "end_s": 1.9, "position": "top"},
+    {"type": "logo", "festival": "beachplease", "start_s": 0, "end_s": 2.4}
+  ]
 }
 ```
 
-Rule: the audio track of the final clip stays continuous from the fan's recording (re-mixed), even when the picture switches to an official camera. This keeps the clip authentic and in sync.
+- `in_s` / `out_s` are seconds inside the segment's own file. `master_offset_s` places each file on the concert's master timeline: SYNC fills it for fan clips, `footage/metadata.json` for official cameras.
+- `layout`: `fill` crops to full screen; `letterbox` puts the whole 16:9 frame on black (the festival's POV letterbox format).
+- `speed` slows or speeds up the picture only; the sound stays real time.
+- `metrics` (`fan_pov_ratio`, `duration_s`, `cuts`) are computed by `compute_metrics()`, never trusted from the file.
+- Per-segment `gain_db` changes the volume of the whole fan recording during that segment, from -24 to +6 dB. Raising one voice above the concert (`fan_gain_db` / `concert_gain_db` / `ambient_gain_db`) needs the audio split into separate sources and comes with SENT. Measured on the demo: a +4 dB boost on a scream that is already at the recording's maximum only hits the limiter (+0.8 to 1.7 dB survives). Turning a segment down, for example over nearby chatter, works exactly.
+- `validate()` checks every rule below and returns plain-language problems; the LLM gets them back to fix its EDL. Rules:
+  - fan footage is at least 60% of the clip;
+  - the clip lasts at most `max_duration_s`;
+  - sources are `fan` or `official` only, so never CCTV;
+  - cuts stay inside the files;
+  - the soundtrack source is a fan clip, and the fan was recording at every moment used.
+
+Rule: the audio track of the final clip stays continuous from the fan's recording (re-mixed), even when the picture switches to an official camera. This keeps the clip authentic and in sync. For every segment the renderer plays the fan audio of the same concert moment as the picture.
 
 ## 7. Tech stack (suggested, can change)
 
-- Python 3.11, FastAPI backend, CLI scripts first (`python -m glow.run --fan path --official dir`).
+- **Docker** (`Dockerfile`, `docker-compose.yml`): Python 3.12 + ffmpeg 7 + fonts, identical on Linux, on the team's Macs (Apple chips) and on the server. Every Python command runs in the container: `docker compose run --rm glow <command>`. See `README.md`.
+- Python, FastAPI backend, CLI scripts first (`python -m glow.run --fan path --official dir`).
 - Audio: ffmpeg, librosa, numpy/scipy, an audio event model (YAMNet or PANNs).
 - Video: ffmpeg filtergraphs (preferred for speed) or MoviePy; vertical 9:16 output.
 - LLM: Claude API with tool calling for GLOW's planning step.
 - Frontend: GLOW's own web app (standalone platform): upload page, each agent's progress shown live, before/after player.
-- Everything must run locally on a laptop. Target: one 30–60 s fan clip processed in under 2 minutes.
+- Hosting:
+  - by the end of the hackathon GLOW runs on a server (same Docker image);
+  - the same image also runs locally on a laptop, as the live-demo fallback if the venue Wi-Fi or the server fails.
+- Target: one 30–60 s fan clip processed in under 2 minutes. Rendering a 17 s edit takes about 7 s, measured on a 16-core Linux laptop.
+- Sound master: the target is -15 LUFS, set by the EDL's `audio.loudness_lufs`. A 4x-oversampled peak limiter keeps the master around -2 dBTP, so AAC does not clip. At -14 LUFS the limiter squashed the drops by 1–2 dB.
 
 ## 8. Repo layout (target)
 
 ```
+Dockerfile, docker-compose.yml, requirements.txt (pinned), pytest.ini
 glow/
   agents/   sync.py sent.py pow.py hook.py crew.py choir.py director.py echo.py
   orchestrator.py   # GLOW
-  edl.py            # schema + validation
+  edl.py            # schema + validation (+ CLI: check, schema)
   render.py         # EDL -> mp4
+  overlays.py       # caption / logo PNGs (Pillow)
+  verify.py         # checks a render frame by frame and sample by sample against its sources
+  media.py          # ffmpeg/ffprobe helpers
+  fonts.py, doctor.py  # caption fonts; `python -m glow.doctor` environment check
   api.py            # FastAPI
+tests/              # pytest, run in Docker
+scripts/
+  use_synthetic_footage.py  # copies the synthetic concert into footage/ until we film our own
 web/                # upload page + live agent view
 footage/
   official/         # stage_cam.mp4, high_cam.mp4 (drone stand-in), reference audio
   fans/             # fan_01.mp4 ... (some filmed by friends together, many of the same chorus for CHOIR)
   metadata.json     # set times, songs, camera start times
+  ground_truth.json # true phone offsets (test footage only): for checks; agents never read it
 style/
   beachplease_style.md   # editing rules learned from official Beach, Please! clips
 data/
   echo_mock.csv     # simulated performance data for ECHO
 demo/
+  fan_01.edl.json   # hand-written EDL of the demo edit
   backup_render.mp4 # pre-rendered backup in case live demo fails
 ```
 
@@ -112,7 +137,7 @@ demo/
 
 ## 9. Build order (milestones)
 
-1. Repo skeleton, EDL schema + validator, ffmpeg renderer that renders a hand-written EDL.
+1. Repo skeleton, EDL schema + validator, ffmpeg renderer that renders a hand-written EDL. *(Done 2026-12-08: Docker, `glow/edl.py`, `glow/render.py`, `glow/verify.py`, 31 tests. Verified on Linux; not yet on a Mac.)*
 2. **SYNC** on our footage (fan clip ↔ official audio), with a debug plot of the alignment.
 3. **SENT**: emotion timeline + peaks + audio mix plan.
 4. **POW** with the style rules; first full auto-edit of one fan clip.
@@ -134,6 +159,13 @@ demo/
 
 ## 11. How to work in this repo
 
+- **Nothing is "done" until it is verified.** Never say a step, agent, fix or feature is done or works until you have run it and checked that it does exactly what it should:
+  - run it end-to-end on the footage;
+  - open the JSON it wrote and check that the values make sense, against the ground truth where we have one;
+  - watch and listen to every video it renders;
+  - check UI changes in a real browser.
+  
+  Decide before building how the step will be checked, and report what was checked and how. If something could not be verified, say exactly what and why; never present it as working.
 - Work in small, testable steps; after each milestone, run it end-to-end on the real footage.
 - Prefer simple, deterministic signal processing first; add ML/LLM only where it clearly improves the result.
 - Every agent writes a JSON result to `runs/<run_id>/<agent>.json` so the UI and the LLM can read it and we can debug.
