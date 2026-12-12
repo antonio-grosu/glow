@@ -229,7 +229,9 @@ function Console({ script, state, glowRun }: { script: RunScript; state: St; glo
         <span className="eyebrow">Agenții la lucru{glowRun.input.event && <b className="run-event">{glowRun.input.event}</b>}</span>
         {glowRun.mode === 'simulated'
           ? <span className="live simulated" title={glowRun.simulatedWhy ?? undefined}><i />simulat</span>
-          : <span className="live"><i />{glowRun.mode === 'live' ? 'live' : 'conectez'}</span>}
+          : glowRun.error
+            ? <span className="live stopped"><i />oprit</span>
+            : <span className="live"><i />{glowRun.mode === 'live' ? 'live' : 'conectez'}</span>}
       </div>
       {rows.map(({ k, w }) => {
         const a = AGENT[k];
