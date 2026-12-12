@@ -426,7 +426,7 @@ def test_process_reports_the_event_first_and_passes_the_context(client, referenc
     assert calls[0]["context"] == {k: v for k, v in body.items() if k != "id"}
     # review of BE-03, finding 11: the agents get the event's metadata, kept with the clip when it was uploaded
     metadata = Path(calls[0]["metadata_path"])
-    assert metadata == Path(clips.get(clip_id)["run_dir"]) / api.EVENT_METADATA
+    assert metadata == Path(clips.get(clip_id)["run_dir"]) / festivals.CLIP_METADATA
     meta = json.loads(metadata.read_text())
     assert (meta["reference_audio"], meta["festival_id"], meta["event"]) == (str(reference), "beachplease",
                                                                             "Beach, Please! 2026 (test mini-event)")

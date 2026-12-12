@@ -227,9 +227,19 @@ def events_for(festival_id: str) -> list[Event]:
     return events.catalogue(festival_id)
 
 
+CLIP_METADATA = "event.metadata.json"   # in a clip's run folder: its event's metadata, written at upload
+
+
 def metadata_for(event: Event, out: Path | None = None) -> Path:
     """The event's metadata file for SYNC, POW and HOOK (shaped like footage/metadata.json), with the reference the
     event was resolved with; written to `out` when given (the API keeps it in the clip's folder)."""
     from glow import events
 
     return events.metadata_for(event, out)
+
+
+def clip_metadata(run_dir: Path) -> Path | None:
+    """The event metadata kept with a clip at upload (glow/api.py), for the agents. None for clips uploaded before
+    events were in the database: their event was the test event, and the agents read footage/metadata.json."""
+    path = Path(run_dir) / CLIP_METADATA
+    return path if path.exists() else None

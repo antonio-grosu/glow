@@ -389,6 +389,14 @@ def test_metadata_of_the_seed_event_is_footage_metadata_json(client, monkeypatch
     assert json.loads(festivals.metadata_for(e).read_text()) == original
 
 
+def test_a_clip_keeps_its_events_metadata(tmp_path):
+    """The API writes the event's metadata into the clip's folder at upload; clips from before have none (None: the
+    agents read footage/metadata.json, whose event was the only one)."""
+    assert festivals.clip_metadata(tmp_path) is None
+    (tmp_path / festivals.CLIP_METADATA).write_text("{}")
+    assert festivals.clip_metadata(tmp_path) == tmp_path / "event.metadata.json"
+
+
 def test_the_orchestrator_passes_metadata_path_to_sync_pow_and_hook(tmp_path, monkeypatch, demo_edl):
     calls = {}
 
