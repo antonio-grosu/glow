@@ -10,7 +10,7 @@ import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
-from glow import api, auth, auth_api, db, errors, users
+from glow import api, auth, auth_api, db, errors, terms, users
 
 EMAIL, PASSWORD = "ana.popescu@gmail.com", "Costinesti-2026 drop"
 OTHER_EMAIL, OTHER_PASSWORD = "bogdan@yahoo.com", "nibiru la mare 2027"
@@ -32,7 +32,8 @@ def client():
 
 
 def signup(client, email=EMAIL, password=PASSWORD, **extra):
-    return client.post("/api/auth/signup", json={"email": email, "password": password, "terms_version": "v1", **extra})
+    return client.post("/api/auth/signup", json={"email": email, "password": password,
+                                                 "terms_version": terms.current().version, **extra})
 
 
 def login(client, email=EMAIL, password=PASSWORD):
@@ -76,8 +77,10 @@ def test_signup_201_signs_in_and_returns_the_user(client):
     r = signup(client, email="  Ana.Popescu@Gmail.COM ", display_name="  Ana  ")
     assert r.status_code == 201
     user = r.json()["user"]
-    assert set(user) == {"id", "role", "display_name", "email_masked"}
+    assert set(user) == {"id", "role", "display_name", "email_masked", "terms"}
     assert user["role"] == "fan" and user["display_name"] == "Ana" and user["email_masked"] == "a•••@gmail.com"
+    version = terms.current().version
+    assert user["terms"] == {"current_version": version, "accepted_version": version}
     assert user["id"].startswith("u_")
     [row] = rows("users")
     assert row["email"] == EMAIL and row["password_hash"].startswith("scrypt$")
@@ -101,7 +104,7 @@ def test_cookie_flags_with_https(client, monkeypatch):
 @pytest.mark.parametrize("email", [None, 42, "", "ana", "ana@gmail", "ana pop@gmail.com", "@gmail.com"])
 def test_signup_invalid_email_400(client, email):
     body = {"password": PASSWORD} if email is None else {"email": email, "password": PASSWORD}
-    r = client.post("/api/auth/signup", json=body)
+    r = client.post("/api/auth/signup", json={**body, "terms_version": terms.current().version})
     assert r.status_code == 400
     assert r.json() == {"detail": "this is not an email address", "code": "invalid_email"}
     assert rows("users") == []
@@ -116,7 +119,7 @@ def test_signup_invalid_email_400(client, email):
     ({"email": EMAIL, "password": "ＰＡＳＳＷＯＲＤ"}, "too_common"),   # NFKC first
 ])
 def test_signup_weak_password_400_with_reason(client, body, reason):
-    r = client.post("/api/auth/signup", json=body)
+    r = client.post("/api/auth/signup", json={**body, "terms_version": terms.current().version})
     assert r.status_code == 400
     assert r.json()["code"] == "weak_password" and r.json()["reason"] == reason and r.json()["detail"]
     assert rows("users") == [] and rows("sessions") == []
@@ -125,7 +128,7 @@ def test_signup_weak_password_400_with_reason(client, body, reason):
 @pytest.mark.parametrize("content", [b"", b"not json", b"[1, 2]", b"null"])
 def test_signup_without_a_json_object_is_not_a_422(client, content):
     r = client.post("/api/auth/signup", content=content, headers={"content-type": "application/json"})
-    assert (r.status_code, r.json()["code"]) == (400, "invalid_email")
+    assert (r.status_code, r.json()["code"]) == (409, "not_current_version")   # no terms_version: checked first
 
 
 def test_signup_same_email_409(client):
@@ -471,7 +474,8 @@ def test_only_json_bodies_are_accepted(client, content_type):
 
 
 def test_json_with_a_charset_is_accepted(client):
-    r = client.post("/api/auth/signup", content=f'{{"email": "{EMAIL}", "password": "{PASSWORD}"}}'.encode(),
+    r = client.post("/api/auth/signup", content=f'{{"email": "{EMAIL}", "password": "{PASSWORD}", '
+                    f'"terms_version": "{terms.current().version}"}}'.encode(),
                     headers={"content-type": "Application/JSON; charset=utf-8"})
     assert r.status_code == 201
 
@@ -509,7 +513,8 @@ def test_sign_up_limit_is_per_ip(proxied, monkeypatch):
     signup(proxied)
 
     def signup_from(ip, email):
-        return proxied.post("/api/auth/signup", json={"email": email, "password": PASSWORD},
+        return proxied.post("/api/auth/signup", json={"email": email, "password": PASSWORD,
+                                                     "terms_version": terms.current().version},
                             headers={"X-Forwarded-For": ip}).status_code
 
     assert [signup_from("203.0.113.7", EMAIL) for _ in range(2)] == [409, 409]

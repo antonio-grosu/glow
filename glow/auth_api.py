@@ -5,7 +5,10 @@
     GET  /api/me                                                                    -> 200 {"user": User}
     POST /api/auth/logout                                                           -> 204, cookie cleared
 
-    User = {"id": "u_8f3k2a", "role": "fan" | "staff", "display_name": str | None, "email_masked": "a•••@gmail.com"}
+    User = {"id": "u_8f3k2a", "role": "fan" | "staff", "display_name": str | None, "email_masked": "a•••@gmail.com",
+            "terms": {"current_version": "2026-12-12", "accepted_version": str | None}}
+
+Sign-up without the current terms_version answers 409 not_current_version and creates nothing (BE-20, glow/terms.py).
 
 Other endpoints: `user: dict = Depends(current_user)` (401 not_signed_in) or `Depends(require_staff)` (403 forbidden).
 The session is the `glow_session` cookie; the database keeps only its SHA-256. Logins are limited to 5 attempts per
@@ -24,7 +27,7 @@ from datetime import timedelta
 
 from fastapi import APIRouter, Depends, Request, Response
 
-from glow import auth, db, users
+from glow import auth, db, terms, users
 from glow.errors import ApiError
 
 MAX_BODY_BYTES = 16 * 1024   # an email, a password and a name fit many times over
@@ -91,6 +94,11 @@ def _text(body: dict, field: str) -> str:
     """A field that must be text; anything else counts as empty."""
     value = body.get(field)
     return value if isinstance(value, str) else ""
+
+
+def public_user(row) -> dict:
+    """The API's User: auth.public_user() plus the terms block (BE-20). Every response with a user is built here."""
+    return {**auth.public_user(row), "terms": terms.user_terms(row["id"])}
 
 
 def _client_ip(request: Request) -> str:
@@ -182,7 +190,8 @@ def require_staff(user: dict = Depends(current_user)) -> dict:
 
 @router.post("/api/auth/signup", status_code=201)
 def signup(request: Request, response: Response, body: dict = Depends(json_object)) -> dict:
-    """A new fan account, signed in at once. terms_version is accepted and not checked yet (BE-20).
+    """A new fan account, signed in at once. The fan accepts the current terms in the same call (BE-20): any other
+    terms_version, or none, is 409 not_current_version and no account.
 
     An IP that got 10 "email_taken" answers in 15 minutes gets 429 too_many_attempts, checked before any hashing, so
     the form cannot be used to test which emails have accounts. Successful sign-ups never count (a GLOW stand signs many
@@ -196,8 +205,11 @@ def signup(request: Request, response: Response, body: dict = Depends(json_objec
     if wait:
         logger.warning("signup refused from %s: too many emails already taken, retry in %d s", ip, wait)
         raise _too_many_attempts(wait)
+    if not terms.is_current(body.get("terms_version")):
+        raise ApiError(409, "not_current_version", "accept the current terms to create an account")
     try:
-        user = users.create_user(body.get("email"), _text(body, "password"), display_name=body.get("display_name"))
+        user = users.create_user(body.get("email"), _text(body, "password"), display_name=body.get("display_name"),
+                                 terms_version=body["terms_version"])
     except auth.AuthInputError as error:
         if error.code == "weak_password":
             raise ApiError(400, "weak_password", WEAK_PASSWORD[error.reason], reason=error.reason) from None
@@ -208,7 +220,7 @@ def signup(request: Request, response: Response, body: dict = Depends(json_objec
         raise ApiError(409, "email_taken", "there is already an account with this email") from None
     _start_session(response, user["id"])   # a new account: no password was checked, so there is none to compare
     logger.info("signup %s %s (%s)", user["id"], auth.mask_email(user["email"]), user["role"])
-    return {"user": auth.public_user(user)}
+    return {"user": public_user(user)}
 
 
 @router.post("/api/auth/login")
@@ -251,13 +263,13 @@ def login(request: Request, response: Response, body: dict = Depends(json_object
     db.connect().execute("DELETE FROM login_attempts WHERE email = ?", (email,))   # this email starts again; the IP's
                                                                                    # other attempts still count
     logger.info("login %s %s from %s", user["id"], who, ip)
-    return {"user": auth.public_user(user)}
+    return {"user": public_user(user)}
 
 
 @router.get("/api/me")
 def me(user: dict = Depends(current_user)) -> dict:
     """Who is signed in."""
-    return {"user": auth.public_user(user)}
+    return {"user": public_user(user)}
 
 
 @router.post("/api/auth/logout", status_code=204)
