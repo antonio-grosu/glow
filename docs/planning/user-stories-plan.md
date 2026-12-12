@@ -1130,7 +1130,8 @@ drop it.
 - **Subtasks:**
   - [ ] Resolve the event from festival + time, among events with a ready reference
   - [ ] Read `creation_time` in `glow/media.py`
-  - [ ] Parameters, validation and `409 no_reference` in `create_run` (before storing the body); `GET /api/festivals` with reference status
+  - [ ] Parameters, validation and `409 no_reference` in `create_run`, checked before the body is stored
+  - [ ] `GET /api/festivals`, with each event's reference status
   - [ ] `orchestrator.run(..., metadata_path=…)` passed to SYNC, POW and HOOK; the SSE `event` step; try several candidates
   - [ ] POW's logo festival comes from `festival_id`, not from guessing on the event name (`pow.py:293`)
   - [ ] `glow.json` records festival, event, `recorded_at` and its source
@@ -1576,7 +1577,8 @@ drop it.
 - **Subtasks:**
   - [ ] Migration (table rebuild; existing rows become `origin = 'glow'`)
   - [ ] `POST /api/posts`: reuse BE-06's URL checks and oEmbed; festival validation; limit of 50
-  - [ ] List, delete, per-post stats and refresh endpoints; clip-scoped ones become aliases
+  - [ ] List and delete endpoints for followed posts
+  - [ ] Per-post stats and refresh endpoints; BE-07's clip-scoped ones become aliases
   - [ ] Check that the refresh job and both providers cover external posts unchanged
   - [ ] Staff comparison endpoint (medians, `low_sample`, `vs_external`)
   - [ ] Perks ignore external posts
@@ -1962,7 +1964,8 @@ drop it.
   - [ ] "Postări fără GLOW" filter and cards on "Clipurile mele": "fără GLOW" tag, TikTok thumbnail, latest numbers; opening one shows FE-05's stats panel
   - [ ] "Nu mai urmări" with confirmation
   - [ ] Staff dashboard card from `GET /api/staff/insights/origin` (agree the layout with Steze, who owns FE-11)
-  - [ ] Empty, loading and error states; copy for `already_tracked` and the limit
+  - [ ] Empty, loading and error states
+  - [ ] Copy for `already_tracked` and the 50-post limit
   - [ ] Tests: filter mapping, comparison card text
 - **Done when:** a TikTok made without GLOW is followed in Chrome and its stats update; it never appears in perk progress; a staff account sees the comparison card.
 
