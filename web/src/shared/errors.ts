@@ -26,6 +26,11 @@ const COPY: Record<string, string> = {
   not_failed: 'Clipul nu a eșuat, nu trebuie trimis din nou.',
   not_finished: 'Clipul nu e gata încă.',
   bad_invite: 'Codul nu e valid.',
+  not_a_tiktok_video: 'Nu e un link de video TikTok.',
+  tiktok_video_unavailable: 'TikTok nu găsește video-ul. E public?',
+  already_linked: 'Video-ul e deja legat de un clip.',
+  tiktok_unreachable: 'TikTok nu răspunde, încearcă din nou.',
+  clip_not_finished: 'Clipul nu e gata încă.',
   group_full: 'Crew-ul e plin (8/8).',
   bad_name: 'Numele crew-ului are între 1 și 40 de caractere.',
 };

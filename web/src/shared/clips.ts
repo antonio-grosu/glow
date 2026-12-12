@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { ApiError, apiFetch, getJson } from './api';
 import type { RunStart } from './backend';
 import { CLIPS, GALLERY } from './data';
+import type { Post } from './posts';
 
 export type ClipStatus = 'queued' | 'processing' | 'finished' | 'failed';
 export type ClipBadge = 'working' | 'ready' | 'failed';
@@ -31,7 +32,7 @@ export interface ClipSummary {
   before_url: string;
   after_url: string | null;
   download_url: string | null;
-  posts: unknown[];
+  posts: Post[];
 }
 
 export interface ClipPage { clips: ClipSummary[]; next: string | null }
