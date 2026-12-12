@@ -36,7 +36,7 @@ describe('which app event gives which mood', () => {
 
   it('gives every app event its mood', () => {
     const want: Record<MascotEvent, string> = {
-      'edit-ready': 'celebrate', 'perk-unlocked': 'celebrate',
+      'edit-ready': 'celebrate', 'perk-unlocked': 'celebrate', 'hello': 'celebrate',
       'first-run-tip': 'idle', 'edit-running': 'idle', 'nothing-yet': 'idle', 'link-post': 'idle',
       'around': 'walk', 'perks-soon': 'walk', 'numbers-simulated': 'walk',
     };

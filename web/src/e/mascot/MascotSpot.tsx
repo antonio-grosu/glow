@@ -46,6 +46,8 @@ export interface MascotSpotProps {
   offerShow?: boolean;
   /** the bubble beside the crab (towards the middle of the screen) instead of above it: for screens with little height */
   beside?: boolean;
+  /** the fan's glow level (FE-19, 0..3): how bright the crab's sea glow shines */
+  glow?: number;
 }
 
 /** What measuring found: the crab's size in the first layout that fits, or that Glow stays away. */
@@ -126,7 +128,7 @@ const dialogOpen = () =>
  * - Never on staff screens or over the studio's agents: MascotHost places it on fan screens only (places.ts),
  *   and `avoid` keeps it off the before/after videos.
  */
-export function MascotSpot({ place, lines, tips, once, standOn, avoid, layouts = ONE_LAYOUT, offerShow, beside }: MascotSpotProps) {
+export function MascotSpot({ place, lines, tips, once, standOn, avoid, layouts = ONE_LAYOUT, offerShow, beside, glow }: MascotSpotProps) {
   const hidden = useMascotHidden();
   const spot = useRef<HTMLDivElement>(null);
   const showLink = useRef<HTMLButtonElement>(null);
@@ -246,7 +248,7 @@ export function MascotSpot({ place, lines, tips, once, standOn, avoid, layouts =
   return (
     <div ref={spot} className={cls} style={{ pointerEvents: 'none' }} data-ready={ready || undefined} onFocus={onFocus}>
       <div className="glow-crab" aria-hidden="true">
-        {shown && <Mascot mood={mood} size={size} />}
+        {shown && <Mascot mood={mood} size={size} glow={glow} />}
       </div>
       <div className="glow-says-live" aria-live="polite">
         {current && (

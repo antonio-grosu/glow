@@ -18,6 +18,7 @@ export type CardMood = 'idle' | 'happy' | 'celebrating' | 'thinking' | 'sleepy' 
 /** What happened in the app, i.e. why Glow is talking. */
 export type MascotEvent =
   | 'around'             // nothing to say: Glow is just there
+  | 'hello'              // Glow greets the fan (Perks, where its light shows the glow level)
   | 'first-run-tip'      // a tip the first time a screen opens
   | 'edit-ready'         // a GLOW edit just finished
   | 'edit-running'       // the agents are working on a clip
@@ -30,6 +31,7 @@ export type MascotEvent =
 /** The card's mood for every event. */
 export const EVENT_MOOD: Record<MascotEvent, CardMood> = {
   'around': 'idle',
+  'hello': 'happy',
   'first-run-tip': 'pointing',
   'edit-ready': 'happy',
   'edit-running': 'thinking',
@@ -83,11 +85,14 @@ export const LINES = {
   runSimulated: line('run-simulated', 'numbers-simulated', 'Asta e o reluare simulată, nu editarea clipului tău de acum.', true),
   echoSimulated: line('echo-simulated', 'numbers-simulated', 'Estimarea ECHO e simulată: nu sunt vizualizări reale.', true),
 
-  // drop-ins for screens that are not built yet (see the FE-18 report); noPerks and linkPost talk about linking a
-  // TikTok post (US-04): show them only where that action exists (linkPost: the third tip where the numbers are real)
+  // Perks: a hello (the crab's light follows the glow level, FE-19)
+  perksHello: line('perks-hello', 'hello', 'Salut! Lumina mea arată nivelul tău: crește cu fiecare stea aprinsă.'),
+
+  // the empty states (Clipurile mele, Perks, Crew); noPerks and linkPost talk about linking a TikTok post (FE-04):
+  // say them only where that action exists (linkPost: the third tip where the numbers are real)
   noClips: line('no-clips', 'nothing-yet', 'Încă niciun clip. Filmează un moment și apasă «Clip nou».'),
   noPerks: line('no-perks', 'nothing-yet', 'Încă niciun perk. Prima stea se aprinde la prima postare legată.'),
-  noCrew: line('no-crew', 'nothing-yet', 'Încă n-ai un crew. Filmați același moment și GLOW vă unește unghiurile.'),
+  noCrew: line('no-crew', 'nothing-yet', 'Încă n-ai un crew. Apasă «Crew nou» și trimite invitația prietenilor.'),
   perksSoon: line('perks-soon', 'perks-soon', 'Perks în curând. Până atunci, filmează ce simți.'),
   perkUnlocked: line('perk-unlocked', 'perk-unlocked', 'Ai aprins o stea nouă! Uite ce ai primit.'),
   editRunning: line('edit-running', 'edit-running', 'Agenții lucrează la clipul tău. Între timp, uită-te prin rest.'),
