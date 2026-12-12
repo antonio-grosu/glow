@@ -32,12 +32,10 @@ export async function signIn(email: string, password: string): Promise<User> {
   return (await (await apiFetch('/api/auth/login', postJson({ email, password }))).json()).user;
 }
 
-/** The current terms (BE-20, GET /api/terms): a new fan accepts this version in the sign-up call itself. */
-export interface Terms { version: string; title: string; summary: string }
-export const currentTerms = () => getJson<Terms>('/api/terms');
-
+/** A new fan account that accepts `termsVersion`, the current terms (409 not_current_version if they changed). */
 export async function signUp(email: string, password: string, displayName: string, termsVersion: string): Promise<User> {
-  return (await (await apiFetch('/api/auth/signup', postJson({ email, password, display_name: displayName.trim() || null, terms_version: termsVersion }))).json()).user;
+  const body = { email, password, display_name: displayName.trim() || null, terms_version: termsVersion };
+  return (await (await apiFetch('/api/auth/signup', postJson(body))).json()).user;
 }
 
 export async function restoreSession(): Promise<void> {

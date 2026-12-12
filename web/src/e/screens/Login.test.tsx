@@ -2,13 +2,14 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../shared/api';
 
-const TERMS = { version: '2026-12-12', title: 'Termenii și condițiile GLOW', summary: 'Orice clip făcut de GLOW poate fi folosit de festival' };
-vi.mock('../../shared/auth', async (original) => ({ ...(await original<typeof import('../../shared/auth')>()), signUp: vi.fn(), signIn: vi.fn(), currentTerms: vi.fn() }));
-const { currentTerms, signIn, signUp } = await import('../../shared/auth');
+const TERMS = { version: '2026-12-12', title: 'Termenii și condițiile GLOW', summary: 'Orice clip făcut de GLOW poate fi folosit de festival', text_md: 'Text.', draft: true };
+vi.mock('../../shared/auth', async (original) => ({ ...(await original<typeof import('../../shared/auth')>()), signUp: vi.fn(), signIn: vi.fn() }));
+const { signIn, signUp } = await import('../../shared/auth');
 const { Login } = await import('./Login');
 
-beforeEach(() => { vi.mocked(currentTerms).mockResolvedValue(TERMS); });
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
+// sign-up needs the current terms ticked (FE-16): GET /api/terms answers one version
+beforeEach(() => vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(TERMS), { status: 200, headers: { 'Content-Type': 'application/json' } }))));
+afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
 
 async function fill(mode: 'Intră' | 'Creează cont', email: string) {
   await act(async () => { fireEvent.click(screen.getByRole('tab', { name: mode })); });   // sign-up loads the terms
@@ -18,7 +19,7 @@ async function fill(mode: 'Intră' | 'Creează cont', email: string) {
 
 async function submit(mode: 'Intră' | 'Creează cont', email: string) {
   await fill(mode, email);
-  if (mode === 'Creează cont') fireEvent.click(screen.getByRole('checkbox'));
+  if (mode === 'Creează cont') fireEvent.click(await screen.findByRole('checkbox', { name: 'Accept termenii' }));
   await act(async () => { fireEvent.submit(screen.getByLabelText('Email').closest('form')!); });
 }
 
@@ -27,9 +28,10 @@ describe('Login', () => {
     vi.mocked(signUp).mockRejectedValue(new ApiError(409, 'email_taken', 'taken'));
     render(<Login />);
     await fill('Creează cont', 'ana@gmail.com');
-    expect(screen.getByRole('checkbox').closest('label')!.textContent).toContain(TERMS.summary);
+    const box = await screen.findByRole('checkbox', { name: 'Accept termenii' });
+    expect(document.getElementById(box.getAttribute('aria-describedby')!.split(' ')[0])!.textContent).toContain(TERMS.summary);
     expect((screen.getByRole('button', { name: 'Creează cont' }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(box);
     await act(async () => { fireEvent.submit(screen.getByLabelText('Email').closest('form')!); });
     expect(signUp).toHaveBeenCalledWith('ana@gmail.com', 'Costinesti-2026 drop', '', '2026-12-12');
   });

@@ -1,0 +1,51 @@
+/* FE-16 · the terms page, the terms gate and the sign-up box, on the existing look (e.css: .hud, .btn, .lnk, .login-error). */
+.terms { position: absolute; inset: 0; display: flex; justify-content: center; padding: 84px 20px 20px; }
+.terms.bare { padding-top: 5vh; }
+.hud.terms-card { background: rgba(6, 8, 17, 0.86); position: relative; width: min(760px, 100%); max-height: 100%; display: flex; flex-direction: column; animation: rise 0.9s 0.15s var(--ease) both; }
+.terms-body { min-height: 0; overflow-y: auto; padding-right: 8px; display: flex; flex-direction: column; gap: 14px; overscroll-behavior: contain; }
+.terms-ask { margin: 0; font: 600 15px/1.5 var(--ui); color: var(--ink); }
+.terms-note { margin: 0; font-size: 13px; color: var(--mute); }
+.terms-draft { margin: 0; padding: 10px 12px; border: 1px solid #ffd36b; border-radius: 2px; color: #ffd36b; font-size: 13px; line-height: 1.45; }
+.terms-draft b { margin-right: 8px; font: 600 10px/1 var(--mono); letter-spacing: 0.16em; text-transform: uppercase; }
+.terms-title { margin: 0; font: 750 clamp(22px, 2.4vw, 34px)/1.1 var(--display); font-stretch: 112%; }
+.terms-title:focus { outline: none; }
+.terms-version { margin: -6px 0 0; font: 500 11px/1.4 var(--mono); letter-spacing: 0.08em; color: var(--mute); }
+.terms-summary { margin: 0; padding: 12px 14px; border-left: 2px solid var(--acc); background: var(--acc-soft); display: flex; flex-direction: column; gap: 6px; font-size: 15px; line-height: 1.5; color: var(--ink); }
+.terms-text { font-size: 14px; line-height: 1.6; color: color-mix(in oklab, var(--ink) 86%, transparent); }
+.terms-text h2, .terms-text h3, .terms-text h4, .terms-text h5, .terms-text h6 { margin: 20px 0 6px; font: 650 15px/1.35 var(--ui); color: var(--ink); }
+.terms-text p { margin: 0 0 10px; }
+.terms-text ul, .terms-text ol { margin: 0 0 10px; padding-left: 20px; }
+.terms-text blockquote { margin: 0 0 14px; padding: 8px 12px; border-left: 2px solid var(--line2); color: var(--mute); }
+.terms-text blockquote > :last-child { margin-bottom: 0; }
+.terms-text strong { color: var(--ink); font-weight: 650; }
+.terms-actions { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--line); }
+.terms-actions .login-error { flex-basis: 100%; }
+.terms-actions .btn { min-width: 160px; }
+.terms-actions .btn-o { height: 50px; }
+.terms-card .lnk:focus-visible, .terms-card button:focus-visible, .terms-body:focus-visible { outline: 2px solid var(--acc); outline-offset: 3px; border-radius: 2px; }
+
+/* the sign-up form's box (Login.tsx) */
+.terms-consent { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--line2); border-radius: 3px; }
+.terms-consent-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.terms-consent-note { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--mute); }
+.terms-tag { display: inline-block; margin-right: 8px; padding: 3px 6px; border: 1px solid #ffd36b; border-radius: 2px; color: #ffd36b; font: 600 9px/1 var(--mono); letter-spacing: 0.14em; text-transform: uppercase; vertical-align: 1px; }
+.terms-check { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--ink); cursor: pointer; }
+.terms-check input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--acc); cursor: pointer; }
+.terms-check input:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.login-card .terms-consent .lnk { font-size: 12px; }
+.login-form .terms-link { font-size: 12.5px; }
+.terms-consent .lnk:focus-visible, .login-form .terms-link:focus-visible { outline: 2px solid var(--acc); outline-offset: 3px; border-radius: 2px; }
+
+/* the top bar's link (App.tsx) */
+.bar-terms { font: 500 11px/1 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--mute); text-decoration: none; padding: 8px 2px; }
+.bar-terms:hover, .bar-terms[aria-current='page'] { color: var(--ink); }
+.bar-terms:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; border-radius: 2px; }
+
+@media (max-width: 640px) {
+  /* the box makes the sign-up card taller: on a short phone it scrolls instead of losing its top off the screen */
+  .login-card:has(.terms-consent) { max-height: calc(100dvh - 24px); overflow-y: auto; overscroll-behavior: contain; }
+  .terms { padding: 72px 8px 8px; }
+  .terms.bare { padding-top: 8px; }
+  .hud.terms-card { padding: 12px 12px 14px; }
+  .terms-actions .btn { flex: 1; }
+}
