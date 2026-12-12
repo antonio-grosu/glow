@@ -50,7 +50,7 @@ BATCH_SIZE = 20                  # posts per provider call: TikTok's video query
 HISTORY_LIMIT = 200              # snapshots in a stats answer, the latest ones
 JOB_LOOKS_EVERY_S = 60           # how often the job looks for posts due (less when the interval is shortened)
 
-logger = logging.getLogger("glow.stats")
+logger = logging.getLogger("uvicorn.error").getChild("glow.stats")   # shown in the API's output, like glow/posts_api.py
 
 # The simulated curve, per video. Invented but plausible for a TikTok festival clip; never shown without "simulat".
 FINAL_VIEWS = (2_000, 200_000)   # where the views level off (log-uniform: most clips small, a few big)
