@@ -117,7 +117,7 @@ def find_part(part: dict, metadata: dict, spans: list[tuple[float, float]] = ())
 def on_the_beat(frm: float, to: float, beats: list[float], max_s: float) -> tuple[list[float], list[str]]:
     """The beats (master seconds) from the one nearest the part's start to the one nearest its end; if that lasts
     longer than max_s, cut on the beat. Returns (beats, notes); fewer than 2 beats = no beat heard in the part."""
-    beats = sorted(beats)
+    beats = sorted(float(t) for t in beats)                # music_map gives numpy floats
     gaps = sorted(y - x for x, y in zip(beats, beats[1:], strict=False))
     tol = gaps[len(gaps) // 2] / 2 if gaps else 0.0
     inside = [t for t in beats if frm - tol <= t <= to + tol]
@@ -512,6 +512,8 @@ def _plot(res: dict, looks: list[dict | None], sents: list[dict | None], music: 
             if a0 - 0.01 <= b <= b0 + 0.01:
                 a.axvline(b, color="#bbb", lw=0.4)
     for y, (r, lk, se) in enumerate(zip(rows, looks, sents, strict=True)):
+        if not r["used"]:
+            ax[0].text(a0, y + 0.3, f"left out: {r['why_not']}", fontsize=7)
         if r["master_offset_s"] is None or lk is None:
             continue
         off = r["master_offset_s"]
@@ -521,8 +523,6 @@ def _plot(res: dict, looks: list[dict | None], sents: list[dict | None], music: 
                 ax[0].plot([off + e["start"], off + e["end"]], [y - 0.32, y - 0.32], lw=3, color="#1f77b4")
         for u in lk["unusable"]:
             ax[0].barh(y, u["end"] - u["start"], left=off + u["start"], color="#d62728", alpha=0.8)
-        if not r["used"]:
-            ax[0].text(a0, y + 0.3, f"left out: {r['why_not']}", fontsize=7)
     names = [f"{_name(r['clip'])}{' (sound)' if r['key'] == res['soundtrack'] else ''}" for r in rows]
     ax[0].set(yticks=range(len(rows)), yticklabels=names,
               title=f"1. The phones on the concert (blue: the fan sings, SENT; red: unusable picture, LOOK); "
