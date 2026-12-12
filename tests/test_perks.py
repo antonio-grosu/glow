@@ -33,10 +33,11 @@ CREW_EDIT = perk({"type": "crew_edit"})
 THREE_NIGHTS = perk({"type": "nights", "nights": 3})
 TEN_K_VIEWS = perk({"type": "views_at_least", "views": 10_000})
 
-GLOW_POST = Post(id=11, clip_id="c_ana1")
-VERIFIED_10K = Post(id=12, clip_id="c_ana2", verified=True, views=10_000, stats_source="tiktok")
-SIMULATED_10K = Post(id=13, clip_id="c_ana3", verified=False, views=12_000, stats_source="simulated")
-WITHOUT_GLOW_1M = Post(id=14, clip_id=None, verified=True, views=1_000_000, stats_source="tiktok")
+GLOW_POST = Post(id=11, clip_id="c_ana1", checked=True)
+VERIFIED_10K = Post(id=12, clip_id="c_ana2", verified=True, views=10_000, stats_source="tiktok")    # not checked
+SIMULATED_10K = Post(id=13, clip_id="c_ana3", checked=True, views=12_000, stats_source="simulated")
+WITHOUT_GLOW_1M = Post(id=14, clip_id=None, checked=True, verified=True, views=1_000_000, stats_source="tiktok")
+UNCHECKED_1M = Post(id=15, clip_id="c_ana5", views=1_000_000, stats_source="simulated")  # neither checked nor verified
 
 
 # --- the shipped catalogue ------------------------------------------------------------------------------------------
@@ -190,7 +191,7 @@ def test_text_is_trimmed():
 
 def test_first_post_unlocks_on_the_first_glow_post_only():
     assert perks.check(FIRST_POST, Facts(BP)) is None
-    later = Post(id=99, clip_id="c_ana9")
+    later = Post(id=99, clip_id="c_ana9", checked=True)
     unlock = perks.check(FIRST_POST, Facts(BP, posts=(GLOW_POST, later)))
     assert (unlock.perk_id, unlock.clip_id, unlock.post_id, unlock.demo) == ("bp-test", "c_ana1", 11, False)
 
@@ -248,6 +249,48 @@ def test_views_ignore_a_bigger_post_made_without_glow():
     assert (unlock.post_id, unlock.demo) == (13, True)
 
 
+# --- a post counts only when GLOW confirmed it: checked (BE-06) or verified (BE-08) --------------------------------
+
+@pytest.mark.parametrize("p", [FIRST_POST, STAFF_PICK, CREW_EDIT, THREE_NIGHTS, TEN_K_VIEWS],
+                         ids=lambda p: p.rule.type)
+def test_an_unchecked_post_unlocks_no_rule(p):
+    assert perks.check(p, Facts(BP, posts=(UNCHECKED_1M,))) is None
+
+
+def test_an_unchecked_post_unlocks_nothing_in_the_catalogue():
+    assert perks.newly_unlocked(Facts(BP, posts=(UNCHECKED_1M,))) == []
+    assert perks.progress(TEN_K_VIEWS, Facts(BP, posts=(UNCHECKED_1M,)))["current"] == 0
+
+
+def test_first_post_skips_an_unchecked_post_linked_earlier():
+    unlock = perks.check(FIRST_POST, Facts(BP, posts=(UNCHECKED_1M, GLOW_POST)))
+    assert (unlock.clip_id, unlock.post_id) == ("c_ana1", 11)
+
+
+def test_views_skip_an_unchecked_post_even_with_tiktoks_numbers():
+    unverified_tiktok = Post(id=16, clip_id="c_ana6", views=1_000_000, stats_source="tiktok")
+    assert perks.check(TEN_K_VIEWS, Facts(BP, posts=(unverified_tiktok,))) is None
+    unlock = perks.check(TEN_K_VIEWS, Facts(BP, posts=(UNCHECKED_1M, unverified_tiktok, SIMULATED_10K)))
+    assert (unlock.post_id, unlock.demo) == (13, True)
+
+
+def test_an_unchecked_post_does_not_block_the_other_rules():
+    facts = Facts(BP, posts=(UNCHECKED_1M,), picks=("c1",), crew_edits=("c2",),
+                  edits=(Edit("c3", "n1"), Edit("c4", "n2"), Edit("c5", "n3")))
+    for p in (STAFF_PICK, CREW_EDIT, THREE_NIGHTS):
+        assert perks.check(p, facts) is not None
+
+
+def test_a_verified_post_counts_without_the_page_check():
+    assert not VERIFIED_10K.checked
+    assert perks.check(FIRST_POST, Facts(BP, posts=(VERIFIED_10K,))).post_id == 12
+    assert perks.check(TEN_K_VIEWS, Facts(BP, posts=(VERIFIED_10K,))).demo is False
+
+
+def test_a_checked_post_made_without_glow_still_never_counts():
+    assert WITHOUT_GLOW_1M.checked and WITHOUT_GLOW_1M.verified and not WITHOUT_GLOW_1M.counts
+
+
 def test_only_the_perks_festival_counts():
     galaxia = Facts("galaxia", posts=(VERIFIED_10K,), picks=("c1",), crew_edits=("c2",),
                     edits=(Edit("c1", "n1"), Edit("c2", "n2"), Edit("c3", "n3")))
@@ -265,7 +308,7 @@ def test_only_the_perks_festival_counts():
 @pytest.mark.parametrize("post", [
     SIMULATED_10K,                                                                         # simulated stats
     Post(id=30, clip_id="c_v", verified=True, views=10_000, stats_source="simulated"),     # verified, simulated stats
-    Post(id=31, clip_id="c_v", verified=False, views=10_000, stats_source="tiktok"),       # TikTok's, not verified
+    Post(id=31, clip_id="c_v", checked=True, views=10_000, stats_source="tiktok"),         # TikTok's, not verified
     Post(id=32, clip_id="c_v", verified=True, views=10_000, stats_source=None),            # source not known
 ])
 def test_views_glow_cannot_trust_unlock_as_demo(post):
@@ -294,7 +337,7 @@ def test_linking_a_first_post_unlocks_the_badge_the_lane_and_a_demo_charge():
 
 
 def test_a_simulated_views_threshold_unlocks_the_early_bird_as_demo():
-    viral = Post(id=40, clip_id="c_ana4", views=60_000, stats_source="simulated")
+    viral = Post(id=40, clip_id="c_ana4", checked=True, views=60_000, stats_source="simulated")
     earlybird = [u for u in perks.newly_unlocked(Facts(BP, posts=(viral,))) if u.perk_id == "bp-earlybird"]
     assert [(u.post_id, u.demo) for u in earlybird] == [(40, True)]
 
@@ -337,12 +380,13 @@ def test_progress_counts_nights():
 
 
 def test_progress_counts_the_best_glow_posts_views():
-    posts = (Post(1, "c1", views=4_200, stats_source="simulated"), Post(2, "c2", views=800, stats_source="tiktok"),
-             Post(3, "c3"), WITHOUT_GLOW_1M)
+    posts = (Post(1, "c1", checked=True, views=4_200, stats_source="simulated"),
+             Post(2, "c2", verified=True, views=800, stats_source="tiktok"), Post(3, "c3", checked=True),
+             WITHOUT_GLOW_1M, UNCHECKED_1M)
     assert perks.progress(TEN_K_VIEWS, Facts(BP, posts=posts)) == {"current": 4_200, "target": 10_000,
                                                                    "unit": "views"}
-    assert perks.progress(TEN_K_VIEWS, Facts(BP, posts=(Post(3, "c3"),))) == {"current": 0, "target": 10_000,
-                                                                              "unit": "views"}
+    assert perks.progress(TEN_K_VIEWS, Facts(BP, posts=(Post(3, "c3", checked=True),))) == {
+        "current": 0, "target": 10_000, "unit": "views"}
 
 
 def test_progress_never_passes_its_target():
@@ -357,7 +401,7 @@ def test_one_step_rules_have_no_progress(p):
 
 
 def test_progress_of_the_shipped_perks():
-    facts = Facts(BP, posts=(Post(1, "c1", views=4_200, stats_source="simulated"),),
+    facts = Facts(BP, posts=(Post(1, "c1", checked=True, views=4_200, stats_source="simulated"),),
                   edits=(Edit("c1", "n1"), Edit("c2", "n2")))
     by_id = perks.by_id()
     assert perks.progress(by_id["bp-merch"], facts) == {"current": 2, "target": 3, "unit": "nights"}

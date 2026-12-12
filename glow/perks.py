@@ -9,15 +9,17 @@ There are two kinds of perk:
 
 A perk unlocks once per fan, on one rule GLOW can trust:
 
-    first_post       the fan linked their first post of a GLOW clip from this festival (BE-06: oEmbed says it is public)
+    first_post       the fan linked their first post of a GLOW clip from this festival (BE-06)
     staff_pick       a staff member approved one of the fan's clips for repost (BE-15)
     crew_edit        one of the fan's crews finished a combined edit (BE-13)
     nights           the fan has finished GLOW edits from N different nights of the festival
     views_at_least   a linked post's latest snapshot has N views. Real only on TikTok's own numbers for a post verified
                      on the fan's account (BE-08); on simulated stats the perk unlocks as DEMO
 
-Posts made without GLOW never count (team decision Q15), and only the perk's own festival counts. A placeholder perk
-(every festival perk until the festival approves it, Q8b) always unlocks as DEMO, and staff never give a DEMO code.
+A linked post counts only when GLOW confirmed it: `checked` (BE-06 found the video on its TikTok page) or `verified`
+(it is on the fan's connected TikTok account, BE-08). An unchecked post never unlocks anything, and posts made without
+GLOW never count (team decision Q15). Only the perk's own festival counts. A placeholder perk (every festival perk
+until the festival approves it, Q8b) always unlocks as DEMO, and staff never give a DEMO code.
 
 Phase 2 (006_perks.sql and perks.evaluate) gathers the Facts from the database and stores what newly_unlocked()
 returns with INSERT OR IGNORE, so a perk never unlocks twice and is never taken back:
@@ -217,6 +219,7 @@ class Post:
     """One TikTok post the fan linked, and its latest stats snapshot."""
     id: PostId
     clip_id: str | None              # the GLOW clip it shows; None for a post made without GLOW (BE-16): never counts
+    checked: bool = False            # BE-06 found the video on its TikTok page (clip_posts.checked)
     verified: bool = False           # it is on the fan's connected TikTok account (BE-08)
     views: int | None = None         # its latest snapshot's views; None before the first snapshot
     stats_source: str | None = None  # where that snapshot comes from: "tiktok" or "simulated" (glow/stats.py)
@@ -229,6 +232,11 @@ class Post:
     def with_glow(self) -> bool:
         """The post shows a GLOW clip. Posts made without GLOW are for analysis only (Q15)."""
         return self.clip_id is not None
+
+    @property
+    def counts(self) -> bool:
+        """The post can unlock perks: it shows a GLOW clip, and GLOW confirmed it (checked or verified)."""
+        return self.with_glow and (self.checked or self.verified)
 
     @property
     def trusted_views(self) -> bool:
@@ -252,9 +260,9 @@ class Facts:
     crew_edits: tuple[str, ...] = ()    # the finished combined edits of their crews (BE-13), oldest first
     edits: tuple[Edit, ...] = ()        # their finished GLOW edits, first finished first
 
-    def glow_posts(self) -> list[Post]:
-        """The posts that count: those of a GLOW clip."""
-        return [post for post in self.posts if post.with_glow]
+    def counted_posts(self) -> list[Post]:
+        """The posts that can unlock perks (Post.counts), first linked first."""
+        return [post for post in self.posts if post.counts]
 
     def nights(self) -> list[str]:
         """The different nights the fan has a finished GLOW edit from, in the order they were reached."""
@@ -272,8 +280,8 @@ class Hit:
 
 
 def first_post(rule: Rule, facts: Facts) -> Hit | None:
-    """The fan's first linked post of a GLOW clip. Linking checked with TikTok's oEmbed that it exists and is public."""
-    posts = facts.glow_posts()
+    """The fan's first linked post of a GLOW clip that GLOW confirmed (checked or verified)."""
+    posts = facts.counted_posts()
     return Hit(posts[0].clip_id, posts[0].id) if posts else None
 
 
@@ -299,9 +307,10 @@ def nights(rule: Rule, facts: Facts) -> Hit | None:
 
 
 def views_at_least(rule: Rule, facts: Facts) -> Hit | None:
-    """A GLOW post whose latest snapshot has at least `rule.target` views. Trusted only on TikTok's own numbers for a
-    verified post, otherwise the unlock is DEMO; a trusted post that qualifies wins over an earlier untrusted one."""
-    reached = [post for post in facts.glow_posts() if post.views is not None and post.views >= rule.target]
+    """A confirmed GLOW post whose latest snapshot has at least `rule.target` views. Trusted only on TikTok's own
+    numbers for a verified post, otherwise the unlock is DEMO; a trusted post that qualifies wins over an earlier
+    untrusted one."""
+    reached = [post for post in facts.counted_posts() if post.views is not None and post.views >= rule.target]
     if not reached:
         return None
     post = next((post for post in reached if post.trusted_views), reached[0])
@@ -357,12 +366,12 @@ def newly_unlocked(facts: Facts, perks: Iterable[Perk] | None = None, already: I
 
 def progress(perk: Perk, facts: Facts) -> dict | None:
     """How far the fan is towards a locked perk: {"current": 2, "target": 3, "unit": "nights"}, or views. None for the
-    rules met in one step (first post, staff pick, crew edit). Views count the fan's GLOW posts only, the best one."""
+    rules met in one step (first post, staff pick, crew edit). Views: the best of the posts that count."""
     facts = _own(perk, facts)
     if perk.rule.type == "nights":
         current = len(facts.nights())
     elif perk.rule.type == "views_at_least":
-        current = max((post.views for post in facts.glow_posts() if post.views is not None), default=0)
+        current = max((post.views for post in facts.counted_posts() if post.views is not None), default=0)
     else:
         return None
     return {"current": min(current, perk.rule.target), "target": perk.rule.target, "unit": UNITS[perk.rule.type]}
