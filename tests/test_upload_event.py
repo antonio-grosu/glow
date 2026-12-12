@@ -225,8 +225,9 @@ def test_pows_edl_shows_the_logo_of_the_metadatas_festival(festival_id, logo):
 
 # --------------------------------------------------------------- the catalogue: the SIMULATED test event (seed)
 @pytest.fixture
-def reference(db, tmp_path) -> Path:
+def reference(db, tmp_path, monkeypatch) -> Path:
     """Give the SIMULATED test event (the development seed) a ready reference: a 1 s stand-in video."""
+    monkeypatch.setattr(events, "METADATA_DIR", tmp_path / "events")    # metadata_for() writes there, not in runs/
     events.seed_development()                     # the event (its own reference too, when the footage is here)
     stand_in = tmp_path / "reference" / "stage_cam.mp4"
     stand_in.parent.mkdir()
