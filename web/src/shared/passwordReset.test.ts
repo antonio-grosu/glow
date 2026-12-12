@@ -126,7 +126,7 @@ describe('the reset route', () => {
   });
 
   it('is one of the public routes', () => {
-    expect(PUBLIC_ROUTES).toEqual(expect.arrayContaining(['login', 'reset']));
+    expect(PUBLIC_ROUTES).toEqual(['login', 'reset', 'terms']);
     expect(isPublic(parse(`#/reset/${TOKEN}`))).toBe(true);
     expect(isPublic(parse('#/clips'))).toBe(false);
   });

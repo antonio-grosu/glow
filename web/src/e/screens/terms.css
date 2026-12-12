@@ -32,6 +32,7 @@
 .terms-check { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--ink); cursor: pointer; }
 .terms-check input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--acc); cursor: pointer; }
 .terms-check input:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.terms-hint { margin: -2px 0 0; font-size: 12px; line-height: 1.4; color: var(--mute); }
 .login-card .terms-consent .lnk { font-size: 12px; }
 .login-form .terms-link { font-size: 12.5px; }
 .terms-consent .lnk:focus-visible, .login-form .terms-link:focus-visible { outline: 2px solid var(--acc); outline-offset: 3px; border-radius: 2px; }
@@ -42,8 +43,11 @@
 .bar-terms:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; border-radius: 2px; }
 
 @media (max-width: 640px) {
-  /* the box makes the sign-up card taller: on a short phone it scrolls instead of losing its top off the screen */
+  /* the box makes the sign-up card taller: on a short phone it scrolls instead of losing its top off the screen, and
+     on a 390 x 844 phone it leaves the GLOW title clear without the decorative agent ticker and with a tighter box */
   .login-card:has(.terms-consent) { max-height: calc(100dvh - 24px); overflow-y: auto; overscroll-behavior: contain; }
+  .login-card:has(.terms-consent) .agent-tick { display: none; }
+  .terms-consent { gap: 6px; padding: 8px 10px; }
   .terms { padding: 72px 8px 8px; }
   .terms.bare { padding-top: 8px; }
   .hud.terms-card { padding: 12px 12px 14px; }

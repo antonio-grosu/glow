@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, apiFetch } from './api';
 import { restoreSession, screenFor, type User } from './auth';
 import { errorCopy } from './errors';
-import { authMocks } from './mocks/auth';
+import { authMocks, resetMockState } from './mocks/auth';
 import { NEW_TERMS_KEY } from './mocks/terms';
 import { parse } from './router';
 import { getState, setState } from './store';
@@ -45,6 +45,10 @@ describe('screenFor: the terms before anything else', () => {
     }
   });
   it('never stops staff', () => expect(screenFor(person('staff', null, V2), true, parse('#/staff/insights'))).toBe('staff'));
+  it('lets a reset link through, since the reset signs this browser in to the link’s own account', () => {
+    expect(screenFor(person('fan', V1, V2), true, parse('#/reset/tok'))).toBe('reset');
+    expect(screenFor(person('fan', null), true, parse('#/reset'))).toBe('reset');
+  });
   it('opens #/terms to everyone, signed in or out', () => {
     expect(screenFor(null, true, parse('#/terms'))).toBe('terms');
     expect(screenFor(person('fan', V1), true, parse('#/terms'))).toBe('terms');
@@ -101,6 +105,7 @@ describe('error copy', () => {
   it.each([
     ['not_current_version', 409, 'Termenii s-au schimbat între timp. Citește versiunea nouă și acceptă-o.'],
     ['terms_not_accepted', 403, 'Acceptă termenii GLOW ca să poți încărca clipuri.'],
+    ['not_signed_in', 401, 'Sesiunea ta s-a încheiat. Intră din nou în cont.'],
   ])('%s', (code, status, copy) => expect(errorCopy(new ApiError(status, code, 'x'))).toBe(copy));
 });
 
@@ -150,5 +155,23 @@ describe('the BE-20 mocks', () => {
     expect(mustAcceptTerms((call('GET', '/api/me').body as { user: User }).user)).toBe(false);
     sessionStorage.removeItem('glow.mockSession');
     expect(call('POST', '/api/terms/accept', { version: V1 })).toMatchObject({ status: 401, body: { code: 'not_signed_in' } });
+  });
+
+  it('answers 400 invalid_request to an accept without a JSON body, like the server; other JSON gets 409', () => {
+    call('POST', '/api/auth/login', { email: 'fan@glow.ro', password: 'festival2027' });
+    expect(call('POST', '/api/terms/accept', null)).toMatchObject({ status: 400, body: { code: 'invalid_request' } });
+    expect(call('POST', '/api/terms/accept', new FormData())).toMatchObject({ status: 400, body: { code: 'invalid_request' } });
+    expect(call('POST', '/api/terms/accept', [V1])).toMatchObject({ status: 409, body: { code: 'not_current_version' } });
+    expect(call('POST', '/api/terms/accept', 'x')).toMatchObject({ status: 409, body: { code: 'not_current_version' } });
+  });
+
+  it('returns the user’s terms block after a reset, so the gate applies again', () => {
+    resetMockState();
+    localStorage.setItem(NEW_TERMS_KEY, '1');
+    const answer = call('POST', '/api/auth/password-reset/confirm', { token: 'fan', password: 'alta-parola-buna-2027' }) as { status: number; body: { user: User } };
+    expect(answer.status).toBe(200);
+    expect(answer.body.user.terms).toEqual({ current_version: V2, accepted_version: V1 });
+    expect(screenFor(answer.body.user, true, parse('#/clips'))).toBe('terms');
+    resetMockState();
   });
 });

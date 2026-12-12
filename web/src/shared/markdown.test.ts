@@ -11,6 +11,12 @@ describe('parseInline', () => {
     expect(parseInline('**neînchis')).toEqual([plain('**neînchis')]);
   });
   it('keeps HTML as text', () => expect(parseInline('<b>x</b>')).toEqual([plain('<b>x</b>')]));
+  it('reads a long paragraph of unclosed ** in linear time', () => {
+    const text = '**a '.repeat(40000);
+    const start = performance.now();
+    expect(parseInline(text)).toEqual([plain(text)]);
+    expect(performance.now() - start).toBeLessThan(250);
+  });
 });
 
 describe('parseMarkdown', () => {
@@ -42,6 +48,14 @@ describe('parseMarkdown', () => {
     expect(parseMarkdown('#BeachPlease\r\n\r\n# Sus')).toEqual([
       { kind: 'paragraph', inlines: [plain('#BeachPlease')] },
       { kind: 'heading', level: 1, inlines: [plain('Sus')] },
+    ]);
+  });
+
+  it('strips only a closing run of # after a space', () => {
+    expect(parseMarkdown('## Limbajul C#\n\n## Folosim #BeachPlease#\n\n### Gata ###')).toEqual([
+      { kind: 'heading', level: 2, inlines: [plain('Limbajul C#')] },
+      { kind: 'heading', level: 2, inlines: [plain('Folosim #BeachPlease#')] },
+      { kind: 'heading', level: 3, inlines: [plain('Gata')] },
     ]);
   });
 

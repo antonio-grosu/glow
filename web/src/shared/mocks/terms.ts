@@ -83,6 +83,7 @@ export function termsOf(userId: string) {
 
 const notCurrent: MockAnswer = { status: 409, body: { code: 'not_current_version', detail: 'this is not the current version of the terms' } };
 const signedOut: MockAnswer = { status: 401, body: { code: 'not_signed_in', detail: 'sign in first' } };
+const notJson: MockAnswer = { status: 400, body: { code: 'invalid_request', detail: 'send the body as JSON, with Content-Type: application/json' } };
 
 /** The routes, given who is signed in (mocks/auth.ts owns the mock session). */
 export const termsMocks = (signedInId: () => string | null): MockRoute[] => [
@@ -92,8 +93,9 @@ export const termsMocks = (signedInId: () => string | null): MockRoute[] => [
     path: '/api/terms/accept',
     answer: ({ body }) => {
       const userId = signedInId();
-      if (!userId) return signedOut;
-      const version = (body as Record<string, unknown> | null)?.version;
+      if (!userId) return signedOut;   // the server checks the session first, then the body
+      if (body === null || body instanceof Blob || body instanceof FormData) return notJson;   // no JSON at all
+      const version = typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>).version : undefined;
       if (!isCurrentTerms(version)) return notCurrent;
       acceptTermsFor(userId, version as string);
       return { status: 204 };

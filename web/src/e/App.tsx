@@ -80,7 +80,7 @@ export function App() {
       <div className="e-vignette" />
       <Ctx.Provider value={uni}><CoreCtx.Provider value={core}>
         {user && !termsFirst && screen !== 'login' && screen !== 'reset' && screen !== 'boot' && <TopBar screen={screen} page={route.param} />}
-        <main className="e-screen" key={screen + (route.param ?? '')}>
+        <main className="e-screen" key={screen === 'terms' ? screen : screen + (route.param ?? '')}>
           {screen === 'login' && <Login />}
           {screen === 'reset' && <ResetPassword token={route.param} />}
           {screen === 'terms' && <Terms gate={termsFirst} />}
@@ -131,7 +131,7 @@ function TopBar({ screen, page }: { screen: string; page?: string }) {
         <span className="brand-sub">univers · {festival === 'beachplease' ? 'Beach, Please! 2027' : 'NIBIRU 2027'}</span>
       </button>
       <nav className="nav">
-        {screen === 'staff'
+        {user?.role === 'staff'
           ? STAFF_NAV.map(([k, l]) => <button key={k} className={page === k ? 'on' : ''} onClick={() => go(`/staff/${k}`)}>{l}</button>)
           : ([['clips', 'Clipurile mele', '/clips'], ['upload', 'Clip nou', '/upload'], ['crew', 'Crew', '/crew'], ['perks', 'Perks', '/perks'], ['studio', 'Studio', '/studio/fan_01']] as const).map(([k, l, p]) => (
             <button key={k} className={screen === k || (k === 'studio' && screen === 'result') ? 'on' : ''} onClick={() => go(p)}>{l}</button>

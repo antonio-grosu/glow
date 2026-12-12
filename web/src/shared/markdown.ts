@@ -10,15 +10,33 @@ export type Block =
   | { kind: 'list'; ordered: boolean; items: Inline[][] }
   | { kind: 'quote'; blocks: Block[] };
 
-const HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
+const HEADING = /^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/;   // "## Titlu ##" -> Titlu; "## Limbajul C#" keeps its #
 const BULLET = /^\s*[-*+]\s+(.*)$/;
 const NUMBERED = /^\s*\d+[.)]\s+(.*)$/;
 const QUOTE = /^\s*>\s?(.*)$/;
 
-/** "a **b** c" -> [a ][b, bold][ c]. An unclosed ** stays as written. */
+const isSpace = (char: string | undefined) => char === undefined || /\s/.test(char);
+
+/**
+ * "a **b** c" -> [a ][b, bold][ c]. A ** opens bold before a non-space and closes after one; an unclosed ** stays
+ * as written. One pass over the text: when an opening ** finds no closing one, no later ** can, so the rest is text.
+ */
 export function parseInline(text: string): Inline[] {
-  const parts = text.split(/\*\*(?=\S)(.+?)(?<=\S)\*\*/);
-  return parts.map((part, i) => ({ text: part, bold: i % 2 === 1 })).filter((piece) => piece.text);
+  const pieces: Inline[] = [];
+  let done = 0;
+  let open = text.indexOf('**');
+  while (open >= 0) {
+    if (isSpace(text[open + 2])) { open = text.indexOf('**', open + 1); continue; }
+    let close = text.indexOf('**', open + 3);
+    while (close >= 0 && isSpace(text[close - 1])) close = text.indexOf('**', close + 1);
+    if (close < 0) break;
+    if (open > done) pieces.push({ text: text.slice(done, open), bold: false });
+    pieces.push({ text: text.slice(open + 2, close), bold: true });
+    done = close + 2;
+    open = text.indexOf('**', done);
+  }
+  if (done < text.length) pieces.push({ text: text.slice(done), bold: false });
+  return pieces;
 }
 
 export function parseMarkdown(markdown: string): Block[] {

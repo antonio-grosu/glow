@@ -107,6 +107,34 @@ describe('the sign-up form', () => {
     await signedIn(fan(V2, V2));
   });
 
+  it('unticks the box when the fan leaves sign-up and the terms change meanwhile', async () => {
+    serve({ 'GET /api/terms': [json(200, termsOf(V1)), json(200, termsOf(V2))], 'POST /api/auth/signup': [json(201, { user: fan(V2, V2) })] });
+    fireEvent.click(await fillSignUp());
+    expect(create()).toHaveProperty('disabled', false);
+    fireEvent.click(screen.getByRole('tab', { name: 'Intră' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Creează cont' }));
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url === '/api/terms')).toHaveLength(2));
+    const box = await screen.findByRole('checkbox', { name: 'Accept termenii' });
+    expect(box).toHaveProperty('checked', false);
+    expect(create()).toHaveProperty('disabled', true);
+    fireEvent.click(box);
+    fireEvent.click(create());
+    await waitFor(() => expect(sent('/api/auth/signup').map((body) => body.terms_version)).toEqual([V2]));
+    await signedIn(fan(V2, V2));
+  });
+
+  it('says under the box, while it is unticked, why the account cannot be created yet', async () => {
+    serve({ 'GET /api/terms': [json(200, termsOf(V1))] });
+    const box = await fillSignUp();
+    const hint = screen.getByText('Bifează ca să poți crea contul');
+    expect(box.getAttribute('aria-describedby')).toBe(`terms-summary ${hint.id}`);
+    expect(create().getAttribute('aria-describedby')).toBe(hint.id);
+    fireEvent.click(box);
+    expect(screen.queryByText('Bifează ca să poți crea contul')).toBeNull();
+    expect(box.getAttribute('aria-describedby')).toBe('terms-summary');
+    expect(create().getAttribute('aria-describedby')).toBeNull();
+  });
+
   it('cannot be ticked while the terms do not load, and offers to try again', async () => {
     serve({ 'GET /api/terms': [json(502, { detail: 'down' }), json(200, termsOf(V1))] });
     render(<Login />);
@@ -117,9 +145,12 @@ describe('the sign-up form', () => {
     expect(await screen.findByRole('checkbox', { name: 'Accept termenii' })).toBeTruthy();
   });
 
-  it('links to the terms from sign-in', () => {
+  it('links to the terms from sign-in, in a new tab so what was typed stays', () => {
     render(<Login />);
-    expect(screen.getByRole('link', { name: 'Termenii GLOW' }).getAttribute('href')).toBe('#/terms');
+    const link = screen.getByRole('link', { name: 'Termenii GLOW (tab nou)' });
+    expect(link.getAttribute('href')).toBe('#/terms');
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toBe('noopener');
   });
 });
 
@@ -149,8 +180,9 @@ describe('the terms first, after a new version', () => {
     setState({ user: fan(V1, V2) });
     serve({ 'GET /api/terms': [json(200, termsOf(V2))], 'POST /api/terms/accept': [json(204)] });
     render(<Terms gate />);
-    expect(screen.getByText(/Termenii GLOW s-au schimbat/)).toBeTruthy();
+    const ask = screen.getByText(/Termenii GLOW s-au schimbat/);
     expect(await screen.findByRole('note')).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1 }).getAttribute('aria-describedby')).toBe(ask.id);
     fireEvent.click(screen.getByRole('button', { name: 'Accept' }));
     await waitFor(() => expect(mustAcceptTerms(getState().user)).toBe(false));
     expect(sent('/api/terms/accept')).toEqual([{ version: V2 }]);
@@ -165,6 +197,26 @@ describe('the terms first, after a new version', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('Termenii s-au schimbat între timp. Citește versiunea nouă și acceptă-o.');
     expect(await screen.findByText(/1 februarie 2027/)).toBeTruthy();
     expect(mustAcceptTerms(getState().user)).toBe(true);
+  });
+
+  it('sends the fan to sign in when the session ended before Accept (401)', async () => {
+    location.hash = '#/terms';
+    setState({ user: fan(V1, V2) });
+    serve({ 'GET /api/terms': [json(200, termsOf(V2))], 'POST /api/terms/accept': [json(401, { code: 'not_signed_in', detail: 'sign in first' })] });
+    render(<Terms gate />);
+    await screen.findByRole('heading', { level: 1 });
+    fireEvent.click(screen.getByRole('button', { name: 'Accept' }));
+    await waitFor(() => expect(getState().user).toBeNull());
+    expect(location.hash).toBe('#/login');
+  });
+
+  it('sends the fan to sign in when the terms answer 401 while they are asked', async () => {
+    location.hash = '#/terms';
+    setState({ user: fan(V1, V2) });
+    serve({ 'GET /api/terms': [json(401, { code: 'not_signed_in', detail: 'sign in first' })] });
+    render(<Terms gate />);
+    await waitFor(() => expect(getState().user).toBeNull());
+    expect(location.hash).toBe('#/login');
   });
 
   it('lets the fan leave instead', async () => {

@@ -88,12 +88,13 @@ export function canOpen(role: User['role'], route: Route): boolean {
 }
 
 /** The screen App shows: 'boot' until the session is known; for a signed-out visitor the route if it is public, else
- * sign-in; for a fan who has not accepted the current terms, the terms before anything else (US-17); for a signed-in
- * user the route if their role may open it, else 'boot' while redirectFor moves them on. */
+ * sign-in; for a fan who has not accepted the current terms, the terms before anything else (US-17), except a reset
+ * link: it signs this browser in to the link's account, whose own terms block then applies; for a signed-in user the
+ * route if their role may open it, else 'boot' while redirectFor moves them on. */
 export function screenFor(user: User | null, authChecked: boolean, route: Route): Route['name'] | 'boot' {
   if (!authChecked) return 'boot';
   if (!user) return isPublic(route) ? route.name : 'login';
-  if (mustAcceptTerms(user)) return 'terms';
+  if (mustAcceptTerms(user) && route.name !== 'reset') return 'terms';
   return canOpen(user.role, route) ? route.name : 'boot';
 }
 
