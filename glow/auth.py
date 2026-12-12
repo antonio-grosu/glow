@@ -20,6 +20,7 @@ import secrets
 import string
 import unicodedata
 from datetime import datetime, timedelta, timezone
+from email.utils import parseaddr
 from functools import lru_cache
 from pathlib import Path
 
@@ -50,6 +51,11 @@ WINDOW_S = 15 * 60    # failed logins (and refused sign-ups) count for 15 minute
 MAX_PER_EMAIL = 5     # failures for one email within the window
 MAX_PER_IP = 20       # failures from one IP within the window; GLOW_LOGIN_MAX_PER_IP overrides it
 MAX_TAKEN_PER_IP = 10   # sign-ups answered "email_taken" from one IP within the window; GLOW_SIGNUP_MAX_TAKEN_PER_IP
+
+# What an address may hold: what a mail system reads exactly as typed. The local part (before @) allows non-ASCII
+# letters too, so names with diacritics stay possible; the domain is plain ASCII.
+LOCAL_PART_SYMBOLS = frozenset(".!#$%&'*+/=?^_`{|}~-")
+DOMAIN_CHARS = frozenset(string.ascii_lowercase + string.digits + "-.")
 
 USER_ID_CHARS = string.ascii_lowercase + string.digits
 MASK = "•••"
@@ -84,9 +90,19 @@ def parse_iso(text: str) -> datetime:
 
 # --- email ---------------------------------------------------------------------------------------------------------
 
+def _local_char_ok(c: str) -> bool:
+    return (c.isascii() and c.isalnum()) or c in LOCAL_PART_SYMBOLS or (not c.isascii() and c.isalpha())
+
+
 def normalize_email(raw: object) -> str:
     """The address as stored in `users.email`: Unicode NFKC, trimmed, lower-case. Only the format is checked (no DNS, no
-    confirmation email): one @, something before it, a domain with a dot, no spaces, at most 254 characters."""
+    confirmation email), and only a conservative shape is accepted, so the stored address is exactly the one a mail
+    system delivers to: "x<victim@corp.ro>" would reach victim@corp.ro, so it is refused.
+
+    - before @: letters (diacritics too), digits and .!#$%&'*+/=?^_`{|}~- ; no leading, trailing or double dot;
+    - after @: ASCII letters, digits, - and . ; at least two labels, none empty, none starting or ending with -;
+    - nothing else: no <>"(),;:\\[] and no spaces; at most 254 characters;
+    - and email.utils.parseaddr() must read back the same address."""
     if not isinstance(raw, str):
         raise AuthInputError("invalid_email")
     email = unicodedata.normalize("NFKC", raw).strip().lower()   # "ș" typed as one character or as s + comma below
@@ -94,9 +110,12 @@ def normalize_email(raw: object) -> str:
     labels = domain.split(".")
     if (len(email) > MAX_EMAIL_CHARS
             or email.count("@") != 1
-            or not local
+            or not local or local.startswith(".") or local.endswith(".") or ".." in local
+            or not all(_local_char_ok(c) for c in local)
+            or not set(domain) <= DOMAIN_CHARS
             or len(labels) < 2 or not all(labels)          # "a@gmail", "a@.ro", "a@gmail.", "a@gmail..ro"
-            or any(c.isspace() or not c.isprintable() for c in email)):
+            or any(label.startswith("-") or label.endswith("-") for label in labels)
+            or parseaddr(email)[1] != email):              # what a mail system reads is this very address
         raise AuthInputError("invalid_email")
     return email
 

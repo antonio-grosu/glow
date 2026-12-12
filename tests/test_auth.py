@@ -45,6 +45,28 @@ def test_every_invalid_email_shape_is_refused(raw):
     assert isinstance(err.value, ValueError)
 
 
+@pytest.mark.parametrize("raw", [
+    "ana.popescu+glow@gmail.com", "ștefan@exemplu.ro", "o'brien@exemplu.ie", "ana_maria-pop@sub.exemplu.ro",
+    "a!#$%&'*+/=?^_`{|}~-b@x-y.ro", "1234@2026.ro",
+])
+def test_normal_addresses_are_accepted(raw):
+    assert auth.normalize_email(raw) == raw
+
+
+@pytest.mark.parametrize("raw", [
+    "x<victim@corp.ro>", "0<victim@corp.ro>", "Ana <ana@corp.ro>",      # a mailer delivers these to victim@ / ana@
+    '"victim"@corp.ro', 'a"b@corp.ro', "a,b@corp.ro", "a;b@corp.ro", "a:b@corp.ro", "a(b)@corp.ro",
+    "a\\b@corp.ro", "a[b]@corp.ro", "victim@[10.0.0.1]",
+    ".ana@corp.ro", "ana.@corp.ro", "an..a@corp.ro",                       # leading, trailing, double dot
+    "ana@-corp.ro", "ana@corp-.ro", "ana@cor_p.ro", "ana@exemplu-ș.ro",      # the domain is plain ASCII, no _
+    "ana@corp.ro>", "\u0301ana@corp.ro",                 # an accent with no letter to sit on (NFKC cannot join it)
+])
+def test_addresses_a_mailer_reads_differently_are_refused(raw):
+    with pytest.raises(auth.AuthInputError) as err:
+        auth.normalize_email(raw)
+    assert err.value.code == "invalid_email"
+
+
 def test_email_is_unicode_normalised():
     """NFKC before lower-casing: "ș" typed as one character or as s + a comma below is one address, one account."""
     composed = "ștefan@exemplu.ro"
