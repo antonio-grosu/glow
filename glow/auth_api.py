@@ -2,13 +2,15 @@
 
     POST /api/auth/signup  {"email", "password", "display_name"?, "terms_version"}  -> 201 {"user": User} + cookie
     POST /api/auth/login   {"email", "password"}                                    -> 200 {"user": User} + cookie
-    GET  /api/me                                              -> 200 {"user": User, "badges": [{"perk_id", "title"}]}
+    GET  /api/me                -> 200 {"user": User, "badges": [{"perk_id", "title"}], "tiktok": TikTok}
     POST /api/auth/logout                                                           -> 204, cookie cleared
 
     User = {"id": "u_8f3k2a", "role": "fan" | "staff", "display_name": str | None, "email_masked": "a•••@gmail.com",
             "terms": {"current_version": "2026-12-12", "accepted_version": str | None}}
 
 Sign-up without the current terms_version answers 409 not_current_version and creates nothing (BE-20, glow/terms.py).
+TikTok = {"available", "connected", "display_name", "status", "demo"}: the fan's TikTok connection (BE-08,
+glow/tiktok.py), for now only the labelled demo one.
 
 Other endpoints: `user: dict = Depends(current_user)` (401 not_signed_in) or `Depends(require_staff)` (403 forbidden).
 The session is the `glow_session` cookie; the database keeps only its SHA-256. Logins are limited to 5 attempts per
@@ -27,7 +29,7 @@ from datetime import timedelta
 
 from fastapi import APIRouter, Depends, Request, Response
 
-from glow import auth, db, perks, terms, users
+from glow import auth, db, perks, terms, tiktok, users
 from glow.errors import ApiError
 
 MAX_BODY_BYTES = 16 * 1024   # an email, a password and a name fit many times over
@@ -268,8 +270,9 @@ def login(request: Request, response: Response, body: dict = Depends(json_object
 
 @router.get("/api/me")
 def me(user: dict = Depends(current_user)) -> dict:
-    """Who is signed in, and their badges (BE-09: [{"perk_id", "title"}], first unlocked first)."""
-    return {"user": public_user(user), "badges": perks.badges(user["id"])}
+    """Who is signed in, their badges (BE-09: [{"perk_id", "title"}], first unlocked first) and their TikTok
+    connection (BE-08, a labelled demo for now: glow/tiktok.py)."""
+    return {"user": public_user(user), "badges": perks.badges(user["id"]), "tiktok": tiktok.me_block(user["id"])}
 
 
 @router.post("/api/auth/logout", status_code=204)
