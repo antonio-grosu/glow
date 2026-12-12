@@ -2,6 +2,7 @@
 
 Every test runs on its own temporary database (tests/conftest.py) and its own temporary migrations folder.
 """
+import asyncio
 import os
 import re
 import sqlite3
@@ -73,6 +74,20 @@ def test_one_connection_per_thread_and_per_file(tmp_path, monkeypatch):
 
     monkeypatch.setenv("GLOW_DB", str(tmp_path / "second.sqlite3"))
     assert db.connect() is not first
+
+
+def test_async_code_cannot_use_the_database():
+    """Every async request runs on the event loop's thread: one shared connection would mix their transactions."""
+    async def from_async_code():
+        db.connect()
+
+    with pytest.raises(RuntimeError, match="cannot be used from async code"):
+        asyncio.run(from_async_code())
+
+    async def through_a_thread():
+        return await asyncio.to_thread(lambda: db.connect().execute("SELECT 1 AS one").fetchone())
+
+    assert asyncio.run(through_a_thread()) == {"one": 1}
 
 
 def test_transaction_saves_everything_or_nothing():

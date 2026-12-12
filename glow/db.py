@@ -5,9 +5,14 @@
 The file is runs/glow.sqlite3, or the path in the GLOW_DB environment variable (the tests use a temporary file).
 A migration is glow/migrations/NNN_<name>.sql: plain SQL, without BEGIN or COMMIT. It runs once, in one transaction
 together with its row in schema_migrations, so it is applied completely or not at all.
+
+Rule: never use the database from `async def` code. Every async request runs on the event loop's one thread, so they
+would all share one connection and one transaction. Use it from `def` endpoints (FastAPI runs them in worker threads)
+or through `await asyncio.to_thread(...)`; connect() refuses to run on the event loop.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import sqlite3
@@ -40,10 +45,22 @@ def _row_as_dict(cursor: sqlite3.Cursor, row: tuple) -> dict:
     return {column[0]: value for column, value in zip(cursor.description, row)}
 
 
+def _on_event_loop() -> bool:
+    """True in async code: an event loop is running on this thread."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
+
+
 def connect() -> sqlite3.Connection:
     """This thread's connection to the database, opened on first use: WAL mode, foreign keys on, rows as dicts.
 
     Every statement is saved on its own; statements that belong together go in `transaction()`."""
+    if _on_event_loop():
+        raise RuntimeError("glow.db cannot be used from async code: every async request would share this thread's "
+                           "connection and transaction. Use a `def` endpoint, or `await asyncio.to_thread(...)`.")
     file = path()
     if not hasattr(_local, "conns"):
         _local.conns = {}

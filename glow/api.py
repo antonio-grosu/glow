@@ -42,7 +42,7 @@ logger = logging.getLogger("glow.api")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """At startup: apply the database migrations that are missing."""
-    applied = db.migrate()
+    applied = await asyncio.to_thread(db.migrate)
     logger.info("database %s: %s", db.path(), f"applied {', '.join(applied)}" if applied else "up to date")
     yield
 
