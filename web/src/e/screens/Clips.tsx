@@ -1,38 +1,225 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useUniverse, Hud } from '../App';
 import { AGENTS, CLIPS, FESTIVAL, type Clip } from '../../shared/data';
 import { mediaUrl, posterUrl } from '../../shared/media';
-import { fmtDur, fmtViews } from '../../shared/format';
+import { count, fmtDur, fmtViews } from '../../shared/format';
 import { go } from '../../shared/router';
 import { useStore } from '../../shared/store';
+import { isBackendReady } from '../../shared/backend';
+import { errorCopy } from '../../shared/errors';
+import {
+  appendPage, BADGE, badgeOf, canRetry, fetchClip, fetchClips, isWorking, POLL_MS, retryClip, titleOf, whenOf, whereOf, whyFailed, withUpdates,
+  type ClipBadge, type ClipSummary,
+} from '../../shared/clips';
 
 type Filter = 'all' | 'posted' | 'ready' | 'raw';
 const inFilter = (c: Clip, f: Filter) => f === 'all' || (f === 'posted' ? c.status === 'posted' || c.status === 'choir' : f === 'ready' ? c.status === 'ready' : c.status === 'raw' || c.status === 'processing');
 
-/** My clips: the fan's clips are moons around the planet where they were filmed. */
+type BadgeFilter = 'all' | ClipBadge;
+const BADGE_FILTERS: [BadgeFilter, string][] = [['all', 'Toate'], ['working', BADGE.working], ['ready', BADGE.ready], ['failed', BADGE.failed]];
+const inBadge = (clip: ClipSummary, filter: BadgeFilter) => filter === 'all' || badgeOf(clip) === filter;
+
+type List =
+  | { kind: 'loading' }
+  | { kind: 'simulated' }
+  | { kind: 'error'; message: string }
+  | { kind: 'ready'; clips: ClipSummary[]; next: string | null };
+
+/** My clips: the fan's real clips from the API; the placeholder clips, labelled "simulat", when the backend is unreachable. */
 export function Clips() {
+  const demo = useStore((s) => s.demo);
+  const [list, setList] = useState<List>({ kind: 'loading' });
+  const [more, setMore] = useState<'idle' | 'loading' | string>('idle');
+  const [stale, setStale] = useState(false);
+
+  const load = useCallback(async () => {
+    setList({ kind: 'loading' });
+    if (demo) return setList({ kind: 'simulated' });
+    try {
+      const page = await fetchClips();
+      setList({ kind: 'ready', clips: page.clips, next: page.next });
+    } catch (error) {
+      setList((await isBackendReady()) ? { kind: 'error', message: errorCopy(error) } : { kind: 'simulated' });
+    }
+  }, [demo]);
+  useEffect(() => { void load(); }, [load]);
+
+  const working = list.kind === 'ready' ? list.clips.filter(isWorking).map((clip) => clip.id).join(',') : '';
+  useEffect(() => {
+    if (!working) return;
+    const id = window.setInterval(() => {
+      Promise.all(working.split(',').map(fetchClip)).then(
+        (fresh) => { setStale(false); setList((l) => (l.kind === 'ready' ? { ...l, clips: withUpdates(l.clips, fresh) } : l)); },
+        () => setStale(true),
+      );
+    }, POLL_MS);
+    return () => window.clearInterval(id);
+  }, [working]);
+
+  const loadMore = async () => {
+    if (list.kind !== 'ready' || !list.next) return;
+    setMore('loading');
+    try {
+      const page = await fetchClips(list.next);
+      setList((l) => (l.kind === 'ready' ? { kind: 'ready', clips: appendPage(l.clips, page.clips), next: page.next } : l));
+      setMore('idle');
+    } catch (error) {
+      setMore(errorCopy(error));
+    }
+  };
+
+  const queued = (id: string) => setList((l) => (l.kind === 'ready'
+    ? { ...l, clips: l.clips.map((clip) => (clip.id === id ? { ...clip, status: 'queued', ok: null, error: null } : clip)) } : l));
+
+  if (list.kind === 'simulated') return <PlaceholderClips />;
+  return (
+    <div className="clips">
+      <div className="orbit-note">
+        <span className="kicker">Orbita ta</span>
+        <h1 className="title-l">{list.kind === 'ready' ? `${count(list.clips.length, 'clip', 'clipuri')} pe orbită` : 'Clipurile tale'}</h1>
+        <p>Fiecare clip trimis la GLOW: în lucru, gata de salvat sau de trimis din nou.</p>
+      </div>
+      <Hud title="Clipurile tale" code="BP-27 · 43,95°N 28,64°E" className="clips-panel">
+        {list.kind === 'loading' && <p className="clips-state" role="status">Se încarcă clipurile…</p>}
+        {list.kind === 'error' && (
+          <div className="clips-state" role="alert">
+            <p>Nu am putut încărca clipurile. {list.message}</p>
+            <button className="btn-o" onClick={() => void load()}>Încearcă din nou</button>
+          </div>
+        )}
+        {list.kind === 'ready' && <ClipList clips={list.clips} hasMore={list.next !== null} more={more} stale={stale} onMore={loadMore} onQueued={queued} />}
+      </Hud>
+      <AgentsLegend />
+    </div>
+  );
+}
+
+function ClipList({ clips, hasMore, more, stale, onMore, onQueued }: { clips: ClipSummary[]; hasMore: boolean; more: string; stale: boolean; onMore: () => void; onQueued: (id: string) => void }) {
+  const [filter, setFilter] = useState<BadgeFilter>('all');
+  return (
+    <>
+      <SimulatedKpis />
+      <div className="filters">
+        {BADGE_FILTERS.map(([k, l]) => (
+          <button key={k} className={filter === k ? 'on' : ''} aria-pressed={filter === k} onClick={() => setFilter(k)}>{l}<i>{clips.filter((clip) => inBadge(clip, k)).length}</i></button>
+        ))}
+      </div>
+      {stale && <p className="clips-note" role="status">Nu am putut actualiza clipurile în lucru · reîncerc</p>}
+      <div className="cards">
+        <button className="card new" onClick={() => go('/upload')}>
+          <span className="plus">+</span><b>Clip nou</b><span>{clips.length ? 'Lansează-l pe orbită' : 'Niciun clip încă'}</span>
+        </button>
+        {clips.filter((clip) => inBadge(clip, filter)).map((clip, i) => <ClipCard key={clip.id} clip={clip} i={i} onQueued={onQueued} />)}
+      </div>
+      {hasMore && (
+        <div className="clips-more">
+          <button className="btn-o" disabled={more === 'loading'} onClick={onMore}>{more === 'loading' ? 'Se încarcă…' : 'Mai multe'}</button>
+          {more !== 'idle' && more !== 'loading' && <span role="alert">{more}</span>}
+        </div>
+      )}
+    </>
+  );
+}
+
+const BADGE_CLASS: Record<ClipBadge, string> = { working: 's-proc', ready: 's-ready', failed: 's-fail' };
+
+function ClipCard({ clip, i, onQueued }: { clip: ClipSummary; i: number; onQueued: (id: string) => void }) {
+  const v = useRef<HTMLVideoElement>(null);
+  const [hover, setHover] = useState(false);
+  const [retry, setRetry] = useState<'idle' | 'sending' | string>('idle');
+  const [posterBroken, setPosterBroken] = useState(false);
+  const badge = badgeOf(clip);
+  const title = titleOf(clip);
+  useEffect(() => { const el = v.current; if (!el) return; if (hover) { el.currentTime = 0; void el.play().catch(() => {}); } else el.pause(); }, [hover]);
+  const sendAgain = async () => {
+    setRetry('sending');
+    try {
+      await retryClip(clip.id);
+      onQueued(clip.id);
+      setRetry('idle');
+    } catch (error) {
+      setRetry(errorCopy(error));
+    }
+  };
+  const body = (
+    <>
+      {clip.poster_url && !posterBroken ? <img src={clip.poster_url} alt={`Cadru din ${title}`} onError={() => setPosterBroken(true)} /> : <span className="card-blank" />}
+      {badge !== 'failed' && <video ref={v} src={clip.after_url ?? clip.before_url} muted playsInline loop preload="none" />}
+      <span className={`st ${BADGE_CLASS[badge]}`}>{BADGE[badge]}</span>
+      <div className="ci">
+        <b>{title}</b>
+        <span>{whenOf(clip)} · {clip.duration_s != null ? fmtDur(clip.duration_s) : whereOf(clip)}</span>
+        {badge === 'working' && <span className="pr"><i />GLOW lucrează</span>}
+        {badge === 'failed' && <span className="why">{whyFailed(clip)}</span>}
+      </div>
+    </>
+  );
+  if (badge === 'failed') {
+    return (
+      <div className="card failed" style={{ animationDelay: `${0.08 + i * 0.05}s` }}>
+        {body}
+        {canRetry(clip) && (
+          <div className="card-actions">
+            <button className="btn-o" disabled={retry === 'sending'} onClick={() => void sendAgain()}>{retry === 'sending' ? 'Se trimite…' : 'Încearcă din nou'}</button>
+            {retry !== 'idle' && retry !== 'sending' && <span role="alert">{retry}</span>}
+          </div>
+        )}
+      </div>
+    );
+  }
+  return (
+    <button className={`card ${hover ? 'hover' : ''}`} style={{ animationDelay: `${0.08 + i * 0.05}s` }} onClick={() => go(`/${badge === 'ready' ? 'result' : 'studio'}/${clip.id}`)}
+      onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
+      {body}
+    </button>
+  );
+}
+
+/** The totals stay placeholder numbers, labelled "simulat", until the post stats exist (FE-05). */
+function SimulatedKpis() {
+  const views = CLIPS.filter((c) => c.status === 'posted').reduce((s, c) => s + (c.views ?? 0), 0);
+  return (
+    <div className="kpis">
+      <div><b>{fmtViews(views)}</b><span>vizualizări <em>simulat</em></span></div>
+      <div><b>71%</b><span>văzute complet <em>simulat</em></span></div>
+      <div><b>1</b><span>clip în CHOIR</span></div>
+    </div>
+  );
+}
+
+function AgentsLegend() {
+  const [tick, setTick] = useState(0);
+  useEffect(() => { const id = setInterval(() => setTick((t) => t + 1), 3000); return () => clearInterval(id); }, []);
+  return (
+    <Hud title="Sonde active" code="8 / 8" className="probes-legend">
+      <ul>
+        {AGENTS.filter((a) => a.id !== 'glow').map((a, i) => (
+          <li key={a.id} style={{ ['--c' as string]: a.color }}><i /><b>{a.name}</b><span key={tick}>{a.ambient[(tick + i) % a.ambient.length]}</span></li>
+        ))}
+      </ul>
+    </Hud>
+  );
+}
+
+/** The placeholder clips, for the demo and when the backend cannot be reached: the moons around the planet. */
+function PlaceholderClips() {
   const uni = useUniverse();
   const festival = useStore((s) => s.festival);
   const [filter, setFilter] = useState<Filter>('all');
   const [tick, setTick] = useState(0);
   useEffect(() => { const id = setInterval(() => setTick((t) => t + 1), 3000); return () => clearInterval(id); }, []);
-  const views = CLIPS.filter((c) => c.status === 'posted').reduce((s, c) => s + (c.views ?? 0), 0);
   const f = FESTIVAL[festival];
 
   return (
     <div className="clips">
       <div className="orbit-note">
-        <span className="kicker">Orbita ta · {f.family === 'NIBIRU' ? 'NIBIRU' : 'Beach, Please!'} · Noaptea 4</span>
+        <span className="kicker">Orbita ta · {f.family === 'NIBIRU' ? 'NIBIRU' : 'Beach, Please!'} · Noaptea 4 · simulat</span>
         <h1 className="title-l">6 clipuri pe orbită</h1>
         <p>Fiecare lună e un clip filmat de tine aici. Verde: postat. Galben: gata. Alb: așteaptă GLOW.</p>
       </div>
 
-      <Hud title="Clipurile tale" code="BP-27 · 43,95°N 28,64°E" className="clips-panel">
-        <div className="kpis">
-          <div><b>{fmtViews(views)}</b><span>vizualizări <em>simulat</em></span></div>
-          <div><b>71%</b><span>văzute complet <em>simulat</em></span></div>
-          <div><b>1</b><span>clip în CHOIR</span></div>
-        </div>
+      <Hud title="Clipurile tale" code="SIMULAT" className="clips-panel">
+        <SimulatedKpis />
         <div className="filters">
           {([['all', 'Toate'], ['posted', 'Postate'], ['ready', 'Gata'], ['raw', 'Brute']] as [Filter, string][]).map(([k, l]) => (
             <button key={k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>{l}<i>{CLIPS.filter((c) => inFilter(c, k)).length}</i></button>
@@ -46,13 +233,7 @@ export function Clips() {
         </div>
       </Hud>
 
-      <Hud title="Sonde active" code="8 / 8" className="probes-legend">
-        <ul>
-          {AGENTS.filter((a) => a.id !== 'glow').map((a, i) => (
-            <li key={a.id} style={{ ['--c' as string]: a.color }}><i /><b>{a.name}</b><span key={tick}>{a.ambient[(tick + i) % a.ambient.length]}</span></li>
-          ))}
-        </ul>
-      </Hud>
+      <AgentsLegend />
     </div>
   );
 }
