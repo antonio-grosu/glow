@@ -35,6 +35,16 @@ def db(temp_database):
     return database.connect()
 
 
+def sign_up_fan(client, email: str = "ana.popescu@gmail.com") -> dict:
+    """Sign a new fan up on this client, the current terms accepted; the client keeps the session. Returns the User."""
+    from glow import terms
+
+    r = client.post("/api/auth/signup", json={"email": email, "password": "Costinesti-2026 drop",
+                                              "terms_version": terms.current().version})
+    assert r.status_code == 201, r.text
+    return r.json()["user"]
+
+
 @pytest.fixture
 def demo_edl() -> dict:
     """A fresh copy of the hand-written demo EDL (tests may change it)."""

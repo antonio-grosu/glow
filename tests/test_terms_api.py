@@ -230,15 +230,16 @@ def test_staff_are_not_asked_to_accept(client, publish, runs_dir):
     assert code(upload(client, "clip.txt")) == (400, "bad_type")
 
 
-def test_uploads_without_a_valid_session_are_not_guarded(client, publish, runs_dir):
+def test_uploads_without_a_valid_session_are_401(client, publish, runs_dir):
+    """Uploads have owners (BE-04): without a valid session nothing is read, whatever the terms say."""
     signup(client)
-    publish(NEW)                                                        # this fan would now be refused
     token = client.cookies.get("glow_session")
     client.post("/api/auth/logout")
-    assert code(upload(client, "clip.txt")) == (400, "bad_type")      # no cookie
+    assert code(upload(client, "clip.mp4")) == (401, "not_signed_in")  # no cookie
     for cookie in ("made-up-token", token):                             # unknown, and signed out
         client.cookies.set("glow_session", cookie)
-        assert code(upload(client, "clip.txt")) == (400, "bad_type")
+        assert code(upload(client, "clip.mp4")) == (401, "not_signed_in")
+    assert runs_dir == [] and not api.RUNS_DIR.exists()
 
 
 # --- has_usage_clause ----------------------------------------------------------------------------------------------

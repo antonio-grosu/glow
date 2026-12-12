@@ -4,7 +4,6 @@ has a ready reference recording, or refuses the upload before storing it (glow/f
 The resolver's rules are tested on made-up events. The API tests give the SIMULATED test event a ready reference
 (a copy of footage/metadata.json pointing at a small file), so they run without the test footage.
 """
-import importlib.util
 import json
 import logging
 import re
@@ -15,11 +14,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from glow import api, festivals, media, orchestrator
+from glow import api, clips, festivals, media, orchestrator
 from glow.agents import pow as POW
 from glow.errors import ApiError
 from glow.festivals import Event
-from tests.conftest import ROOT, needs_footage
+from tests.conftest import ROOT, needs_footage, sign_up_fan
 
 BP = festivals.get("beachplease")
 NOW = datetime(2026, 12, 12, 12, 0, tzinfo=timezone.utc)
@@ -205,22 +204,15 @@ def test_the_simulated_events_reference_is_ready_only_when_its_file_is_there(ref
 # --------------------------------------------------------------- POST /api/runs and GET /api/festivals
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    """The API with its uploads in this test's folder; queued runs are recorded in client.queued, not processed."""
+    """The API with its uploads in this test's folder and a signed-in fan; the ids of queued clips are recorded in
+    client.queued, not processed."""
     monkeypatch.setattr(api, "RUNS_DIR", tmp_path / "web")
-    monkeypatch.setattr(api, "runs", {})
     queued = []
-    monkeypatch.setattr(api.worker, "submit", lambda fn, run: queued.append(run))
-    # Once the terms guard is merged (glow/terms_api.py), POST /api/runs needs a fan who accepted the terms. These
-    # tests are about the event, so the guard is switched off here; before that merge there is nothing to switch off.
-    guard = None
-    if importlib.util.find_spec("glow.terms_api"):
-        from glow import terms_api
-        guard = terms_api.require_terms
-        api.app.dependency_overrides[guard] = lambda: None
+    monkeypatch.setattr(api, "queue", queued.append)
     with TestClient(api.app) as c:
+        sign_up_fan(c)
         c.queued = queued
         yield c
-    api.app.dependency_overrides.pop(guard, None)
 
 
 def make_clip(path: Path, creation_time: str | None = None) -> bytes:
@@ -294,10 +286,11 @@ def test_upload_with_the_fans_time(client, reference, clip):
                     "event": {"id": "beachplease-2026-n4-main", "name": "Beach, Please! 2026 (test mini-event)",
                               "stage": "Main Stage", "night": "Noaptea 4"},
                     "candidates": 1, "recorded_at": "2026-07-09T21:41:00Z", "recorded_at_source": "fan"}
-    [run] = client.queued
-    assert run.id == body["id"] and run.clip.read_bytes() == clip
-    assert run.context == {k: v for k, v in body.items() if k != "id"}
-    assert run.event_step == {"step": "event", "state": "done", "line": EVENT_LINE}
+    [clip_id] = client.queued
+    row = clips.get(clip_id)
+    assert clip_id == body["id"] and (Path(row["run_dir"]) / "upload" / "clip.mp4").read_bytes() == clip
+    assert row["context"] == {k: v for k, v in body.items() if k != "id"}
+    assert row["events"] == [{"step": "event", "state": "done", "line": EVENT_LINE}]
 
 
 def test_upload_without_a_time_uses_the_files_own(client, reference, tmp_path):
@@ -364,10 +357,11 @@ def test_process_reports_the_event_first_and_passes_the_context(client, referenc
     calls = []
     monkeypatch.setattr(orchestrator, "run", fake_orchestrator(calls))
     body = upload(client, clip, festival="beachplease", recorded_at=FAN_01_TIME).json()
-    [run] = client.queued
-    api.process(run)
-    assert run.events[0] == {"step": "event", "state": "done", "line": EVENT_LINE}
-    assert run.events[1] == {"step": "sync", "state": "started"}
+    [clip_id] = client.queued
+    api.process(clip_id)
+    events = clips.get(clip_id)["events"]
+    assert events[0] == {"step": "event", "state": "done", "line": EVENT_LINE}
+    assert events[1] == {"step": "sync", "state": "started"}
     assert calls[0]["context"] == {k: v for k, v in body.items() if k != "id"}
 
 
@@ -412,21 +406,23 @@ def test_fan_01_through_the_api_gives_todays_edit_and_passes_every_check(client,
     r = client.post("/api/runs", params={"name": "fan_01.mp4", "festival": "beachplease"}, content=fan_01.read_bytes())
     assert r.status_code == 201
     assert r.json()["event"]["id"] == "beachplease-2026-n4-main"
-    [run] = client.queued
-    api.process(run)
-    finished = run.events[-1]
-    assert run.events[0] == {"step": "event", "state": "done", "line": EVENT_LINE}
+    [clip_id] = client.queued
+    api.process(clip_id)
+    row = clips.get(clip_id)
+    run_dir = Path(row["run_dir"])
+    finished = row["events"][-1]
+    assert row["events"][0] == {"step": "event", "state": "done", "line": EVENT_LINE}
     assert (finished["state"], finished["ok"], finished["failed_checks"], finished["problems"]) == ("finished", True, [], [])
 
     today = orchestrator.run(fan_01, run_dir=tmp_path / "today", render=False, log=lambda *a: None)
-    ours = json.loads((run.dir / "edit.edl.json").read_text())
+    ours = json.loads((run_dir / "edit.edl.json").read_text())
     theirs = json.loads((ROOT / today["edl"]).read_text())
     for key in ("output", "segments", "overlays", "metrics"):
         assert ours[key] == theirs[key], key
     assert ours["sources"]["fan:fan_01.mp4"]["master_offset_s"] == theirs["sources"]["fan:fan_01.mp4"]["master_offset_s"]
 
-    glow = json.loads((run.dir / "glow.json").read_text())
-    assert {k: glow[k] for k in ("festival", "event", "candidates", "recorded_at", "recorded_at_source")} == run.context
+    glow = json.loads((run_dir / "glow.json").read_text())
+    assert {k: glow[k] for k in ("festival", "event", "candidates", "recorded_at", "recorded_at_source")} == row["context"]
 
 
 @needs_footage
@@ -436,4 +432,4 @@ def test_a_matching_time_names_the_event_with_the_real_reference(client):
                     content=fan_01.read_bytes())
     assert r.status_code == 201
     assert (r.json()["event"]["night"], r.json()["recorded_at_source"]) == ("Noaptea 4", "fan")
-    assert client.queued[0].event_step["line"] == EVENT_LINE
+    assert clips.get(client.queued[0])["events"][0]["line"] == EVENT_LINE
