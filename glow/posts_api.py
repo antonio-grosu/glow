@@ -38,7 +38,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Response
 
-from glow import auth, auth_api, clips, db, festivals, posts, stats
+from glow import  auth, auth_api, clips, db, festivals, perks, posts, stats
 from glow.errors import ApiError
 
 router = APIRouter()
@@ -133,6 +133,7 @@ def link_post(clip_id: str, user: dict = Depends(auth_api.current_user),
         raise
     logger.info("post %s (TikTok video %s) linked to clip %s by %s", row["id"], video.video_id, clip_id, user["id"])
     stats.refresh_post(row["id"])   # BE-07: the first stats snapshot right away (US-05 AC5); never raises
+    perks.hook(user["id"], "link")  # BE-09: first_post (and views) perks; never raises
     return public_post(row)
 
 
