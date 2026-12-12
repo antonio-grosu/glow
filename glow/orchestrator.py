@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def run(fan_clip: str | Path, run_dir: str | Path | None = None, render: bool = True, backup: bool = False,
-        log=print, on_step=lambda event: None) -> dict:
+        log=print, on_step=lambda event: None, context: dict | None = None) -> dict:
     """Process one fan clip end to end. Writes everything into run_dir (default runs/<clip>_<time>/) and returns a
     report: one line per agent, the EDL problems (if any), the checks, the timings.
 
@@ -35,7 +35,9 @@ def run(fan_clip: str | Path, run_dir: str | Path | None = None, render: bool = 
     run_dir = Path(run_dir) if run_dir else ROOT / "runs" / f"{clip.stem}_{datetime.now():%Y%m%d-%H%M%S}"
     run_dir.mkdir(parents=True, exist_ok=True)
     seconds: dict[str, float] = {}
-    report: dict = {"clip": show_path(clip), "run_dir": show_path(run_dir), "lines": [], "seconds": seconds}
+    # context: what the API knows of the clip (festival, event, recorded_at and its source, candidates), for glow.json
+    report: dict = {"clip": show_path(clip), "run_dir": show_path(run_dir), **(context or {}), "lines": [],
+                    "seconds": seconds}
 
     def step(name: str, fn, summary=None):
         on_step({"step": name, "state": "started"})
