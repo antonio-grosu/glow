@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findMockClip } from '../../shared/mocks/clips';
 import type { Post } from '../../shared/posts';
@@ -22,7 +22,7 @@ describe('PostStats', () => {
     expect(screen.getAllByText('simulat').length).toBe(5);
     expect(screen.getByRole('img', { name: /Vizualizările în timp, din 12 măsurători/ })).toBeTruthy();
     expect(screen.getByText('actualizat chiar acum')).toBeTruthy();
-    expect(onLatest).toHaveBeenLastCalledWith(expect.objectContaining({ source: 'simulated' }));
+    await waitFor(() => expect(onLatest).toHaveBeenLastCalledWith(expect.objectContaining({ source: 'simulated' })));
   });
 
   it('labels TikTok numbers TikTok, with no simulat', async () => {

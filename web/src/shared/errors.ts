@@ -31,6 +31,10 @@ const COPY: Record<string, string> = {
   already_linked: 'Video-ul e deja legat de un clip.',
   tiktok_unreachable: 'TikTok nu răspunde, încearcă din nou.',
   clip_not_finished: 'Clipul nu e gata încă.',
+  bad_status: 'Filtrul de stare nu e valid.',
+  bad_review_status: 'Alege aprobat sau respins.',
+  bad_note: 'Nota trebuie să fie text.',
+  note_too_long: 'Nota poate avea cel mult 500 de caractere.',
   group_full: 'Crew-ul e plin (8/8).',
   bad_name: 'Numele crew-ului are între 1 și 40 de caractere.',
 };

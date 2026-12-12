@@ -28,7 +28,7 @@ describe('PostLink', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Dezleagă' }));
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Da, dezleagă' })); });
     expect(await screen.findByLabelText('Ai postat clipul? Lipește linkul', {}, { timeout: 3000 })).toBeTruthy();
-    expect(onPost.mock.calls.map(([post]) => post?.url ?? null)).toEqual([null, VIDEO, null]);
+    await waitFor(() => expect(onPost.mock.calls.map(([post]) => post?.url ?? null)).toEqual([null, VIDEO, null]));
   });
 
   it('refuses a text without a TikTok video link and sends nothing', async () => {
