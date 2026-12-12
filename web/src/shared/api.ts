@@ -3,7 +3,7 @@
  * remembers the route and sends the user to sign in. With VITE_API_MOCKS=1 the mocks answer first (shared/mocks).
  */
 import { answerFromMocks } from './mocks';
-import { go, parse } from './router';
+import { go, isPublic, parse } from './router';
 import { setState } from './store';
 
 export const RETURN_ROUTE_KEY = 'glow.returnTo';
@@ -22,8 +22,9 @@ export async function failure(response: Response, url: string): Promise<ApiError
   return new ApiError(response.status, typeof code === 'string' ? code : null, message, extra);
 }
 
+/** A 401 on a signed-out route (sign-in, a reset link) stays there: that route is never remembered, so neither is a token. */
 function sendToSignIn() {
-  if (parse(location.hash).name === 'login') return;
+  if (isPublic(parse(location.hash))) return;
   sessionStorage.setItem(RETURN_ROUTE_KEY, location.hash);
   setState({ user: null });
   go('/login');

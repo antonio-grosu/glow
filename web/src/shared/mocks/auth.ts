@@ -65,9 +65,45 @@ function me(): MockAnswer {
   return found ? { body: { user: found.user, badges: mockBadges() } } : error(401, 'not_signed_in', 'sign in first');
 }
 
+/**
+ * Password reset (BE-21). Asking for a link always answers 202 {sent: true}, account or not; nothing is sent. Reset
+ * links to open with VITE_API_MOCKS=1: #/reset/fan (fan@glow.ro) and #/reset/staff (staff@glow.ro) work once per page
+ * load, then answer like a used link; #/reset/expired (or any other token) answers 410 reset_link_expired. A weak
+ * password answers 400 weak_password before the link is checked, so the link stays usable, as on the server.
+ */
+const RESET_TOKENS: Record<string, string> = { fan: 'fan@glow.ro', staff: 'staff@glow.ro' };
+const usedTokens = new Set<string>();
+const SEEDED = accounts.map((a) => ({ ...a, user: { ...a.user } }));
+
+/** Back to the seeded accounts, no failed sign-ins, no used links and no session: for tests' beforeEach. */
+export function resetMockState() {
+  accounts.splice(0, accounts.length, ...SEEDED.map((a) => ({ ...a, user: { ...a.user } })));
+  failures.clear();
+  usedTokens.clear();
+  sessionStorage.removeItem(SESSION_KEY);
+}
+
+function requestReset(body: unknown): MockAnswer {
+  return emailOk(field(body, 'email').trim().toLowerCase()) ? { status: 202, body: { sent: true } } : error(400, 'invalid_email', 'this is not an email address');
+}
+
+function confirmReset(body: unknown): MockAnswer {
+  const password = field(body, 'password');
+  const reason = weakness(password);
+  if (reason) return error(400, 'weak_password', `weak password: ${reason}`, { reason });
+  const token = field(body, 'token');
+  const found = !usedTokens.has(token) && accounts.find((a) => a.email === RESET_TOKENS[token]);
+  if (!found) return error(410, 'reset_link_expired', 'this link has expired or was already used: ask for a new one');
+  usedTokens.add(token);
+  found.password = password;
+  return signedIn(found.user);
+}
+
 export const authMocks: MockRoute[] = [
   { method: 'POST', path: '/api/auth/signup', answer: ({ body }) => signup(body) },
   { method: 'POST', path: '/api/auth/login', answer: ({ body }) => login(body) },
   { method: 'GET', path: '/api/me', answer: () => me() },
   { method: 'POST', path: '/api/auth/logout', answer: () => { sessionStorage.removeItem(SESSION_KEY); return { status: 204 }; } },
+  { method: 'POST', path: '/api/auth/password-reset', answer: ({ body }) => requestReset(body) },
+  { method: 'POST', path: '/api/auth/password-reset/confirm', answer: ({ body }) => confirmReset(body) },
 ];

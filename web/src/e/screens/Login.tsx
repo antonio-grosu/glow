@@ -5,8 +5,10 @@ import { AGENTS, FESTIVAL, type FestivalId } from '../../shared/data';
 import { ApiError } from '../../shared/api';
 import { enterDemo, looksLikeEmail, MAX_DISPLAY_NAME_CHARS, minutesToWait, passwordRules, signIn, signUp, type User } from '../../shared/auth';
 import { errorCopy } from '../../shared/errors';
+import { ForgotPassword } from './ForgotPassword';
+import { takeEmailForSignIn } from '../../shared/passwordReset';
 
-type Mode = 'signin' | 'signup';
+type Mode = 'signin' | 'signup' | 'forgot';
 type Problem = { text: string; offerSignIn: boolean };
 
 function useSecondsLeft(until: number | null): number {
@@ -77,7 +79,7 @@ function DemoEntry({ onEnter }: { onEnter: () => void }) {
 
 function AccountForm({ leaving, onSignedIn }: { leaving: boolean; onSignedIn: (user: User) => void }) {
   const [mode, setMode] = useState<Mode>('signin');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(takeEmailForSignIn);
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -113,6 +115,8 @@ function AccountForm({ leaving, onSignedIn }: { leaving: boolean; onSignedIn: (u
     }
   };
 
+  if (mode === 'forgot') return <ForgotPassword initialEmail={email} onBack={(typed) => { setEmail(typed); switchTo('signin'); setTimeout(() => emailInput.current?.focus()); }} />;
+
   return (
     <form className="login-form" onSubmit={submit} noValidate>
       <div className="skin login-modes" role="tablist" aria-label="Cont">
@@ -128,6 +132,7 @@ function AccountForm({ leaving, onSignedIn }: { leaving: boolean; onSignedIn: (u
         <input id="login-password" name="password" type={showPassword ? 'text' : 'password'} autoComplete={signup ? 'new-password' : 'current-password'} value={password} onChange={(e) => edit(() => setPassword(e.target.value))} />
         <button type="button" className="pw-toggle" aria-pressed={showPassword} aria-controls="login-password" onClick={() => setShowPassword((s) => !s)}>{showPassword ? 'Ascunde' : 'Arată'}</button>
       </div>
+      {!signup && <button type="button" className="lnk reset-forgot" onClick={() => switchTo('forgot')}>Am uitat parola</button>}
       {signup && (
         <>
           <ul className="pw-rules" aria-live="polite">

@@ -14,6 +14,7 @@ const COPY: Record<string, string> = {
   'weak_password.too_long': 'Parola poate avea cel mult 128 de caractere.',
   'weak_password.too_common': 'Parola asta e printre cele mai folosite. Alege alta.',
   weak_password: 'Parola nu e destul de sigură.',
+  reset_link_expired: 'Linkul a expirat · cere altul',
   email_taken: 'Există deja un cont cu acest email.',
   bad_credentials: 'Email sau parolă greșită.',
   too_many_attempts: 'Prea multe încercări.',
