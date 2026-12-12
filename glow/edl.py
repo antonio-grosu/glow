@@ -45,6 +45,8 @@ class Source(_Strict):
     path: str = Field(description="file path, relative to the repo root")
     kind: Literal["fan", "official"] = Field(description="fan phone clip, or an official festival camera (never CCTV)")
     master_offset_s: float = Field(description="where t=0 of this file sits on the concert's master timeline, in seconds")
+    sync_status: Literal["ok", "unsure", "not_found"] | None = Field(
+        None, description="SYNC's verdict on master_offset_s for fan clips; empty when the offset is known (metadata, set by hand)")
 
 
 class AudioPlan(_Strict):
@@ -234,6 +236,15 @@ def validate(data: dict | EDL, check_files: bool = True, root: Path = ROOT) -> l
                 rec = f"0-{fan_len:.2f} s" if fan_len is not None else "from 0 s"
                 problems.append(f"segment {i}: the fan was not recording at that moment of the concert (it needs fan audio "
                                 f"{a:.2f}-{a + length:.2f} s, the recording is {rec}); GLOW never invents sound")
+
+    # another camera next to the fan's sound only makes sense if SYNC is sure where both sit on the concert timeline
+    unsure = {k for k, src in edl.sources.items() if src.sync_status in ("unsure", "not_found")}
+    cutaways = [i for i, s in enumerate(edl.segments, 1) if s.source in edl.sources and s.source != edl.audio.source]
+    if cutaways and (edl.audio.source in unsure or any(edl.segments[i - 1].source in unsure for i in cutaways)):
+        which = sorted({edl.audio.source} & unsure | {edl.segments[i - 1].source for i in cutaways} & unsure)
+        problems.append(f"segments {', '.join(map(str, cutaways))} show another camera, but SYNC is not sure where "
+                        f"{', '.join(which)} sits in the concert: the picture could show another moment than the sound. "
+                        "Use only the fan's own footage for this clip")
 
     m = compute_metrics(edl)
     if m["duration_s"] > out.max_duration_s + 1e-9:

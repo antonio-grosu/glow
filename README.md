@@ -28,9 +28,10 @@ You only install Docker.
      ```
    - Mac: ask a teammate for the `footage/` videos and copy them into `footage/fans/` and `footage/official/`.
      `footage/metadata.json` and `footage/ground_truth.json` are already in git.
-5. **Run the tests** (about 40 s):
+5. **Run the tests** (about 2 minutes; the first run also builds the test cases):
    ```bash
-   docker compose run --rm glow pytest
+   docker compose run --rm glow pytest            # everything except the slow tests
+   docker compose run --rm glow pytest -m slow    # SYNC on a 1-hour reference (about 1 minute)
    ```
 6. **Render the demo edit and check it:**
    ```bash
@@ -38,7 +39,13 @@ You only install Docker.
    docker compose run --rm glow python -m glow.verify demo/fan_01.edl.json runs/<folder it printed>/final.mp4
    ```
    The clip, `contact_sheet.jpg` (a frame from every cut) and the reports land in `runs/` on your laptop.
-7. **Start the API:** `docker compose up`, then open http://127.0.0.1:8000/health. Stop it with Ctrl+C.
+7. **SYNC: find where a fan clip sits in the concert:**
+   ```bash
+   docker compose run --rm glow python -m glow.agents.sync footage/fans/fan_03.mp4
+   docker compose run --rm glow python scripts/sync_demo_edl.py   # the demo edit with SYNC's offset, rendered and checked
+   ```
+   `sync.png` shows how it decided.
+8. **Start the API:** `docker compose up`, then open http://127.0.0.1:8000/health. Stop it with Ctrl+C.
 
 ### Good to know
 
