@@ -3,6 +3,8 @@ import { ApiError } from '../../shared/api';
 import { fetchClip } from '../../shared/clips';
 import { codeCopy, errorCopy } from '../../shared/errors';
 import { linkPost, tiktokLinkIn, unlinkPost, type Post } from '../../shared/posts';
+import { useStore } from '../../shared/store';
+import { verification } from '../../shared/tiktok';
 
 type Linked = { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; post: Post | null; poster: string | null };
 type Sending = { kind: 'idle' } | { kind: 'sending' } | { kind: 'failed'; message: string; retry: boolean };
@@ -79,7 +81,7 @@ function LinkedPost({ clipId, post, poster, onUnlinked }: { clipId: string; post
       <div className="post-info">
         <b>{post.author_name ? `@${post.author_name}` : 'Postarea ta TikTok'}</b>
         {post.title && <span className="post-title">{post.title}</span>}
-        {!post.verified && <em className="post-tag">neverificat</em>}
+        <PostVerification post={post} />
         <a className="lnk" href={post.url} target="_blank" rel="noopener noreferrer">Deschide pe TikTok</a>
         {unlinking === 'idle' && <button className="lnk" onClick={() => setUnlinking('confirm')}>Dezleagă</button>}
         {unlinking !== 'idle' && (
@@ -92,5 +94,16 @@ function LinkedPost({ clipId, post, poster, onUnlinked }: { clipId: string; post
         )}
       </div>
     </div>
+  );
+}
+
+function PostVerification({ post }: { post: Post }) {
+  const connection = useStore((s) => s.user?.tiktok ?? null);
+  const [tag, ...why] = verification(post, connection).split(' · ');
+  return (
+    <span className="post-verification">
+      <em className={`post-tag ${post.verified ? 'ok' : ''}`}>{tag}</em>
+      {why.length > 0 && <small>{why.join(' · ')}</small>}
+    </span>
   );
 }

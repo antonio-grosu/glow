@@ -2,13 +2,14 @@
  * Accounts (BE-02): sign up, sign in, the session restored on load, sign out, and where each role may go. When the
  * backend cannot be reached, sign-in is a local demo labelled "mod demo · simulat" and no real account is involved.
  */
+import type { TikTokConnection } from './tiktok';
 import type { Badge } from './perks';
 import { ApiError, apiFetch, getJson, RETURN_ROUTE_KEY } from './api';
 import { USER } from './data';
 import { parse, type Route } from './router';
 import { setState } from './store';
 
-export interface User { id: string; role: 'fan' | 'staff'; display_name: string | null; email_masked: string; badges?: Badge[] }
+export interface User { id: string; role: 'fan' | 'staff'; display_name: string | null; email_masked: string; badges?: Badge[]; tiktok?: TikTokConnection }
 
 export const MIN_PASSWORD_CHARS = 8;
 export const MAX_PASSWORD_CHARS = 128;
@@ -32,8 +33,8 @@ export async function signUp(email: string, password: string, displayName: strin
 
 export async function restoreSession(): Promise<void> {
   try {
-    const { user, badges } = await getJson<{ user: User; badges?: Badge[] }>('/api/me');
-    setState({ user: badges ? { ...user, badges } : user, authChecked: true, demo: false });
+    const { user, badges, tiktok } = await getJson<{ user: User; badges?: Badge[]; tiktok?: TikTokConnection }>('/api/me');
+    setState({ user: { ...user, ...(badges && { badges }), ...(tiktok && { tiktok }) }, authChecked: true, demo: false });
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) return setState({ user: null, authChecked: true, demo: false });
     setState({ user: sessionStorage.getItem(DEMO_KEY) === '1' ? DEMO_USER : null, authChecked: true, demo: true });
