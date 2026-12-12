@@ -126,22 +126,40 @@ def pending(folder: Path | str | None = None) -> list[str]:
     return [file.name for number, file in migration_files(folder) if number not in done]
 
 
+def _check_references(conn: sqlite3.Connection, file: Path) -> None:
+    """Refuse a migration that leaves a row pointing at a row that does not exist."""
+    broken = conn.execute("PRAGMA foreign_key_check").fetchall()
+    if broken:
+        where = sorted({f"{row['table']} -> {row['parent']}" for row in broken})
+        raise sqlite3.IntegrityError(
+            f"migration {file.name} leaves {len(broken)} broken reference(s): {', '.join(where)}")
+
+
 def migrate(folder: Path | str | None = None) -> list[str]:
     """Apply the migrations that are missing, in order, each in its own transaction. Returns the names applied.
 
     A migration that fails is undone completely (its tables and its schema_migrations row) and stops the run with its
-    error; the migrations before it stay applied."""
+    error; the migrations before it stay applied.
+
+    Foreign keys are off while a migration runs, as SQLite's way to change a table requires
+    (https://www.sqlite.org/lang_altertable.html#otheralter): a table rebuild's DROP TABLE then neither deletes nor
+    blocks the rows that point at the table. Every reference is checked before the migration is saved."""
     conn = connect()
     conn.execute(SCHEMA_MIGRATIONS)
     applied = []
     for number, file in migration_files(folder):
-        with transaction():
-            if number in _applied(conn):  # checked under the write lock: another process may have just applied it
-                continue
-            conn.executescript(file.read_text())
-            if not conn.in_transaction:
-                raise RuntimeError(f"migration {file.name} must not contain BEGIN, COMMIT or ROLLBACK")
-            conn.execute("INSERT INTO schema_migrations (version, name) VALUES (?, ?)", (number, file.name))
+        conn.execute("PRAGMA foreign_keys = OFF")  # before BEGIN: SQLite ignores it inside a transaction
+        try:
+            with transaction():
+                if number in _applied(conn):  # checked under the write lock: another process may have just applied it
+                    continue
+                conn.executescript(file.read_text())
+                if not conn.in_transaction:
+                    raise RuntimeError(f"migration {file.name} must not contain BEGIN, COMMIT or ROLLBACK")
+                _check_references(conn, file)
+                conn.execute("INSERT INTO schema_migrations (version, name) VALUES (?, ?)", (number, file.name))
+        finally:
+            conn.execute("PRAGMA foreign_keys = ON")
         applied.append(file.name)
     return applied
 

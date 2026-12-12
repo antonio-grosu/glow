@@ -8,6 +8,9 @@ transaction: a file is applied completely or not at all. The API does it when it
 docker compose run --rm glow python -m glow.db migrate
 ```
 
-Foreign keys stay on while a migration runs (SQLite ignores `PRAGMA foreign_keys` inside a transaction).
+Foreign keys are off while a migration runs, as SQLite's way to rebuild a table requires
+([lang_altertable.html#otheralter](https://www.sqlite.org/lang_altertable.html#otheralter)): a `DROP TABLE` then neither
+deletes nor blocks the rows that point at that table. Before it is saved, `PRAGMA foreign_key_check` must find no
+broken reference, or the migration is rolled back. Writing `PRAGMA foreign_keys` in a migration does nothing.
 Never edit a migration that is already merged: add a new one. Numbers 001–015 are reserved per ticket
 (`docs/planning/user-stories-plan.md`, "API conventions").

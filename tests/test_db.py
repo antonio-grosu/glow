@@ -159,6 +159,51 @@ def test_a_migration_may_not_end_the_transaction(tmp_path):
     assert schema_migrations() == []
 
 
+AUTH = """
+CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT NOT NULL);
+CREATE TABLE sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE);
+CREATE TABLE clips (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users (id));
+INSERT INTO users VALUES ('u1', 'a@x.ro'), ('u2', 'b@x.ro');
+INSERT INTO sessions VALUES ('s1', 'u1'), ('s2', 'u2');
+INSERT INTO clips VALUES ('c1', 'u1');
+"""
+
+
+def test_a_table_rebuild_keeps_the_rows_that_point_at_it(tmp_path):
+    """SQLite's way to change a table (new table, copy, DROP, RENAME): the sessions (ON DELETE CASCADE) and the clips
+    (no action) that point at users must neither be deleted nor block the DROP."""
+    folder = write_migrations(tmp_path / "migrations", {"001_auth.sql": AUTH, "002_rebuild_users.sql": """
+PRAGMA foreign_keys = OFF;  -- what SQLite's procedure says; ignored inside the migration's transaction
+CREATE TABLE users_new (id TEXT PRIMARY KEY, email TEXT NOT NULL CHECK (email = lower(email)), terms TEXT);
+INSERT INTO users_new (id, email) SELECT id, email FROM users;
+DROP TABLE users;
+ALTER TABLE users_new RENAME TO users;
+"""})
+    assert db.migrate(folder) == ["001_auth.sql", "002_rebuild_users.sql"]
+    conn = db.connect()
+    assert conn.execute("SELECT count(*) AS n FROM users").fetchone() == {"n": 2}
+    assert conn.execute("SELECT token FROM sessions ORDER BY token").fetchall() == [{"token": "s1"}, {"token": "s2"}]
+    assert conn.execute("SELECT id FROM clips").fetchall() == [{"id": "c1"}]
+    assert conn.execute("PRAGMA foreign_keys").fetchone() == {"foreign_keys": 1}
+    with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
+        conn.execute("INSERT INTO sessions VALUES ('s3', 'nobody')")
+
+
+def test_a_migration_that_breaks_a_reference_is_rolled_back(tmp_path):
+    folder = write_migrations(tmp_path / "migrations", {
+        "001_auth.sql": AUTH,
+        "002_drop_u1.sql": "CREATE TABLE extra (x);\nDELETE FROM users WHERE id = 'u1';",  # s1 and c1 point at u1
+    })
+    with pytest.raises(sqlite3.IntegrityError, match=r"002_drop_u1.sql leaves 2 broken reference\(s\): "
+                                                     r"clips -> users, sessions -> users"):
+        db.migrate(folder)
+    conn = db.connect()
+    assert conn.execute("SELECT id FROM users ORDER BY id").fetchall() == [{"id": "u1"}, {"id": "u2"}]
+    assert "extra" not in tables()
+    assert [r["name"] for r in schema_migrations()] == ["001_auth.sql"]
+    assert conn.execute("PRAGMA foreign_keys").fetchone() == {"foreign_keys": 1}
+
+
 @pytest.mark.parametrize("files, problem", [
     ({"1_short.sql": ""}, "is not named NNN_<name>.sql"),
     ({"001_a.sql": "", "001_b.sql": ""}, "share a number: 001_a.sql, 001_b.sql"),
