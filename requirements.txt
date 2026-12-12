@@ -10,3 +10,4 @@ pillow==13.0.0
 matplotlib==3.11.2
 anthropic==2.18.0
 pytest==9.2.0
+ai-edge-litert==2.4.1
