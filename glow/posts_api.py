@@ -5,7 +5,7 @@ glow/posts.py, the stats in glow/stats.py. GLOW never posts (Q6). Both kinds liv
     POST   /api/clips/{id}/posts            {"url": "<pasted text with a TikTok link>"}  -> 201 Post
              400 not_a_tiktok_video; 404 not_found; 409 clip_not_finished; 409 already_linked;
              422 tiktok_video_unavailable; 504 tiktok_unreachable
-    DELETE /api/clips/{id}/posts/{post_id}  -> 204; 404 not_found
+    DELETE /api/clips/{id}/posts/{post_id}  -> 204; 404 not_found (also: not the fan who linked it, BE-13)
 
     POST   /api/posts  {"url": "<pasted text>", "festival": "beachplease"}  -> 201 Post, origin "external", clip_id null
              400 not_a_tiktok_video; 400 unknown_festival; 409 already_tracked; 409 external_post_limit (50 per fan);
@@ -38,7 +38,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Response
 
-from glow import auth, auth_api, clips, db, festivals, perks, posts, stats, tiktok
+from glow import auth, auth_api, crew_runs, db, festivals, perks, posts, stats, tiktok
 from glow.errors import ApiError
 
 router = APIRouter()
@@ -100,7 +100,7 @@ def clip_posts_of(clip_id: str) -> list[dict]:
 
 
 def _owned_clip(clip_id: str, user: dict) -> dict:
-    clip = clips.get_owned(clip_id, user["id"])
+    clip = crew_runs.mine(clip_id, user["id"])    # BE-13: a crew edit is every current member's; never staff
     if clip is None:
         raise ApiError(404, "not_found", f"no clip '{clip_id}'")
     return clip
@@ -141,11 +141,13 @@ def link_post(clip_id: str, user: dict = Depends(auth_api.current_user),
 
 @router.delete("/api/clips/{clip_id}/posts/{post_id}", status_code=204)
 def unlink_post(clip_id: str, post_id: str, user: dict = Depends(auth_api.current_user)) -> Response:
-    """Unlink a post from the fan's clip: the row is deleted, so its card disappears and its stats stop."""
-    _owned_clip(clip_id, user)
+    """Unlink a post from the fan's clip: the row is deleted, so its card disappears and its stats stop. Only the fan
+    who linked it (BE-13: on a crew edit, not the other members; still them after they left the crew)."""
     with db.transaction() as conn:
-        deleted = conn.execute("DELETE FROM clip_posts WHERE id = ? AND clip_id = ?", (post_id, clip_id)).rowcount
+        deleted = conn.execute("DELETE FROM clip_posts WHERE id = ? AND clip_id = ? AND user_id = ?",
+                               (post_id, clip_id, user["id"])).rowcount
     if not deleted:
+        _owned_clip(clip_id, user)                  # 404 "no clip" for a fan who cannot act on it at all
         raise ApiError(404, "not_found", f"no post '{post_id}' on clip '{clip_id}'")
     logger.info("post %s unlinked from clip %s by %s", post_id, clip_id, user["id"])
     return Response(status_code=204)

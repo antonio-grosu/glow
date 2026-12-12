@@ -62,6 +62,7 @@ async def lifespan(app: FastAPI):
     for clip_id in unfinished:
         queue(clip_id)
     await group_clips_api.requeue_at_startup()   # BE-11: crew videos left waiting or syncing
+    await asyncio.to_thread(crew_runs.sweep, RUNS_DIR)   # BE-13: leavers' raw videos, staging folders left behind
     stats_job = asyncio.create_task(stats.refresh_loop())
     yield
     stats_job.cancel()
@@ -81,7 +82,7 @@ app = FastAPI(title="GLOW", lifespan=lifespan)
 errors.install(app)
 app.include_router(auth_api.router)   # accounts: /api/auth/*, /api/me (glow/auth_api.py)
 app.include_router(terms_api.router)  # terms: /api/terms, /api/terms/accept (glow/terms_api.py)
-from glow import group_clips_api  # noqa: E402
+from glow import crew_runs, group_clips_api  # noqa: E402
 app.include_router(group_clips_api.router)  # crew videos: /api/groups/{id}/clips, /timeline (glow/group_clips_api.py)
 app.include_router(password_reset_api.router)  # /api/auth/password-reset[/confirm] (glow/password_reset_api.py)
 app.include_router(events_api.router)  # staff: events and reference recordings, /api/staff/events (glow/events_api.py)
@@ -185,6 +186,8 @@ def run_job(clip_id: str) -> None:
 
 def process(clip_id: str) -> None:
     """Runs in the worker thread, on its own database connection: the whole chain, every step stored as an event."""
+    if crew_runs.dispatch(clip_id):   # BE-13: a crew edit runs CREW (glow/crew_runs.py); a clip that is gone is skipped
+        return
     clip = clips.start(clip_id)
     run_dir = Path(clip["run_dir"])
     if clip["context"]["candidates"] > 1:
@@ -217,7 +220,7 @@ def write_poster(run_dir: Path, upload: Path) -> None:
 def find_run(run_id: str, user: dict) -> dict:
     """The clip with this id if the user may read it: its owner, or the staff member it is assigned to (BE-15). 404 for
     a clip that does not exist and for anyone else's alike."""
-    clip = clips.get_readable(run_id, user)
+    clip = crew_runs.readable(run_id, user)    # BE-13: a crew edit is also every current crew member's
     if clip is None:
         raise ApiError(404, "not_found", f"no run '{run_id}'")
     return clip
@@ -260,9 +263,11 @@ def run_file(run_id: str, file_name: str, user: dict = Depends(auth_api.current_
 def retry_run(run_id: str, user: dict = Depends(auth_api.current_user)) -> dict:
     """Edit a failed clip again from the same upload; 409 not_failed for a clip that did not fail. Owner only: the staff
     member a clip is assigned to may read it (find_run), not edit it again."""
-    if clips.get_owned(run_id, user["id"]) is None:
+    if crew_runs.is_crew(run_id):            # BE-13: any current crew member, one crew edit at a time
+        crew_runs.retry(run_id, user)        # 404 not_found, 409 not_failed, 409 crew_run_in_progress (+ id)
+    elif clips.get_owned(run_id, user["id"]) is None:
         raise ApiError(404, "not_found", f"no run '{run_id}'")
-    if not clips.requeue_failed(run_id):
+    elif not clips.requeue_failed(run_id):
         raise ApiError(409, "not_failed", f"run '{run_id}' did not fail: only a failed run can be tried again")
     queue(run_id)
     return {"id": run_id}

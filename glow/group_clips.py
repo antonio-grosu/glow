@@ -349,7 +349,7 @@ def why_not(clips: list[dict], pieces: list[dict]) -> str | None:
 
 def timeline(group_id: str, user_id: str) -> dict:
     """GET /api/groups/{id}/timeline: every video, the overlaps of the placed ones, and whether the crew can combine.
-    404 not_found if `user_id` is not in the crew. `edits` is filled by BE-13."""
+    404 not_found if `user_id` is not in the crew. `edits` is filled by glow/group_clips_api.py (BE-13)."""
     groups.member_group(group_id, user_id)
     clips = crew_clips(group_id)
     pieces = overlaps([c for c in clips if c["status"] == "placed"])
@@ -550,6 +550,8 @@ def delete(group_id: str, clip_id: str, user_id: str) -> None:
             raise ApiError(403, "not_yours", "only the member who dropped this video can remove it")
         conn.execute("DELETE FROM group_clips WHERE id = ?", (clip_id,))
     _remove_files([clip])
+    from glow import crew_runs      # BE-13: the crew's ended edits drop their link to this video
+    crew_runs.after_removal(group_id)
     logger.info("crew %s: video %s removed by %s", group_id, clip_id, user_id)
 
 
@@ -559,6 +561,8 @@ def remove_from_crew(group_id: str, user_id: str | None = None) -> None:
 
     A helper thread opens its own BEGIN IMMEDIATE, which waits until the caller's transaction has ended, then deletes
     the files of the rows that are really gone (and the crew's folder, once empty)."""
+    from glow import crew_runs      # BE-13: once saved, the crew's ended edits drop their links to these videos
+    crew_runs.after_removal(group_id)
     conn = db.connect()
     clips = conn.execute("SELECT id, group_id, path FROM group_clips WHERE group_id = ? AND (? IS NULL OR user_id = ?)",
                          (group_id, user_id, user_id)).fetchall()

@@ -38,7 +38,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, Depends, Query
 
-from glow import assign, auth_api, clips, clips_api, db, festivals, perks, stats
+from glow import assign, auth_api, clips, clips_api, crew_runs, db, festivals, perks, stats
 from glow.errors import ApiError
 
 MAX_NOTE_CHARS = 500
@@ -156,7 +156,8 @@ def review_clip(clip_id: str, user: dict = Depends(auth_api.require_staff),
         raise ApiError(404, "not_found", f"no clip '{clip_id}' assigned to you")
     clip = clips.get(clip_id)
     if decision == "approved":
-        perks.hook(clip["user_id"], "staff_pick")       # the festival's staff-pick perks (BE-09); never raises
+        for user_id in crew_runs.owners(clip):          # BE-13: a crew edit's members whose video is in it
+            perks.hook(user_id, "staff_pick")           # the festival's staff-pick perks (BE-09); never raises
     return staff_clip(clip)
 
 

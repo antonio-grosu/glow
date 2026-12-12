@@ -194,6 +194,9 @@ def test_a_crew_edit_is_one_row_assigned_like_any_clip_and_counts_once(setup):
     counted more, b would not get two clips in a row below."""
     a, b = make_staff(2)
     crew = add_clip(setup["fan"], setup["runs"], kind="crew")
+    db.connect().execute("INSERT INTO groups VALUES ('g_1', 'Gașca', 'beachplease', ?, 'K7Q29MZD', 't')",
+                         (setup["fan"]["id"],))      # BE-13: a crew edit has its crew (none: the crew was deleted)
+    db.connect().execute("UPDATE clips SET group_id = 'g_1' WHERE id = ?", (crew,))
     assert assign.assign_finished(crew) == a["id"]
     got = [assign.assign_finished(add_clip(setup["fan"], setup["runs"])) for _ in range(3)]
     assert got == [b["id"], a["id"], b["id"]]                           # 1-0, then 1-1 (a served longer ago), 2-1

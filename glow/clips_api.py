@@ -22,6 +22,7 @@ from fastapi.responses import FileResponse
 
 from glow import auth_api, clips, festivals, posts_api
 from glow.errors import ApiError
+from glow import crew_runs  # BE-13: who may read a crew edit
 
 POSTER = "poster.jpg"
 EDIT = "final.mp4"
@@ -32,7 +33,7 @@ router = APIRouter()
 
 def _find_clip(clip_id: str, user: dict) -> dict:
     """The clip if the user may read it: its owner, or the staff member it is assigned to (BE-15); else 404."""
-    clip = clips.get_readable(clip_id, user)
+    clip = crew_runs.readable(clip_id, user)    # BE-13: a crew edit is also every current crew member's
     if clip is None:
         raise ApiError(404, "not_found", f"no clip '{clip_id}'")
     return clip
@@ -41,8 +42,8 @@ def _find_clip(clip_id: str, user: dict) -> dict:
 def _summary_for(clip: dict, user: dict) -> dict:
     """The owner's ClipSummary; for the staff member the clip is assigned to, the StaffClip (BE-15), which carries
     nothing that names the fan: no file name, no TikTok author name, title or @handle."""
-    if clip["user_id"] == user["id"]:
-        return summary(clip)
+    if clip["user_id"] == user["id"] or clip.get("assigned_to") != user["id"]:   # BE-13: and every crew member
+        return summary(clip, user["id"])
     from glow import staff_api   # here, not at the top: staff_api builds on this module's summary()
     return staff_api.staff_clip(clip)
 
@@ -51,11 +52,12 @@ def _has_edit(clip: dict) -> bool:
     return clip["status"] == "finished" and (Path(clip["run_dir"]) / EDIT).exists()
 
 
-def summary(clip: dict) -> dict:
-    """The ClipSummary of the API (BE-05)."""
+def summary(clip: dict, viewer_id: str | None = None) -> dict:
+    """The ClipSummary of the API (BE-05). A crew edit's also says whether the viewer started it and its error_code
+    (BE-13: 'cannot_combine' when CREW refused the videos), and has no before_url once none of its videos is left."""
     clip_id = clip["id"]
     has_edit = _has_edit(clip)
-    return {
+    answer = {
         "id": clip_id, "kind": clip["kind"], "original_name": clip["original_name"], "festival": clip["festival"],
         "event": clip["context"]["event"], "recorded_at": clip["recorded_at"],
         "status": clip["status"], "ok": clip["ok"], "error": clip["error"], "created_at": clip["created_at"],
@@ -67,6 +69,10 @@ def summary(clip: dict) -> dict:
         "download_url": f"/api/clips/{clip_id}/download" if has_edit else None,
         "posts": posts_api.clip_posts_of(clip_id),
     }
+    if clip["kind"] == "crew":
+        answer |= {"started_by_me": clip["user_id"] == viewer_id, "error_code": clip.get("error_code"),
+                   "before_url": answer["before_url"] if crew_runs.original(clip) else None}
+    return answer
 
 
 def download_name(clip: dict) -> str:
@@ -112,7 +118,10 @@ def download_clip(clip_id: str, user: dict = Depends(auth_api.current_user)) -> 
 def original_clip(clip_id: str, user: dict = Depends(auth_api.current_user)) -> FileResponse:
     """The video as the fan uploaded it."""
     clip = _find_clip(clip_id, user)
-    return FileResponse(Path(clip["run_dir"]) / "upload" / clip["original_name"])
+    path = crew_runs.original(clip)     # BE-13: a crew edit's soundtrack, else a video still there
+    if path is None:
+        raise ApiError(404, "not_found", f"clip '{clip_id}' has none of its videos any more")
+    return FileResponse(path)
 
 
 @router.get("/api/clips/{clip_id}/poster.jpg")
