@@ -7,27 +7,38 @@ glow/look.py), plus the beats heard from the reference (glow/music.py). Output: 
 renders and checks the clip. Explainable rules, like POW and CREW:
 
 1. The part: a section of a song from the event's metadata ({"section": "chorus"}; if several songs have one, the
-   song the most phones record whole, then the earliest) or {"from_s", "to_s"} on the master timeline. Its edges move
-   to the nearest beat. Longer than a Short with HOOK in front: cut on the beat.
-2. Who is in: phones SYNC placed for sure (status ok) that record the whole part. choir.json says why every phone that
-   is not used was left out.
-3. The soundtrack: the phone with the least talking near it during the part (SENT). On a tie: a recording SENT could
-   clean (not "noisy") first, then the cleanest one (lowest near-sound floor), then the order the clips were given.
-   Its sound plays under the whole clip in one piece, re-mixed by SENT's plan for that phone; nothing is added.
+   song the most phones record whole, then the earliest) or {"from_s", "to_s"} on the master timeline. The montage
+   starts and ends on the beat nearest each edge (choir.json: part.from_s/to_s is the part, part.master_start_s/
+   master_end_s where the clip's beats start and end). Longer than a Short with HOOK in front: cut on the beat.
+2. Who is in: phones SYNC placed for sure (status ok) that record the whole part (from_s-to_s: a phone that starts
+   exactly at the chorus is in, even if the beat is heard a few ms earlier; it just does not show a beat it misses).
+   choir.json says why every phone that is not used was left out.
+3. The soundtrack: a recording SENT could clean first (not "noisy": the sound near the phone louder than the concert;
+   SENT labels no talking there, so its 0 s of talking would say nothing), then the least talking near the phone during
+   the part (SENT), then the cleanest one (lowest near-sound floor), then the order the clips were given; the reason
+   names what decided against the runner-up. Its sound plays under the whole clip in one piece, re-mixed by SENT's plan
+   for that phone; nothing is added. As in CREW, the plan is applied per shot: each beat gets the gain of the plan
+   interval that covers most of it (glow.edl.apply_mix_plan), so a lift or a duck can start up to half a beat off
+   SENT's edge.
 4. The montage: one shot per beat, never the same phone twice in a row. A phone can show a beat only if it records the
    whole beat and LOOK finds its picture usable there (LOOK's edges rounded outward to whole frames): no unusable
    frame is ever shown. At every beat, of the phones that can show it, the first in this order:
-     a. a phone not shown yet (so every usable phone appears);
+     a. a phone not shown yet (so every usable phone appears; the card asks for singing first: a team decision);
      b. a phone whose fan sings during at least half the beat (SENT): the clip is about the crowd singing;
      c. the phone shown for the fewest beats so far;
      d. the phone shown longest ago; then the order the clips were given.
-   The first beat avoids the soundtrack phone, because HOOK opens the clip with its view. If only the phone of the
+   The first beat avoids the soundtrack phone if HOOK will open the clip with its view. If only the phone of the
    previous beat can show a beat, its shot runs on (one longer shot, not a cut to itself). If no phone can show some
    beat, the montage keeps the longest run of beats that can all be shown, so the sound stays in one piece.
 5. No official cameras (CLAUDE.md 4.2): every source is a fan's phone.
+HOOK opens with the soundtrack fan's strongest moment in the part: it gets only SENT's peaks that start in the part, or
+that started before it and go on for at least a whole hook inside it (strength scaled by the share inside), so the
+caption never claims a moment that is not on screen. Credits (US-20 AC7): every phone's row says if it is used (its
+picture or its sound), its shots and seconds on screen, counted on the final clip after HOOK (orchestrator.run_choir).
 The phone rows, the EDL (glow.agents.crew.build_edl) and the run folders are CREW's: the same cut between fans.
-No CHOIR clip (ChoirError, with why_not on every phone) when the part is not in the metadata, no beat is heard in it,
-fewer than 2 placed phones record it whole, or fewer than 2 of them have a usable picture there.
+No CHOIR clip (ChoirError, with why_not on every phone) when the part is not in the metadata, fewer than 2 phones are
+placed, no beat is heard in the part, the longest clip leaves no room for a beat after HOOK, fewer than 2 placed phones
+record it whole, or fewer than 2 of them have a usable picture there.
 
     python -m glow.agents.choir footage/fans/*.mp4 --section chorus [--run runs/x] [--no-render]
     python -m glow.agents.choir footage/fans/*.mp4 --from 14.0 --to 19.6
@@ -117,16 +128,17 @@ def find_part(part: dict, metadata: dict, spans: list[tuple[float, float]] = ())
 
 def on_the_beat(frm: float, to: float, beats: list[float], max_s: float) -> tuple[list[float], list[str]]:
     """The beats (master seconds) from the one nearest the part's start to the one nearest its end; if that lasts
-    longer than max_s, cut on the beat. Returns (beats, notes); fewer than 2 beats = no beat heard in the part."""
+    longer than max_s, cut on the beat. Returns (beats, notes): no beats = no beat heard in the part; 1 beat = max_s
+    is shorter than one beat."""
     beats = sorted(float(t) for t in beats)                # music_map gives numpy floats
     gaps = sorted(y - x for x, y in zip(beats, beats[1:], strict=False))
     tol = gaps[len(gaps) // 2] / 2 if gaps else 0.0
     inside = [t for t in beats if frm - tol <= t <= to + tol]
     if len(inside) < 2:
         return [], []
-    keep = [t for t in inside if t - inside[0] <= max_s + 1e-9]
+    keep = inside[:1] + [t for t in inside[1:] if t - inside[0] <= max_s + 1e-9]
     notes = []
-    if len(keep) < len(inside):
+    if 2 <= len(keep) < len(inside):
         notes.append(f"the part lasts {inside[-1] - inside[0]:.1f} s: cut on the beat to {keep[-1] - keep[0]:.1f} s "
                      "(with HOOK in front, the longest Short)")
     return keep, notes
@@ -139,7 +151,7 @@ def phones(clips: list[dict], syncs: list[dict], sents: list[dict | None],
     CHOIR's columns. usable_s is counted inside the part, later (plan)."""
     rows, placed = CREW.candidates(clips, syncs, [s or {} for s in sents], looks)
     for r in rows:
-        r.update(usable_s=None, covers_part=None, singing_s=None, shots=0, seconds_on_screen=0.0)
+        r.update(usable_s=None, covers_part=None, singing_s=None, soundtrack=False, shots=0, seconds_on_screen=0.0)
     return rows, placed
 
 
@@ -162,26 +174,36 @@ def _usable_s(p: dict, a: float, b: float) -> float:
 
 
 def choose_soundtrack(cands: list[dict], a: float, b: float) -> tuple[dict, str]:
-    """Rule 3: the least talking near the phone during [a, b] (SENT); ties: not noisy, cleanest, first given."""
+    """Rule 3 during [a, b] (master seconds): not noisy, the least talking near the phone (SENT), the cleanest, the
+    first given. A noisy recording never wins over a clean one: SENT labels no talking on it, so its 0 s says nothing.
+    Returns (phone, why): why names the key that decided against the runner-up."""
     def floor(p: dict) -> float:
         f = p["sent"].get("near_floor_db")
         return float(f) if f is not None else math.inf
 
     def rank(p: dict) -> tuple:
-        return round(_event_s(p, "speech", a, b), 2), bool(p["sent"].get("noisy")), floor(p), p["i"]
+        return bool(p["sent"].get("noisy")), round(_event_s(p, "speech", a, b), 2), floor(p), p["i"]
 
-    pick = min(cands, key=rank)
-    talk = rank(pick)[0]
-    why = f"{talk:.1f} s of talking near the phone during the part, the least (SENT)"
-    tied = [p for p in cands if p is not pick and rank(p)[0] == talk]
-    if tied:
-        names = ", ".join(p["name"] for p in tied)
-        if any(rank(p)[1] != rank(pick)[1] for p in tied):
-            why += f"; tie with {names}, won by a recording SENT could clean (not noisy)"
-        elif any(floor(p) != floor(pick) for p in tied):
-            why += f"; tie with {names}, won by the cleanest recording (near-sound floor {floor(pick):+.1f} dB, the lowest)"
-        else:
-            why += f"; tie with {names}, won by the order the clips were given"
+    def db(x: float) -> str:
+        return f"{x:+.1f} dB" if math.isfinite(x) else "unknown"
+
+    pick, *rest = sorted(cands, key=rank)
+    k = rank(pick)
+    why = f"{k[1]:.1f} s of talking near the phone during the part (SENT)"
+    if k[0]:
+        why += "; every recording is noisy (the sound near the phone louder than the concert)"
+    if not rest:
+        return pick, why
+    runner, r = rest[0], rank(rest[0])
+    if r[0] != k[0]:
+        why += (f"; {runner['name']} is noisy (the sound near the phone louder than the concert, so SENT labels no "
+                "talking there): a recording SENT could clean comes first")
+    elif r[1] != k[1]:
+        why += f", the least (next: {runner['name']}, {r[1]:.1f} s)"
+    elif r[2] != k[2]:
+        why += f"; tie with {runner['name']}, won by the cleanest recording (near-sound floor {db(k[2])} vs {db(r[2])})"
+    else:
+        why += f"; tie with {runner['name']}, won by the order the clips were given"
     return pick, why
 
 
@@ -251,47 +273,99 @@ def _reason(s: dict, m: int, j0: int, by_key: dict, wb: list[int]) -> str:
     return text
 
 
+# ------------------------------------------------------------------ HOOK, credits
+def hook_peaks(peaks: list[dict], a_s: float, b_s: float) -> list[dict]:
+    """SENT's peaks HOOK may open the clip with, the part being [a_s, b_s) of the soundtrack clip: a peak that starts in
+    the part (to a frame, as HOOK reads it) as it is; one that started before it only if at least a whole hook
+    (HOOK_RANGE_S[1]) of it is inside, cut to the part, its strength scaled by the share inside. Strongest first, as
+    SENT ranks them."""
+    out = []
+    for p in peaks:
+        t, end = float(p["t"]), float(p["end"])
+        inside = min(end, b_s) - max(t, a_s)
+        if a_s - 1 / FPS <= t < b_s:
+            out.append({**p, "end": round(min(end, b_s), 3)})
+        elif t < a_s and inside >= HOOK.HOOK_RANGE_S[1] - 1e-6:
+            out.append({**p, "t": round(a_s, 3), "end": round(min(end, b_s), 3),
+                        "strength": round(float(p.get("strength", 0.0)) * inside / (end - t), 3)})
+    return sorted(out, key=lambda p: -float(p.get("strength", 0.0)))
+
+
+def credit(rows: list[dict], edl: dict, soundtrack: str) -> int:
+    """US-20 AC7 on an EDL (the montage, or the final clip after HOOK): every phone's shots (where its picture starts)
+    and seconds on screen. used: its picture or its sound is in the clip (the soundtrack's sound always is). Returns
+    the number of phones used."""
+    parsed = E.parse(edl)
+    shots: dict[str, int] = {}
+    frames: dict[str, int] = {}
+    for i, seg in enumerate(parsed.segments):
+        frames[seg.source] = frames.get(seg.source, 0) + E.segment_frames(seg, parsed.output.fps)
+        if i == 0 or not E.picture_runs_on(parsed.segments[i - 1], seg):
+            shots[seg.source] = shots.get(seg.source, 0) + 1
+    for r in rows:
+        r.update(shots=shots.get(r["key"], 0), seconds_on_screen=round(frames.get(r["key"], 0) / parsed.output.fps, 3),
+                 soundtrack=r["key"] == soundtrack)
+        if r["shots"] or r["soundtrack"]:
+            r.update(used=True, why_not=None)
+        elif r["used"]:
+            r.update(used=False, why_not="not in the final clip")
+    return sum(bool(r["used"]) for r in rows)
+
+
 # ------------------------------------------------------------------ all together
+def placed_spans(placed: list[dict]) -> list[tuple[float, float]]:
+    """(start, end) on the master timeline of every placed phone: what find_part counts."""
+    return [(p["offset"], p["offset"] + p["dur"]) for p in placed]
+
+
 def plan(clips: list[dict], syncs: list[dict], sents: list[dict | None], looks: list[dict | None], music: dict,
-         part: dict, metadata: dict, max_duration_s: float = E.PLATFORM_MAX_S) -> dict:
+         part: dict, metadata: dict, max_duration_s: float = E.PLATFORM_MAX_S, found: dict | None = None) -> dict:
     """Decide the part, the soundtrack and the shots; returns the CHOIR result with its EDL (nothing read or written).
     clips: [{"path", "duration_s"}]; one SYNC, SENT and LOOK result per clip (LOOK None where SYNC is not ok);
-    music: {"beats", "drops": [{"t"}]} in master seconds. Raises ChoirError (every clip's row says why) if no clip."""
+    music: {"beats", "drops": [{"t"}]} in master seconds; found: find_part's answer if the caller already chose the part
+    (run() fetches the beats around it). Raises ChoirError (every clip's row says why) if no clip is possible."""
     rows, placed = phones(clips, syncs, sents, looks)
-    found: dict = {"asked": dict(part)}
+    found = {"asked": dict(part), **(found or {})}
 
     def fail(message: str, why) -> None:
         for p in placed:
             p["row"]["why_not"] = p["row"]["why_not"] or (why(p) if callable(why) else why)
         raise ChoirError(message, rows, found)
 
-    try:
-        found.update(find_part(part, metadata, [(p["offset"], p["offset"] + p["dur"]) for p in placed]))
-    except ValueError as err:
-        fail(f"CHOIR: {err}", f"the part was not found ({err})")
-    beats, notes = on_the_beat(found["from_s"], found["to_s"], music.get("beats", []), max_duration_s - HOOK_ROOM_S - 1 / FPS)
+    if "from_s" not in found:
+        try:
+            found.update(find_part(part, metadata, placed_spans(placed)))
+        except ValueError as err:
+            fail(f"CHOIR: {err}", f"the part was not found ({err})")
+    frm, to = found["from_s"], found["to_s"]
+    if len(placed) < MIN_PHONES:
+        fail(f"CHOIR needs at least {MIN_PHONES} phones that SYNC placed on the concert; {len(placed)} of {len(clips)} are",
+             f"no other phone is placed on the concert: CHOIR needs at least {MIN_PHONES}")
+    max_s = max_duration_s - HOOK_ROOM_S - 1 / FPS
+    beats, notes = on_the_beat(frm, to, music.get("beats", []), max_s)
     if not beats:
-        fail(f"no beat heard in the part ({found['from_s']:.2f}-{found['to_s']:.2f} s): CHOIR cuts on the beat",
-             "no beat heard in the part")
-    A, B = beats[0], beats[-1]
-    found.update(master_start_s=round(A, 3), master_end_s=round(B, 3))
+        fail(f"no beat heard in the part ({frm:.2f}-{to:.2f} s): CHOIR cuts on the beat", "no beat heard in the part")
+    if len(beats) < 2:
+        fail(f"a clip of at most {max_duration_s:.1f} s leaves {max(0.0, max_s):.2f} s after HOOK: less than one beat",
+             "the longest clip leaves no room for one beat after HOOK")
 
+    # rule 2 on the part itself: the beat nearest an edge may be heard a few ms outside it
     cands = []
     for p in placed:
         r = p["row"]
-        r["covers_part"] = p["offset"] <= A + EDGE_S and B - EDGE_S <= p["offset"] + p["dur"]
-        r["usable_s"] = round(_usable_s(p, A, B), 2)
-        r["singing_s"] = round(_event_s(p, "singing", A, B), 2)
+        r["covers_part"] = p["offset"] <= frm + EDGE_S and to - EDGE_S <= p["offset"] + p["dur"]
+        r["usable_s"] = round(_usable_s(p, frm, to), 2)
+        r["singing_s"] = round(_event_s(p, "singing", frm, to), 2)
         if r["covers_part"]:
             cands.append(p)
         else:
             r["why_not"] = (f"it records {p['offset']:.2f}-{p['offset'] + p['dur']:.2f} s of the concert, "
-                            f"not the whole part ({A:.2f}-{B:.2f} s)")
+                            f"not the whole part ({frm:.2f}-{to:.2f} s)")
     if len(cands) < MIN_PHONES:
         fail(f"CHOIR needs at least {MIN_PHONES} phones placed on the concert that record the whole part "
-             f"({A:.2f}-{B:.2f} s); {len(cands)} of {len(clips)} do",
+             f"({frm:.2f}-{to:.2f} s); {len(cands)} of {len(clips)} do",
              f"no other phone placed on the concert records the whole part: CHOIR needs at least {MIN_PHONES}")
-    S, sound_why = choose_soundtrack(cands, A, B)
+    S, sound_why = choose_soundtrack(cands, frm, to)
     off_s = S["offset"]
 
     # every phone's frames on the soundtrack's frame grid (the output's time): what it records rounded inward, what is
@@ -324,7 +398,19 @@ def plan(clips: list[dict], syncs: list[dict], sents: list[dict | None], looks: 
     if (j0, j1) != (0, m):
         notes.append(f"beats {j0 + 1}-{j1} of {m} kept: no phone has a usable picture at the others, and the sound "
                      "stays in one piece")
-    shots = montage(j0, j1, ok, sing, order, S["key"])
+    A_f, B_f = wb[j0], wb[j1]
+    a_s, b_s = A_f / FPS, B_f / FPS
+
+    # what HOOK reads from POW's result, in the soundtrack clip's own seconds (HOOK opens with that phone's view), and
+    # the soundtrack fan's moments it may open with: decided first, so beat 1 avoids that phone only if HOOK opens
+    hook_input = {"window": {"start": round(a_s, 3), "end": round(b_s, 3)},
+                  "beats_in_window": [round(x / FPS, 3) for x in wb[j0:j1 + 1]], "look": {"unusable": S["unusable"]},
+                  "music": {"drops": [{"t": round(d["t"] - off_s, 4)} for d in music.get("drops", [])
+                                      if A_f <= _f(d["t"] - off_s) < B_f]}}
+    hook_sent = {**S["sent"], "peaks": hook_peaks(S["sent"].get("peaks", []), a_s, b_s)}
+    opens = HOOK.choose_moment(hook_sent, hook_input)[0] is not None
+
+    shots = montage(j0, j1, ok, sing, order, S["key"] if opens else None)
     used = {s["key"] for s in shots}
     if len(used) < MIN_PHONES:
         fail(f"only {len(used)} phone has a usable picture in the part (LOOK): CHOIR needs at least {MIN_PHONES}",
@@ -332,36 +418,21 @@ def plan(clips: list[dict], syncs: list[dict], sents: list[dict | None], looks: 
                         else "its picture is unusable throughout the part (LOOK)"))
     for s in shots:
         s["reason"] = _reason(s, j1 - j0, j0, by_key, wb)
-        r = by_key[s["key"]]["row"]
-        r["shots"] += 1
-        r["seconds_on_screen"] = round(r["seconds_on_screen"] + (wb[s["e"]] - wb[s["j"]]) / FPS, 3)
     for c in cands:
         c["row"]["used"] = c["key"] in used
-        if not c["row"]["used"]:
+        if not c["row"]["used"] and c is not S:
             c["row"]["why_not"] = ("its picture is unusable throughout the part (LOOK)" if not any(ok[c["key"]][j0:j1])
                                    else f"not needed: the part has {j1 - j0} beats and the other phones took them")
-    if S["key"] not in used:
-        S["row"]["why_not"] = None                       # its sound is the soundtrack, and HOOK opens with its view
-        S["row"]["used"] = True
-    A_f, B_f = wb[j0], wb[j1]
     edl = CREW.build_edl(shots, wb, cands, S, S["sent"], metadata, max_duration_s)   # all fan, SENT's mix plan
+    hook_input["_edl"] = edl
     master = lambda x: round(off_s + x / FPS, 3)         # noqa: E731 - soundtrack frame -> master seconds
     found.update(master_start_s=master(A_f), master_end_s=master(B_f), seconds=round((B_f - A_f) / FPS, 3), beats=j1 - j0)
-    a_s, b_s = A_f / FPS, B_f / FPS
-    peaks = [{**p, "t": round(max(p["t"], a_s), 3), "end": round(min(p["end"], b_s), 3)}
-             for p in S["sent"].get("peaks", []) if min(p["end"], b_s) > max(p["t"], a_s)]
     return {
         "part": found, "clips": rows, "soundtrack": S["key"], "soundtrack_why": sound_why,
         "shots": [{"source": s["key"], "master_in_s": master(wb[s["j"]]), "master_out_s": master(wb[s["e"]]),
                    "beat": s["j"] - j0 + 1, "beats": s["e"] - s["j"], "reason": s["reason"]} for s in shots],
-        "phones_used": len(used), "notes": notes, "edl": edl,
-        # what HOOK reads from POW's result, in the soundtrack clip's own seconds (HOOK opens with that phone's view)
-        "hook_input": {"_edl": edl, "window": {"start": round(a_s, 3), "end": round(b_s, 3)},
-                       "beats_in_window": [round(x / FPS, 3) for x in wb[j0:j1 + 1]], "look": {"unusable": S["unusable"]},
-                       "music": {"drops": [{"t": round(d["t"] - off_s, 4)} for d in music.get("drops", [])
-                                           if A_f <= _f(d["t"] - off_s) < B_f]}},
-        # HOOK looks for the soundtrack fan's moment inside the part: SENT's peaks cut to the part
-        "hook_sent": {**S["sent"], "peaks": peaks},
+        "phones_used": credit(rows, edl, S["key"]), "credits_from": "the montage, before HOOK",
+        "notes": notes, "edl": edl, "hook_input": hook_input, "hook_sent": hook_sent,
     }
 
 
@@ -374,28 +445,30 @@ def _metadata(path: Path | None) -> dict:
     return json.loads(p.read_text()) if p.exists() else {}
 
 
-def _music(part: dict, meta: dict, syncs: list[dict], info: list[dict]) -> dict:
+def _music(found: dict | None, syncs: list[dict]) -> dict:
     """Beats and drops in master seconds around the part, heard from the reference SYNC aligned the phones to."""
     from glow.music import music_map
 
-    ok = [(s, c) for s, c in zip(syncs, info, strict=True) if s.get("status") == "ok" and s.get("ref_offset_s") is not None]
-    none = {"bpm": None, "beats": [], "drops": [], "heard_from": None}
-    if not ok:
-        return none
-    try:
-        p = find_part(part, meta, [(s["master_offset_s"], s["master_offset_s"] + c["duration_s"]) for s, c in ok])
-    except ValueError:
-        return none                                       # plan() raises ChoirError with the reason on every phone
-    sy = ok[0][0]
+    ok = [s for s in syncs if s.get("status") == "ok" and s.get("ref_offset_s") is not None]
+    if not ok or not found:
+        return {"bpm": None, "beats": [], "drops": [], "heard_from": None}   # plan() raises ChoirError with the reason
+    sy = ok[0]
     ref_master = sy["master_offset_s"] - sy["ref_offset_s"]       # where the reference starts on the master timeline
-    return {**music_map(ROOT / sy["reference"], max(0.0, p["from_s"] - ref_master), p["to_s"] - ref_master,
+    return {**music_map(ROOT / sy["reference"], max(0.0, found["from_s"] - ref_master), found["to_s"] - ref_master,
                         offset_s=ref_master, cached=True), "heard_from": sy["reference"]}
+
+
+def save(res: dict, run_dir: Path) -> None:
+    """choir.json: the result without what only the orchestrator reads (keys starting with _), the EDL kept."""
+    keep = {k: v for k, v in res.items() if not k.startswith("_") or k == "_edl"}
+    (Path(run_dir) / "choir.json").write_text(json.dumps(keep, indent=2, ensure_ascii=False) + "\n")
 
 
 def run(clips: list[str | Path], syncs: list[dict], sents: list[dict], part: dict, run_dir: str | Path | None = None,
         metadata_path: str | Path | None = None, plot: bool = True, max_duration_s: float = E.PLATFORM_MAX_S) -> dict:
-    """Entry point for the GLOW orchestrator, after SYNC and SENT on every phone: LOOK per placed phone, the beats and
-    the plan. Writes choir.json, choir.png and choir.edl.json in run_dir. Raises ChoirError if no clip is possible."""
+    """Entry point for the GLOW orchestrator, after SYNC and SENT on every phone: LOOK per placed phone, the part, the
+    beats around it and the plan. Writes choir.json, choir.png and choir.edl.json in run_dir. Raises ChoirError if no
+    clip is possible (choir.json then holds the error and every phone's why_not)."""
     from glow.look import look as look_at
 
     paths = [Path(c) for c in clips]
@@ -407,13 +480,16 @@ def run(clips: list[str | Path], syncs: list[dict], sents: list[dict], part: dic
     looks = [look_at(p) if s.get("status") == "ok" else None for p, s in zip(paths, syncs, strict=True)]
     t1 = time.perf_counter()
     info = [{"path": p, "duration_s": probe(str(p))["duration"]} for p in paths]
-    music = _music(part, meta, syncs, info)
+    try:                                                  # the part is chosen once: the beats are fetched around it
+        found = find_part(part, meta, placed_spans(phones(info, syncs, sents, looks)[1]))
+    except ValueError:
+        found = None                                      # plan() raises ChoirError with the reason on every phone
+    music = _music(found, syncs)
     t2 = time.perf_counter()
     try:
-        p = plan(info, syncs, sents, looks, music, part, meta, max_duration_s)
+        p = plan(info, syncs, sents, looks, music, part, meta, max_duration_s, found=found)
     except ChoirError as err:
-        (run_dir / "choir.json").write_text(json.dumps({"agent": "CHOIR", "error": str(err), "part": err.part,
-                                                        "clips": err.clips}, indent=2, ensure_ascii=False) + "\n")
+        save({"agent": "CHOIR", "error": str(err), "part": err.part, "clips": err.clips}, run_dir)
         raise
     edl, hook_input, hook_sent = p.pop("edl"), p.pop("hook_input"), p.pop("hook_sent")
     edl_path = run_dir / "choir.edl.json"
@@ -422,12 +498,19 @@ def run(clips: list[str | Path], syncs: list[dict], sents: list[dict], part: dic
            "metrics": E.compute_metrics(E.parse(edl)), "problems": E.validate(edl), "edl": show_path(edl_path),
            "seconds": {"look": round(t1 - t0, 2), "music": round(t2 - t1, 2), "plan": round(time.perf_counter() - t2, 2),
                        "total": round(time.perf_counter() - t0, 2)}, "_edl": edl}
-    (run_dir / "choir.json").write_text(json.dumps(res, indent=2, ensure_ascii=False) + "\n")
+    save(res, run_dir)
     if plot:
         _plot(res, looks, sents, music, run_dir / "choir.png")
     res.update(_run_dir=str(run_dir), _hook_input=hook_input, _hook_sent=hook_sent,
                _soundtrack=next(i for i, r in enumerate(res["clips"]) if r["key"] == res["soundtrack"]))
     return res
+
+
+def after_hook(res: dict, edl: dict) -> None:
+    """The credits (US-20 AC7) counted again on the final clip, HOOK's opening included; rewrites choir.json."""
+    res["phones_used"] = credit(res["clips"], edl, res["soundtrack"])
+    res["credits_from"] = "the final clip, HOOK included"
+    save(res, Path(res["_run_dir"]))
 
 
 def part_label(part: dict) -> str:
@@ -447,9 +530,11 @@ def summary(res: dict) -> str:
     return line + (f" ({len(out)} phone(s) left out: {out[0]['why_not']})" if out else "")
 
 
-def sent_summary(sents: list[dict]) -> str:
-    sing = [s for s in sents if any(e["type"] == "singing" for e in s.get("events", []))]
-    return f"SENT: the fan sings on {len(sing)}/{len(sents)} phones"
+def sent_summary(sents: list[dict], syncs: list[dict]) -> str:
+    """One line for the UI: on how many of the phones SYNC placed the fan sings (CHOIR uses no other phone)."""
+    placed = [se for se, sy in zip(sents, syncs, strict=True) if sy.get("status") == "ok"]
+    sing = [s for s in placed if any(e["type"] == "singing" for e in (s or {}).get("events", []))]
+    return f"SENT: the fan sings on {len(sing)}/{len(placed)} placed phones"
 
 
 # ------------------------------------------------------------------ debug plot
