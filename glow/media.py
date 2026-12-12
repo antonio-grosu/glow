@@ -63,6 +63,14 @@ def creation_time(path: str | Path) -> datetime | None:
     return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
 
 
+def write_frame(video: Path, t: float, out: Path, width: int) -> None:
+    """Save the frame at `t` seconds as a JPEG `width` pixels wide (the height keeps the picture's shape)."""
+    run(["ffmpeg", "-y", "-v", "error", "-ss", f"{t:.3f}", "-i", str(video), "-frames:v", "1",
+         "-vf", f"scale={width}:-2", "-q:v", "3", str(out)])
+    if not out.exists():
+        raise FFmpegError(f"{video.name} has no frame at {t:.3f} s")
+
+
 def with_constant_frame_rate(path: Path, out_dir: Path) -> Path:
     """The clip itself if its frames are evenly spaced; otherwise a copy in out_dir at its nominal frame rate, so that
     frame n is at n / fps as LOOK, the renderer and the checks assume (phones and TikTok often vary the spacing).
