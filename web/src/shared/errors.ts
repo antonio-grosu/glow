@@ -25,6 +25,9 @@ const COPY: Record<string, string> = {
   too_many_in_progress: 'Ai deja 3 clipuri în lucru. Așteaptă să fie gata unul.',
   not_failed: 'Clipul nu a eșuat, nu trebuie trimis din nou.',
   not_finished: 'Clipul nu e gata încă.',
+  bad_invite: 'Codul nu e valid.',
+  group_full: 'Crew-ul e plin (8/8).',
+  bad_name: 'Numele crew-ului are între 1 și 40 de caractere.',
 };
 const FALLBACK = 'Ceva n-a mers. Încearcă din nou.';
 
