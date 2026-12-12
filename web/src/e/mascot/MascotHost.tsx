@@ -5,23 +5,22 @@ import { MascotSpot, type Layout } from './MascotSpot';
 import { NOTHING_ON_SCREEN, placeFor, readPage, sameScreen, type OnScreen } from './places';
 
 /**
- * What the page shows, kept up to date. App.tsx's root attributes are watched everywhere (cheap: three attributes);
- * the whole tree only where a result can appear (the result and studio screens), to see the before/after pair.
+ * What the page shows, kept up to date: App.tsx's root attributes, and elements coming and going (the before/after
+ * pair, a dialog). Checked at most once a frame; a check is a handful of selectors.
  */
 function usePage(): OnScreen {
   const [page, setPage] = useState<OnScreen>(NOTHING_ON_SCREEN);
-  const deep = page.screen === 'result' || page.screen === 'studio';
   useEffect(() => {
     let raf = 0;
     const check = () => { raf = 0; const p = readPage(); setPage((prev) => (sameScreen(prev, p) ? prev : p)); };
     const later = () => { if (!raf) raf = requestAnimationFrame(check); };
     const mo = new MutationObserver(later);
     mo.observe(document.getElementById('root') ?? document.body, {
-      subtree: true, attributes: true, attributeFilter: ['data-screen', 'data-result', 'data-core'], childList: deep,
+      subtree: true, childList: true, attributes: true, attributeFilter: ['data-screen', 'data-result', 'data-core'],
     });
     check();
     return () => { mo.disconnect(); cancelAnimationFrame(raf); };
-  }, [deep]);
+  }, []);
   return page;
 }
 
@@ -38,7 +37,8 @@ const RESULT_LAYOUTS: readonly Layout[] = [{}, { size: 64, compact: true }];
  * - The result (before / after): a line about the edit, then that ECHO's numbers are simulated; the bubble beside
  *   the crab in the bottom-left corner, or a smaller crab and bubble. Glow never covers the videos or the agents'
  *   report: where even the small one would (phones, narrow or short windows), it stays away.
- * - Nothing on login, the session check, upload, the studio's agents, staff or any other screen.
+ * - Nothing on login, the session check, upload, the studio's agents, staff or any other screen, nor while a
+ *   dialog is open (e.g. FE-07's perks celebration, which has its own crab): the tips wait until it closes.
  *
  * Drop-ins for screens that are not built yet: add a place in places.ts and one line here, e.g. on Perks (FE-07)
  * `<MascotSpot place="perks" lines={[LINES.noPerks]} />`, Crew `lines={[LINES.noCrew]}`, the empty Clipurile mele
