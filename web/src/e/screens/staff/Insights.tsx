@@ -3,23 +3,23 @@ import { Hud } from '../../App';
 import { AGENT, FESTIVALS, type FestivalId } from '../../../shared/data';
 import { errorCopy } from '../../../shared/errors';
 import { count, fmtViews } from '../../../shared/format';
-import { fetchEditInsights, headlineText, ratioText, medianOf, type EditInsights, type InsightsDimension, type InsightsMetric, type InsightsSource } from '../../../shared/insights';
+import { fetchEditInsights, fetchOriginInsights, headlineText, ratioText, medianOf, originText, ORIGIN_LABEL, type EditInsights, type InsightsDimension, type InsightsMetric, type InsightsSource, type OriginInsights } from '../../../shared/insights';
 
-type Load = { state: 'loading' } | { state: 'ready'; insights: EditInsights } | { state: 'failed'; message: string };
+type Load<T> = { state: 'loading' } | { state: 'ready'; insights: T } | { state: 'failed'; message: string };
 type Layout = 'charts' | 'table';
 
 const METRIC_WORD: Record<InsightsMetric, string> = { views: 'vizualizărilor', shares: 'distribuirilor' };
 
-function useEditInsights(source: InsightsSource, festival: FestivalId | null, attempt: number): Load {
-  const [load, setLoad] = useState<Load>({ state: 'loading' });
+function useInsights<T>(fetchInsights: (source: InsightsSource, festival: FestivalId | null) => Promise<T>, source: InsightsSource, festival: FestivalId | null, attempt: number): Load<T> {
+  const [load, setLoad] = useState<Load<T>>({ state: 'loading' });
   useEffect(() => {
     let active = true;
     setLoad({ state: 'loading' });
-    fetchEditInsights(source, festival)
+    fetchInsights(source, festival)
       .then((insights) => { if (active) setLoad({ state: 'ready', insights }); })
       .catch((error: unknown) => { if (active) setLoad({ state: 'failed', message: errorCopy(error) }); });
     return () => { active = false; };
-  }, [source, festival, attempt]);
+  }, [fetchInsights, source, festival, attempt]);
   return load;
 }
 
@@ -30,7 +30,8 @@ export function Insights() {
   const [metric, setMetric] = useState<InsightsMetric>('views');
   const [layout, setLayout] = useState<Layout>('charts');
   const [attempt, setAttempt] = useState(0);
-  const load = useEditInsights(source, festival, attempt);
+  const load = useInsights(fetchEditInsights, source, festival, attempt);
+  const origin = useInsights(fetchOriginInsights, source, festival, attempt);
 
   return (
     <div className="staff-screen">
@@ -56,6 +57,7 @@ export function Insights() {
             </div>
           )}
           {load.state === 'ready' && <Findings insights={load.insights} metric={metric} layout={layout} onShowSimulated={() => setSource('simulated')} />}
+          {load.state === 'ready' && <OriginCard load={origin} metric={metric} />}
         </div>
       </Hud>
     </div>
@@ -109,6 +111,36 @@ function DimensionChart({ dimension, metric, simulated }: { dimension: InsightsD
             </svg>
           </li>
         ))}
+      </ul>
+    </figure>
+  );
+}
+
+/** "Cu GLOW vs fără GLOW" (US-13): the median of each group; staff never see a fan's posts, only these totals. */
+function OriginCard({ load, metric }: { load: Load<OriginInsights>; metric: InsightsMetric }) {
+  if (load.state === 'loading') return <p className="staff-note" role="status">Se încarcă comparația cu GLOW…</p>;
+  if (load.state === 'failed') return <p className="staff-note" role="alert">Comparația cu GLOW nu s-a încărcat. {load.message}</p>;
+  const insights = load.insights;
+  const valueOf = (g: OriginInsights['groups'][number]) => (metric === 'views' ? g.median_views : g.median_shares);
+  const longest = Math.max(1, ...insights.groups.map((g) => valueOf(g) ?? 0));
+  return (
+    <figure className="ins-chart ins-origin" aria-label="Cu GLOW vs fără GLOW">
+      <figcaption><b>Cu GLOW vs fără GLOW</b>{insights.simulated && <SimulatedBadge />}</figcaption>
+      <p className="ins-sub">{originText(insights)}</p>
+      <ul>
+        {insights.groups.map((g) => {
+          const value = valueOf(g);
+          return (
+            <li key={g.origin} className={g.low_sample ? 'low' : ''}>
+              <span className="ins-label">{ORIGIN_LABEL[g.origin]}</span>
+              <span className="ins-value">{value === null ? '—' : fmtViews(value)} · {count(g.n, 'postare', 'postări')}{g.low_sample && ' · prea puține postări'}</span>
+              <svg className="ins-bar" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true">
+                <rect className="track" width="100" height="4" />
+                <rect width={((value ?? 0) / longest) * 100} height="4" />
+              </svg>
+            </li>
+          );
+        })}
       </ul>
     </figure>
   );

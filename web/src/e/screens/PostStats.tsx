@@ -12,17 +12,18 @@ const TREND_W = 120;
 const TREND_H = 28;
 const NUMBERS: [keyof Pick<Snapshot, 'views' | 'likes' | 'comments' | 'shares'>, string][] = [['views', 'vizualizări'], ['likes', 'aprecieri'], ['comments', 'comentarii'], ['shares', 'distribuiri']];
 
-/** The linked post's numbers (US-05): refetched every minute while open, "Reîmprospătează" at most once a minute. */
-export function PostStats({ clipId, post, onLatest }: { clipId: string; post: Post; onLatest: (latest: Snapshot | null) => void }) {
+/** A followed post's numbers (US-05, US-13): refetched every minute while open, "Reîmprospătează" at most once a minute. A post made without GLOW has no clip (clipId null). */
+export function PostStats({ clipId, post, onLatest }: { clipId: string | null; post: Post; onLatest: (latest: Snapshot | null) => void }) {
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [waitS, setWaitS] = useState(0);
   const [refreshing, setRefreshing] = useState<'idle' | 'sending' | string>('idle');
   const [now, setNow] = useState(Date.now());
 
   const fetchAll = useCallback(async () => {
+    if (!clipId) return { stats: await fetchPostStats(null, post.id), gone: post.status !== 'active' };
     const [stats, clip] = await Promise.all([fetchPostStats(clipId, post.id), fetchClip(clipId)]);
     return { stats, gone: clip.posts.find((p) => p.id === post.id)?.status !== 'active' };
-  }, [clipId, post.id]);
+  }, [clipId, post.id, post.status]);
 
   useEffect(() => {
     let active = true;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatRatio, headlineText, NO_HEADLINE, ratioText, type EditInsights, type InsightsHeadline } from './insights';
+import { formatRatio, headlineText, NO_HEADLINE, originText, ratioText, type EditInsights, type InsightsHeadline, type OriginInsights } from './insights';
 
 const group = (value: string, label: string) => ({ value, label, n: 40, median_views: 1000, median_shares: 10, vs_overall: 1, low_sample: false });
 
@@ -55,5 +55,24 @@ describe('ratioText', () => {
   it('shows the ratio, or a dash when the server sends null (all clips at 0 views)', () => {
     expect(ratioText(1.33)).toBe('1,3×');
     expect(ratioText(null)).toBe('—');
+  });
+});
+
+describe('originText', () => {
+  const origin = (vs_external: number | null): OriginInsights => ({
+    source: 'simulated', simulated: true, festival: null, min_n: 5, vs_external,
+    groups: [{ origin: 'glow', n: 42, median_views: 31200, median_shares: 410, low_sample: false }, { origin: 'external', n: 18, median_views: 17400, median_shares: 190, low_sample: false }],
+  });
+
+  it('says how many times more views the posts made with GLOW get', () => {
+    expect(originText(origin(1.79))).toBe('Postările făcute cu GLOW au de 1,8 ori mai multe vizualizări decât cele fără GLOW.');
+  });
+
+  it('says it the other way round when the posts made without GLOW get more', () => {
+    expect(originText(origin(0.5))).toBe('Postările fără GLOW au de 2 ori mai multe vizualizări decât cele făcute cu GLOW.');
+  });
+
+  it('explains why there is no comparison when the server sends null', () => {
+    expect(originText(origin(null))).toBe('Încă nu se poate compara: e nevoie de cel puțin 5 postări în fiecare grup.');
   });
 });

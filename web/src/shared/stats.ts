@@ -22,12 +22,15 @@ export type Refreshed = { kind: 'stats'; stats: PostStats } | { kind: 'too_soon'
 
 export const REFETCH_MS = 60_000;
 
-const postPath = (clipId: string, postId: string) => `/api/clips/${encodeURIComponent(clipId)}/posts/${encodeURIComponent(postId)}`;
+/** A post of a GLOW clip lives under its clip; a TikTok made without GLOW (BE-16) has none. */
+const postPath = (clipId: string | null, postId: string) => (clipId
+  ? `/api/clips/${encodeURIComponent(clipId)}/posts/${encodeURIComponent(postId)}`
+  : `/api/posts/${encodeURIComponent(postId)}`);
 
-export const fetchPostStats = (clipId: string, postId: string) => getJson<PostStats>(`${postPath(clipId, postId)}/stats`);
+export const fetchPostStats = (clipId: string | null, postId: string) => getJson<PostStats>(`${postPath(clipId, postId)}/stats`);
 
 /** "Reîmprospătează": the numbers fetched now, or how long to wait (at most once a minute per post). */
-export async function refreshPostStats(clipId: string, postId: string): Promise<Refreshed> {
+export async function refreshPostStats(clipId: string | null, postId: string): Promise<Refreshed> {
   try {
     return { kind: 'stats', stats: await (await apiFetch(`${postPath(clipId, postId)}/refresh`, { method: 'POST' })).json() };
   } catch (error) {
