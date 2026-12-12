@@ -8,7 +8,9 @@ import { USER } from './data';
 import { isPublic, parse, type Route } from './router';
 import { setState } from './store';
 
-export interface User { id: string; role: 'fan' | 'staff'; display_name: string | null; email_masked: string; badges?: Badge[] }
+/** `terms` (BE-20): the current version and the newest one this user accepted. The demo user has none. */
+export interface UserTerms { current_version: string; accepted_version: string | null }
+export interface User { id: string; role: 'fan' | 'staff'; display_name: string | null; email_masked: string; badges?: Badge[]; terms?: UserTerms }
 
 export const MIN_PASSWORD_CHARS = 8;
 export const MAX_PASSWORD_CHARS = 128;
