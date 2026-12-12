@@ -36,7 +36,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal, Protocol, runtime_checkable
 
-from glow import db
+from glow import db, perks
 from glow.auth import env_limit, iso, parse_iso, utc_now
 
 Source = Literal["tiktok", "simulated"]
@@ -302,12 +302,14 @@ def save(results: Mapping[PostId, Result], now: datetime) -> None:
             else:
                 conn.execute("UPDATE clip_posts SET last_refresh_at = ?, last_error = ? WHERE id = ?",
                              (iso(now), result.detail, post_id))
+    perks.after_refresh([post_id for post_id, result in results.items() if isinstance(result, Snapshot)])  # BE-09
 
 
-def get_post(clip_id: str, post_id: str, user_id: str) -> dict | None:
-    """The clip_posts row if it is this clip's post and belongs to this user, else None (also when it does not exist)."""
-    return db.connect().execute(f"SELECT {POST_COLUMNS} FROM clip_posts WHERE id = ? AND clip_id = ? AND user_id = ?",
-                                (post_id, clip_id, user_id)).fetchone()
+def get_post(clip_id: str | None, post_id: str, user_id: str) -> dict | None:
+    """The clip_posts row if it belongs to this user and, when clip_id is given, is that clip's post; else None (also
+    when it does not exist). clip_id None: any of the user's posts, with or without GLOW (BE-16)."""
+    return db.connect().execute(f"SELECT {POST_COLUMNS} FROM clip_posts WHERE id = ? AND user_id = ? "
+                                "AND (? IS NULL OR clip_id = ?)", (post_id, user_id, clip_id, clip_id)).fetchone()
 
 
 def refresh_post(post_id: str, now: datetime | None = None, provider_for=provider_for) -> Result | None:
@@ -389,13 +391,14 @@ def stats_body(post: dict, now: datetime) -> dict:
 
 
 def totals(user_id: str) -> dict:
-    """GET /api/me/stats: the user's linked posts and the sum of each one's latest numbers. `simulated` is true when any
-    of those numbers is simulated (CLAUDE.md §4.5). A post without a snapshot yet counts with 0."""
+    """GET /api/me/stats: the user's posts of GLOW clips and the sum of each one's latest numbers. Posts made without
+    GLOW (BE-16) are for analysis only and stay out. `simulated` is true when any of those numbers is simulated
+    (CLAUDE.md §4.5). A post without a snapshot yet counts with 0."""
     rows = db.connect().execute(
         "SELECT s.views, s.likes, s.comments, s.shares, s.source FROM clip_posts p "
         "LEFT JOIN post_stats s ON s.post_id = p.id "
         "AND s.fetched_at = (SELECT MAX(fetched_at) FROM post_stats WHERE post_id = p.id) "
-        "WHERE p.user_id = ?", (user_id,)).fetchall()
+        "WHERE p.user_id = ? AND p.origin = 'glow'", (user_id,)).fetchall()
     total = {"posts": len(rows)}
     for key in ("views", "likes", "comments", "shares"):
         total[key] = sum(row[key] or 0 for row in rows)

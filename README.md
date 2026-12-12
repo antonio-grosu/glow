@@ -187,6 +187,8 @@ GLOW never posts. The fan posts their clip on TikTok, then links the post to the
 - GLOW only ever fetches TikTok's own hosts, follows at most 3 redirects (each checked before it is followed), and
   gives TikTok 5 s.
 - `DELETE /api/clips/{id}/posts/{post_id}` unlinks (`204`). `GET /api/clips` and `GET /api/clips/{id}` carry `posts`.
+- Every Post carries `clip_id`, `origin` (`"glow"`, or `"external"` for a TikTok made without GLOW, below) and
+  `festival` (a GLOW post's is its clip's).
 - A link does not prove the fan owns the post: `verified` stays `false` until the fan connects TikTok (BE-08).
 - **The existence check is best effort.** TikTok's oEmbed answers a real video and a made-up id alike (checked live on
   2026-12-12), so GLOW also reads the video's own page: `statusCode` 0 links the post with `"checked": true` (author
@@ -215,6 +217,75 @@ GLOW follows the views, likes, comments and shares of a linked TikTok post (cont
 | `GLOW_STATS_REFRESH_S` | `900` | seconds between two refreshes of a post; e.g. `30` to watch the job work |
 
 `docker compose run --rm glow python -m glow.stats <video id>` prints a video's simulated numbers over 30 days.
+
+### TikToks made without GLOW, and the comparison
+
+Fans can also follow the festival TikToks they posted without GLOW, so staff can compare them with GLOW's posts
+(`glow/posts_api.py`, `glow/origin_insights_api.py`; contract in `docs/planning/user-stories-plan.md`, BE-16). These
+posts are for analysis only: they never count for perks (team decision Q15) and stay out of `/api/me/stats`.
+
+- `POST /api/posts` `{"url", "festival"}` follows one: `201` with the Post, `"origin": "external"`, `"clip_id": null`.
+  The same checks as a clip's link (`400 not_a_tiktok_video`, `422 tiktok_video_unavailable`, `504 tiktok_unreachable`,
+  `checked`), and the first stats snapshot at once. `400 unknown_festival` without a known festival;
+  `409 external_post_limit` past 50 per fan.
+- A video is followed once, whatever its origin: following a video already linked to a clip is `409 already_tracked`,
+  and linking a followed video to a clip is `409 already_linked`. To move it to a clip, stop following it first.
+- `GET /api/posts?origin=glow|external|all&limit=20&before=<cursor>` lists my followed posts, newest first, each with
+  its `latest` snapshot and `source`; `next` is the cursor of the next page.
+- `DELETE /api/posts/{post_id}` stops following a post made without GLOW (`204`, its snapshots go with it). A GLOW
+  post answers `409 use_clip_unlink`: unlink it from its clip.
+- `GET /api/posts/{post_id}/stats` and `POST /api/posts/{post_id}/refresh` serve every followed post, with the
+  bodies and errors of BE-07. The clip paths above are their aliases, for that clip's post.
+- The refresh job and the providers treat these posts exactly like GLOW posts: active, linked in the last 30 days,
+  every 15 minutes; simulated with `GLOW_STATS_SIMULATED=1`, TikTok's once the post is verified (BE-08).
+- Staff: `GET /api/staff/insights/origin?festival=<id>&source=real|simulated` gives, per origin, the number of posts
+  and the median views and shares of their latest snapshots, `low_sample` under 5 posts, and `vs_external` (GLOW's
+  median views over the others', null unless both groups have 5). `real` counts verified posts whose latest numbers
+  come from TikTok, so it stays empty until TikTok connect; `simulated` (the default) is labelled. Staff see only
+  these aggregates, never a fan's posts.
+
+### Perks
+
+Fans unlock perks for posting their GLOW clips (contract in `docs/planning/user-stories-plan.md`, BE-09; catalogue in
+`data/perks.json`; code in `glow/perks.py` and `glow/perks_api.py`).
+
+- `GET /api/me/perks[?festival=<id>]` lists the fan's `unlocked` perks (title, description, the `code` of a festival
+  perk, `demo`, the clip that unlocked it) and the `locked` ones with their rule and `progress`
+  (`{"current": 2, "target": 3, "unit": "nights" | "views"}`). Without `festival`, every festival's perks;
+  `400 unknown_festival` for an unknown id.
+- `GET /api/me` adds `"badges": [{"perk_id", "title"}]`.
+- Perks unlock on rules GLOW can trust, checked after a link, after each stats refresh and at the end of each run:
+  the first linked post of a festival, a number of different nights with a finished edit, a views threshold. A post
+  counts only if it is checked or verified; posts made without GLOW never count. Staff picks and crew edits come
+  with BE-15 and BE-13.
+- **DEMO:** a festival perk is a placeholder until the festival approves it, and views count for real only on TikTok's
+  own numbers for a verified post. Either way the perk shows `"demo": true` and its code is never given at the festival.
+- A perk unlocks once per fan and is never taken back. Festival perks get an 8-character code that staff redeem.
+- **Staff redeem codes** (`glow/perk_codes_api.py`, staff only: a fan gets `403`):
+  - `GET /api/staff/perks/{code}` answers `{"code", "perk": {"perk_id", "title", "festival"}, "status": "valid" |
+    "used" | "demo", "used_at", "used_by": {"display_name"} | null}`, or `404 invalid_code`.
+  - `POST /api/staff/perks/{code}/redeem` marks it used, once: `200` (same body, `"used"`), `409 already_used` (with
+    `used_at` and `used_by`), `409 demo_code` (a DEMO perk is never given), `404 invalid_code`.
+  - Codes are case-insensitive; spaces and dashes are ignored (`k7q2-9mzd`). Each staff member may make 30 checks a
+    minute (`429 too_many_checks`, `Retry-After`). The fan's `GET /api/me/perks` then shows the code's `used_at`.
+- **Priority lane:** a fan who unlocks it gets their clips edited first until the end of that event night (or the next
+  06:00 in Romania when that end is unknown or past). At least every second clip the worker starts is a normal one.
+
+### TikTok connect: demo mode for now
+
+Real TikTok connect (BE-08: OAuth, tokens, real numbers) is not built yet: it needs the TikTok developer app
+(`docs/tiktok-app-setup.md`) and the HTTPS domain `glow.grosu-development.com`, whose callback will be
+`https://glow.grosu-development.com/api/tiktok/callback`. Until then a labelled **DEMO stand-in** keeps every TikTok
+screen working without ever calling TikTok (`glow/tiktok.py`, `glow/tiktok_api.py`):
+
+- `GLOW_TIKTOK_DEMO=1`: "Conectează TikTok" (`GET /api/tiktok/connect`) connects a dummy account from
+  `data/demo/tiktok_demo.json` ("GLOW demo (simulat)") and returns to `/#/clips?tiktok=connected`;
+  `DELETE /api/tiktok` disconnects. `GET /api/me` shows it: `"tiktok": {"available", "connected", "display_name",
+  "status", "demo": true}`. The demo never marks a post verified and never makes a number real: stats stay
+  simulated and views perks stay DEMO.
+- Otherwise: `available: false`, and connect answers `503 tiktok_not_configured`.
+- `docker-compose.yml` turns on `GLOW_STATS_SIMULATED=1` and `GLOW_TIKTOK_DEMO=1` for the demo. A real server sets both
+  to `0` in its env file. The tests ignore them (`tests/conftest.py`).
 
 ### Good to know
 

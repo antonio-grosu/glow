@@ -37,13 +37,14 @@ def add_clip(user_id: str, clip_id: str = "c_1") -> str:
     return clip_id
 
 
-def add_post(user_id: str, clip_id: str, post_id: str = "p_1", video_id: str = "7312345678901234567",
-             linked_at: datetime = T0, status: str = "active", verified: int = 0) -> str:
+def add_post(user_id: str, clip_id: str | None, post_id: str = "p_1", video_id: str = "7312345678901234567",
+             linked_at: datetime = T0, status: str = "active", verified: int = 0, festival: str = "beachplease") -> str:
+    """A post of the clip, as BE-06 links it; clip_id None: a post made without GLOW (BE-16)."""
     db.connect().execute(
-        "INSERT INTO clip_posts (id, clip_id, user_id, url, video_id, author_name, title, verified, status, linked_at) "
-        "VALUES (?, ?, ?, ?, ?, 'fan', '', ?, ?, ?)",
-        (post_id, clip_id, user_id, f"https://www.tiktok.com/@fan/video/{video_id}", video_id, verified, status,
-         auth.iso(linked_at)))
+        "INSERT INTO clip_posts (id, clip_id, user_id, origin, festival, url, video_id, author_name, title, verified,"
+        " status, linked_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'fan', '', ?, ?, ?)",
+        (post_id, clip_id, user_id, "glow" if clip_id else "external", festival,
+         f"https://www.tiktok.com/@fan/video/{video_id}", video_id, verified, status, auth.iso(linked_at)))
     return post_id
 
 
