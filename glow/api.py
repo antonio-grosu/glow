@@ -24,7 +24,7 @@ from uuid import uuid4
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, StreamingResponse
 
-from glow import db, doctor, errors, orchestrator
+from glow import auth_api, db, doctor, errors, orchestrator
 from glow.errors import ApiError
 from glow.media import FFmpegError, probe
 
@@ -49,6 +49,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="GLOW", lifespan=lifespan)
 errors.install(app)
+app.include_router(auth_api.router)   # accounts: /api/auth/*, /api/me (glow/auth_api.py)
 worker = ThreadPoolExecutor(max_workers=1)
 
 
