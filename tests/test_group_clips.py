@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -59,10 +60,14 @@ def env(tmp_path, monkeypatch, stand_in):
 
 @pytest.fixture
 def live(tmp_path, monkeypatch, stand_in):
-    """Like env, but SYNC really runs on the shared worker."""
+    """Like env, but SYNC really runs on the worker: a one-thread worker of this test's own, stopped afterwards, so no
+    thread is left running into later tests (a test that forks processes warns about it)."""
     _env(tmp_path, monkeypatch, stand_in, record_jobs=False)
+    worker = ThreadPoolExecutor(max_workers=1)
+    monkeypatch.setattr(api, "worker", worker)
     with TestClient(api.app) as client:
         yield SimpleNamespace(client=client, tmp=tmp_path)
+    worker.shutdown(wait=True)
 
 
 def _signup(name: str, display_name: str | None = None) -> TestClient:
@@ -153,7 +158,8 @@ def test_the_migration_applies_on_an_empty_database(temp_database):
 def test_the_migration_applies_on_top_of_todays_database(temp_database, tmp_path):
     folder = tmp_path / "migrations"
     folder.mkdir()
-    today = ["001_auth.sql", "002_clips.sql", "007_groups.sql", "014_terms.sql", "015_password_resets.sql"]
+    today = [f.name for _, f in db.migration_files() if f.name != "008_group_clips.sql"]   # 001, 002, 007, 014, ...
+    assert {"001_auth.sql", "002_clips.sql", "007_groups.sql", "014_terms.sql", "015_password_resets.sql"} <= set(today)
     for name in today:
         shutil.copy(db.MIGRATIONS / name, folder / name)
     assert db.migrate(folder) == today
@@ -775,6 +781,8 @@ def test_end_to_end_the_stand_in_phones_land_where_they_were_filmed(live, stand_
 def test_end_to_end_fan_01_to_fan_04_overlap_as_in_the_ground_truth(tmp_path, monkeypatch):
     """BE-11's done-when: dropping fan_01 ... fan_04 gives the overlaps of footage/ground_truth.json within 1 ms."""
     monkeypatch.setattr(api, "RUNS_DIR", tmp_path / "web")
+    worker = ThreadPoolExecutor(max_workers=1)
+    monkeypatch.setattr(api, "worker", worker)
     truth = json.loads((ROOT / "footage" / "ground_truth.json").read_text())["fans"]
     files = {f"fan_0{i}": ROOT / "footage" / "fans" / f"fan_0{i}.mp4" for i in range(1, 5)}
     spans = {}
@@ -784,3 +792,4 @@ def test_end_to_end_fan_01_to_fan_04_overlap_as_in_the_ground_truth(tmp_path, mo
         spans[name] = (start, start + min(info["video"]["duration"], info["audio"]["duration"]))
     with TestClient(api.app):
         crew_drop_and_check([_signup("ana"), _signup("bogdan")], files, spans)
+    worker.shutdown(wait=True)
