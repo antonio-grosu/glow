@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import errno
 import json
+import logging
 import shutil
+import sqlite3
 import threading
 import time
 from dataclasses import replace
@@ -25,7 +27,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from glow import api, clips, crew_runs, db, festivals, group_clips, orchestrator, perks, users
+from glow import api, assign, clips, crew_runs, db, festivals, group_clips, orchestrator, perks, users
 from glow.agents import crew as CREW
 from glow.agents import sync as SYNC
 from glow.media import show_path, write_frame
@@ -122,10 +124,12 @@ def links(run_id: str) -> list[str]:
     return sorted(p.name for p in folder.iterdir()) if folder.exists() else []
 
 
-def fake_run_crew(calls: list | None = None, error: Exception | None = None, soundtrack: int = 1, during=None):
+def fake_run_crew(calls: list | None = None, error: Exception | None = None, soundtrack: int = 1, during=None,
+                  unused: tuple[int, ...] = ()):
     """Stands in for orchestrator.run_crew: two steps (and `during()` between them), then what the real one leaves in
-    the run folder (the soundtrack's sync.json and sent.json in its clips/ folder, edit.edl.json, hook.json, glow.json,
-    final.mp4: a copy of the first video) and its report, or the error."""
+    the run folder (the soundtrack's sync.json and sent.json in its clips/ folder, edit.edl.json with every video as a
+    source and a segment of each but the `unused` ones, crew.json, hook.json, glow.json, final.mp4: a copy of the first
+    video) and its report, or the error."""
     def run_crew(clips_, run_dir, on_step=lambda e: None, metadata_path=None, render=True, log=print):
         paths = [Path(c) for c in clips_]
         if calls is not None:
@@ -140,7 +144,16 @@ def fake_run_crew(calls: list | None = None, error: Exception | None = None, sou
         (folder / "sync.json").write_text(json.dumps({"status": "ok", "artist": "Yeat", "song": "FE!N",
                                                       "section": "chorus", "confidence": 0.9}))
         (folder / "sent.json").write_text(json.dumps({"agent": "SENT", "peaks": []}))
-        (run_dir / "edit.edl.json").write_text(json.dumps({"metrics": {"duration_s": 16.6}}))
+        key = lambda p: f"fan:{p.name}"                                         # noqa: E731
+        used = [k for k in range(len(paths)) if k not in unused or k == soundtrack]
+        (run_dir / "edit.edl.json").write_text(json.dumps({
+            "sources": {key(p): {"path": show_path(p), "kind": "fan", "master_offset_s": 10.0} for p in paths},
+            "audio": {"source": key(paths[soundtrack]), "loudness_lufs": -15},
+            "segments": [{"source": key(paths[k]), "in_s": 0.0, "out_s": 1.0} for k in used if k != soundtrack],
+            "metrics": {"duration_s": 16.6}}))
+        (run_dir / "crew.json").write_text(json.dumps({"clips": [
+            {"clip": show_path(p), "used": k in used, "why_not": None if k in used else "not needed"}
+            for k, p in enumerate(paths)]}))
         (run_dir / "hook.json").write_text(json.dumps({"hook": {"start_s": 0.0}, "moment": {"t": 0.5},
                                                        "caption": {"text": "POV: drop-ul la Yeat"}}))
         (run_dir / "glow.json").write_text(json.dumps({"ok": True, "lines": ["CREW: 2 angles"], "seconds": {}}))
@@ -186,7 +199,7 @@ def test_the_migration_applies_on_an_empty_database(temp_database):
     conn = db.connect()
     assert {"group_id", "error_code"} <= {c["name"] for c in conn.execute("PRAGMA table_info(clips)")}
     (fk,) = [f for f in conn.execute("PRAGMA foreign_key_list(clips)") if f["from"] == "group_id"]
-    assert (fk["table"], fk["to"], fk["on_delete"]) == ("groups", "id", "CASCADE")
+    assert (fk["table"], fk["to"], fk["on_delete"]) == ("groups", "id", "SET NULL")
 
 
 def test_the_migration_applies_on_top_of_every_other_migration(temp_database, tmp_path):
@@ -211,8 +224,9 @@ def test_the_migration_applies_on_top_of_every_other_migration(temp_database, tm
                  " created_at) VALUES ('crew_1', 'u_1', 'crew', 'g_1', 'a.mp4', 'r', 'beachplease', '{}', 't')")
     with pytest.raises(Exception, match="FOREIGN KEY"):
         conn.execute("UPDATE clips SET group_id = 'g_nope' WHERE id = 'crew_1'")
-    conn.execute("DELETE FROM groups WHERE id = 'g_1'")            # the last member left: its edits go with it
-    assert [r["id"] for r in conn.execute("SELECT id FROM clips")] == ["solo_1"]
+    conn.execute("DELETE FROM groups WHERE id = 'g_1'")            # the last member left: its edits stay, crew-less
+    assert [(r["id"], r["group_id"]) for r in conn.execute("SELECT id, group_id FROM clips ORDER BY id")] == \
+        [("crew_1", None), ("solo_1", None)]
 
 
 # --- starting a crew edit -------------------------------------------------------------------------------------------
@@ -681,35 +695,151 @@ def test_an_ended_edit_loses_the_raw_video_of_a_member_who_leaves_or_removes_it(
     assert bogdan.get(f"/api/clips/{run_id}/download").content == final            # the edit itself stays
 
 
-def test_a_queued_edit_keeps_a_leavers_video_until_it_ends(env, fan, monkeypatch):
-    ana, bogdan, cezar = fan("ana"), fan("bogdan"), fan("cezar")
+def tidied() -> bool:
+    """No tidy thread of crew_runs.after_removal (a removal inside a transaction) is still running."""
+    return not any(t.name.startswith("tidy-crew-edits-") and t.is_alive() for t in threading.enumerate())
+
+
+def three(env, monkeypatch, ana, bogdan, cezar) -> tuple[str, list[str], str]:
+    """A crew of the three, a video of each placed (10.0, 10.25, 10.5), and an edit ana started: (crew, videos, edit)."""
     group_id = crew(ana, bogdan, cezar)
     ids = place(env, monkeypatch, group_id, [(ana, 10.0), (bogdan, 10.25), (cezar, 10.5)])
-    run_id = start(ana, group_id).json()["id"]
+    return group_id, ids, start(ana, group_id).json()["id"]
+
+
+def test_a_queued_edit_leaves_a_leavers_video_out_when_it_starts(env, fan, monkeypatch):
+    ana, bogdan, cezar = fan("ana"), fan("bogdan"), fan("cezar")
+    group_id, ids, run_id = three(env, monkeypatch, ana, bogdan, cezar)
     assert cezar.delete(f"/api/groups/{group_id}/members/me").status_code == 204
-    wait_until(lambda: not (api.RUNS_DIR / "groups" / group_id / ids[2]).exists())
-    time.sleep(0.3)                                  # the tidy thread has run: the queued edit keeps all three
-    assert links(run_id) == [f"0{k + 1}_{i}.mp4" for k, i in enumerate(ids)]
+    wait_until(tidied)
+    assert links(run_id) == [f"0{k + 1}_{i}.mp4" for k, i in enumerate(ids)]      # queued: not tidied
     calls = []
-    assert make(monkeypatch, run_id, calls=calls)["status"] == "finished"
-    assert len(calls[0]["clips"]) == 3                               # cezar's angle is in the edit
-    assert links(run_id) == [f"01_{ids[0]}.mp4", f"02_{ids[1]}.mp4"]  # and his raw video gone once it ended
+    clip = make(monkeypatch, run_id, calls=calls)
+    assert [p.name for p in calls[0]["clips"]] == [f"01_{ids[0]}.mp4", f"02_{ids[1]}.mp4"]   # not CREW's
+    assert links(run_id) == [f"01_{ids[0]}.mp4", f"02_{ids[1]}.mp4"]
+    assert clip["status"] == "finished" and crew_runs.owners(clip) == [ana.user["id"], bogdan.user["id"]]
 
 
-def test_the_last_member_leaving_deletes_the_crews_edits_and_their_folders(env, fan, monkeypatch):
+def test_an_edit_being_made_keeps_a_leavers_video_until_it_ends(env, fan, monkeypatch):
+    ana, bogdan, cezar = fan("ana"), fan("bogdan"), fan("cezar")
+    group_id, ids, run_id = three(env, monkeypatch, ana, bogdan, cezar)
+
+    def cezar_leaves():
+        assert cezar.delete(f"/api/groups/{group_id}/members/me").status_code == 204
+        wait_until(tidied)
+        assert len(links(run_id)) == 3              # being made: kept
+
+    calls = []
+    clip = make(monkeypatch, run_id, calls=calls, during=cezar_leaves)
+    assert len(calls[0]["clips"]) == 3 and cezar.user["id"] in crew_runs.owners(clip)     # his angle is in it
+    assert links(run_id) == [f"01_{ids[0]}.mp4", f"02_{ids[1]}.mp4"]                       # his raw video went after
+
+
+def test_a_tidy_that_failed_is_made_up_for_when_the_edit_is_tried_again(env, fan, monkeypatch, caplog):
+    """The after-commit tidy fails (the database stayed locked): a retry still leaves the leaver's video out, and he
+    gets no perk of it."""
+    ana, bogdan, cezar = fan("ana"), fan("bogdan"), fan("cezar")
+    group_id, ids, run_id = three(env, monkeypatch, ana, bogdan, cezar)
+    assert make(monkeypatch, run_id, error=RuntimeError("the render broke"))["status"] == "failed"
+    real_tidy = crew_runs.tidy
+
+    def locked(*args):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(crew_runs, "tidy", locked)
+    assert cezar.delete(f"/api/groups/{group_id}/members/me").status_code == 204
+    wait_until(tidied)
+    assert len(links(run_id)) == 3 and "links to removed videos were not tidied" in caplog.text
+    monkeypatch.setattr(crew_runs, "tidy", real_tidy)
+    assert ana.post(f"/api/runs/{run_id}/retry").status_code == 202
+    calls = []
+    clip = make(monkeypatch, run_id, calls=calls)
+    assert [p.name for p in calls[0]["clips"]] == [f"01_{ids[0]}.mp4", f"02_{ids[1]}.mp4"]
+    assert links(run_id) == [f"01_{ids[0]}.mp4", f"02_{ids[1]}.mp4"]
+    assert clip["context"]["crew"]["used"] == [ana.user["id"], bogdan.user["id"]]
+    assert perk_holders("bp-crew") == {ana.user["id"], bogdan.user["id"]}
+
+
+def test_the_startup_sweep_does_what_a_tidy_could_not(env, fan, monkeypatch):
+    """Tidies that failed (an ended edit still linking a leaver's video; an edit whose crew was deleted, upload/ and
+    all) and a staging folder a stopped start left: the next startup cleans them; an edit in progress is not touched."""
+    ana, bogdan, cezar, dana, eva = fan("ana"), fan("bogdan"), fan("cezar"), fan("dana"), fan("eva")
+    group_id, ended = made(env, monkeypatch, ana, bogdan, cezar)                 # ana's and cezar's videos
+    gone_crew, orphan = made(env, monkeypatch, dana, eva)
+    other = ready_crew(env, monkeypatch, bogdan, eva)
+    queued = start(bogdan, other).json()["id"]
+    real_tidy = crew_runs.tidy
+    monkeypatch.setattr(crew_runs, "tidy", lambda *args: 1 / 0)
+    assert cezar.delete(f"/api/groups/{group_id}/members/me").status_code == 204
+    for member in (dana, eva):
+        assert member.delete(f"/api/groups/{gone_crew}/members/me").status_code == 204
+    assert bogdan.delete(f"/api/groups/{other}/clips/{video_ids(other)[0]}").status_code == 204
+    wait_until(tidied)
+    assert (len(links(ended)), len(links(orphan)), len(links(queued))) == (2, 2, 2)
+    staging = api.RUNS_DIR / f".{crew_runs.new_run_id(group_id)}.staging"
+    (staging / "upload").mkdir(parents=True)
+    monkeypatch.setattr(crew_runs, "tidy", real_tidy)
+    with TestClient(api.app):                        # the next startup
+        pass
+    assert links(ended) == [f"01_{video_ids(group_id)[0]}.mp4"]
+    assert links(orphan) == [] and (api.RUNS_DIR / orphan / "final.mp4").exists()
+    assert len(links(queued)) == 2 and not staging.exists()
+
+
+def test_the_last_member_leaving_keeps_the_edits_posts_and_stats_but_not_the_raw_videos(env, fan, monkeypatch,
+                                                                                          tiktok):
+    """CLAUDE.md §12 keeps edits, posts and stats: the crew goes, its edits stay with group_id NULL, their render, post
+    and stats; their raw videos go. Nobody reads them any more (the members who left, the staff member) and no list
+    shows them; a share-out does not give them out again."""
+    reviewer = staff("ioana")
     ana, bogdan = fan("ana"), fan("bogdan")
     group_id, finished = made(env, monkeypatch, ana, bogdan)
-    queued = start(bogdan, group_id).json()["id"]
-    assert run_folders() == sorted([finished, queued])
+    assert clips.get(finished)["assigned_to"] == reviewer.user["id"]
+    post = bogdan.post(f"/api/clips/{finished}/posts", json={"url": CANONICAL}).json()
+    db.connect().execute("INSERT INTO post_stats VALUES (?, '2026-07-11T10:00:00Z', 1200, 300, 12, 40, 'simulated')",
+                         (post["id"],))                  # a snapshot of its numbers (BE-07)
+    stats_before = db.connect().execute("SELECT count(*) AS n FROM post_stats").fetchone()["n"]
     for member in (ana, bogdan):
         assert member.delete(f"/api/groups/{group_id}/members/me").status_code == 204
-    wait_until(lambda: run_folders() == [])
-    assert crew_rows() == [] and not (api.RUNS_DIR / "groups" / group_id).exists()
-    crew_runs.process(queued)                        # the worker reaches the deleted edit: nothing happens
-    assert run_folders() == [] and crew_rows() == []
+    wait_until(tidied)
+    row = clips.get(finished)
+    assert (row["group_id"], row["status"], row["ok"], row["assigned_to"]) == (None, "finished", True, None)
+    assert links(finished) == [] and (api.RUNS_DIR / finished / "final.mp4").exists()
+    assert [r["id"] for r in db.connect().execute("SELECT id FROM clip_posts")] == [post["id"]]
+    assert db.connect().execute("SELECT count(*) AS n FROM post_stats").fetchone()["n"] == stats_before >= 1
+    for browser in (ana, bogdan, reviewer):
+        assert set(reads(browser, finished).values()) == {404}
+    assert reviewer.get("/api/staff/clips").json() == {"clips": [], "next": None, "open_count": 0}
+    assign.assign_finished(finished)                # the next share-out
+    assert clips.get(finished)["assigned_to"] is None
+    assert [c["id"] for c in ana.get("/api/clips").json()["clips"]] == []
 
 
-def test_an_edit_being_made_when_its_crew_is_deleted_leaves_no_folder(env, fan, monkeypatch):
+def test_the_worker_reaching_an_edit_whose_crew_was_deleted_fails_it_without_crew(env, fan, monkeypatch, caplog):
+    """The editing worker's own job (api.run_job), not crew_runs.process: no crash in the solo chain."""
+    caplog.set_level(logging.INFO)
+    ana, bogdan = fan("ana"), fan("bogdan")
+    group_id = ready_crew(env, monkeypatch, ana, bogdan)
+    queued = start(bogdan, group_id).json()["id"]
+    for member in (ana, bogdan):
+        assert member.delete(f"/api/groups/{group_id}/members/me").status_code == 204
+    wait_until(tidied)
+    assert len(links(queued)) == 2                  # queued: kept until the job
+    calls = []
+    monkeypatch.setattr(orchestrator, "run_crew", fake_run_crew(calls))
+    api.run_job(queued)
+    clip = clips.get(queued)
+    assert calls == [] and links(queued) == []
+    assert (clip["status"], clip["error"], clip["group_id"]) == \
+        ("failed", "the crew was deleted before its edit was made", None)
+    assert "its crew was deleted while it waited" in caplog.text
+    db.connect().execute("DELETE FROM clips WHERE id = ?", (queued,))
+    api.run_job(queued)                              # a clip whose row is gone: skipped
+    assert f"clip {queued} is gone: its job is skipped" in caplog.text
+
+
+def test_an_edit_being_made_when_its_crew_is_deleted_is_kept_without_its_raw_videos(env, fan, monkeypatch):
+    reviewer = staff("ioana")
     ana, bogdan = fan("ana"), fan("bogdan")
     group_id = ready_crew(env, monkeypatch, ana, bogdan)
     run_id = start(ana, group_id).json()["id"]
@@ -717,10 +847,13 @@ def test_an_edit_being_made_when_its_crew_is_deleted_leaves_no_folder(env, fan, 
     def everyone_leaves():
         for member in (ana, bogdan):
             assert member.delete(f"/api/groups/{group_id}/members/me").status_code == 204
-        wait_until(lambda: not (api.RUNS_DIR / run_id).exists())
+        wait_until(tidied)
+        assert len(links(run_id)) == 2              # being made: kept until it ends
 
-    assert make(monkeypatch, run_id, during=everyone_leaves) is None
-    assert run_folders() == [] and crew_rows() == []
+    clip = make(monkeypatch, run_id, during=everyone_leaves)
+    assert (clip["status"], clip["ok"], clip["group_id"], clip["assigned_to"]) == ("finished", True, None, None)
+    assert links(run_id) == [] and (api.RUNS_DIR / run_id / "final.mp4").exists()
+    assert set(reads(ana, run_id).values()) == {404} and reviewer.get("/api/staff/clips").json()["clips"] == []
 
 
 # --- the timeline and my clips --------------------------------------------------------------------------------------
@@ -791,6 +924,18 @@ def test_any_current_member_links_the_crew_edits_post_and_first_post_counts_for_
     assert [p["id"] for p in edit["posts"]] == [r.json()["id"]]
 
 
+def test_only_the_member_who_linked_the_post_unlinks_it(env, fan, monkeypatch, tiktok):
+    """Another member gets 404 and the post and its stats stay; the member who linked it may, even after leaving."""
+    ana, bogdan, cezar = fan("ana"), fan("bogdan"), fan("cezar")
+    group_id, run_id = made(env, monkeypatch, ana, bogdan, cezar)
+    post = bogdan.post(f"/api/clips/{run_id}/posts", json={"url": CANONICAL}).json()
+    assert code(ana.delete(f"/api/clips/{run_id}/posts/{post['id']}")) == (404, "not_found")
+    assert [r["id"] for r in db.connect().execute("SELECT id FROM clip_posts")] == [post["id"]]
+    assert bogdan.delete(f"/api/groups/{group_id}/members/me").status_code == 204
+    assert bogdan.delete(f"/api/clips/{run_id}/posts/{post['id']}").status_code == 204
+    assert db.connect().execute("SELECT count(*) AS n FROM clip_posts").fetchone()["n"] == 0
+
+
 # --- perks ----------------------------------------------------------------------------------------------------------
 
 def perk_holders(perk_id: str) -> set[str]:
@@ -825,6 +970,43 @@ def test_a_staff_pick_of_a_crew_edit_counts_for_each_member_whose_video_is_in_it
     r = reviewer.patch(f"/api/staff/clips/{run_id}", json={"review_status": "approved"})
     assert r.status_code == 200, r.text
     assert perk_holders("bp-picked") == {bogdan.user["id"], cezar.user["id"]}
+
+
+def test_a_member_whose_video_was_removed_before_a_retry_gets_neither_crew_edit_nor_staff_pick(env, fan,
+                                                                                               monkeypatch):
+    """The edit failed; cezar removed his video and stayed in the crew; ana tried again: it is made of ana's and
+    bogdan's videos, so the perks of it are theirs only."""
+    reviewer = staff("ioana")
+    ana, bogdan, cezar = fan("ana"), fan("bogdan"), fan("cezar")
+    group_id, ids, run_id = three(env, monkeypatch, ana, bogdan, cezar)
+    assert make(monkeypatch, run_id, error=RuntimeError("the render broke"))["status"] == "failed"
+    assert cezar.delete(f"/api/groups/{group_id}/clips/{ids[2]}").status_code == 204
+    assert ana.post(f"/api/runs/{run_id}/retry").status_code == 202
+    calls = []
+    clip = make(monkeypatch, run_id, calls=calls)
+    assert [p.name for p in calls[0]["clips"]] == [f"01_{ids[0]}.mp4", f"02_{ids[1]}.mp4"]
+    theirs = {ana.user["id"], bogdan.user["id"]}
+    assert clip["context"]["crew"]["used"] == [ana.user["id"], bogdan.user["id"]]
+    assert perk_holders("bp-crew") == theirs
+    assert reviewer.patch(f"/api/staff/clips/{run_id}", json={"review_status": "approved"}).status_code == 200
+    assert perk_holders("bp-picked") == theirs
+    facts = perks.read_facts(db.connect(), cezar.user["id"], "beachplease")
+    assert (facts.crew_edits, facts.picks) == ((), ())
+
+
+def test_an_angle_crew_leaves_out_counts_for_nobody_and_the_soundtrack_counts(env, fan, monkeypatch):
+    """CREW does not need cezar's angle (crew.json: used false; no segment of it in the final EDL): no perk for him.
+    Bogdan's video is the soundtrack, with no picture of it in the edit: his sound is in it, so it counts."""
+    reviewer = staff("ioana")
+    ana, bogdan, cezar = fan("ana"), fan("bogdan"), fan("cezar")
+    group_id, ids, run_id = three(env, monkeypatch, ana, bogdan, cezar)
+    clip = make(monkeypatch, run_id, unused=(1, 2))
+    rows = json.loads((api.RUNS_DIR / run_id / "crew.json").read_text())["clips"]
+    assert [r["used"] for r in rows] == [True, True, False]
+    assert clip["ok"] is True and clip["context"]["crew"]["used"] == [ana.user["id"], bogdan.user["id"]]
+    assert perk_holders("bp-crew") == {ana.user["id"], bogdan.user["id"]}
+    assert reviewer.patch(f"/api/staff/clips/{run_id}", json={"review_status": "approved"}).status_code == 200
+    assert perk_holders("bp-picked") == {ana.user["id"], bogdan.user["id"]}
 
 
 # --- the restart ----------------------------------------------------------------------------------------------------
