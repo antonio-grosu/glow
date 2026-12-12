@@ -1,4 +1,9 @@
 import { createRoot } from 'react-dom/client';
+import '@fontsource-variable/archivo/wdth.css';
+import '@fontsource-variable/space-grotesk';
+import '@fontsource/jetbrains-mono/400.css';
+import '@fontsource/jetbrains-mono/600.css';
+import './e/e.css';
+import { App } from './e/App';
 
-// Each design concept lives on its own branch (design/a-planet, design/b-sea-of-lights, ...).
-createRoot(document.getElementById('root')!).render(<div style={{ color: '#fff', fontFamily: 'sans-serif', padding: 40 }}>GLOW — check out a design/* branch</div>);
+createRoot(document.getElementById('root')!).render(<App />);
