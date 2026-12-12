@@ -271,6 +271,22 @@ Fans unlock perks for posting their GLOW clips (contract in `docs/planning/user-
 - **Priority lane:** a fan who unlocks it gets their clips edited first until the end of that event night (or the next
   06:00 in Romania when that end is unknown or past). At least every second clip the worker starts is a normal one.
 
+### TikTok connect: demo mode for now
+
+Real TikTok connect (BE-08: OAuth, tokens, real numbers) is not built yet: it needs the TikTok developer app
+(`docs/tiktok-app-setup.md`) and the HTTPS domain `glow.grosu-development.com`, whose callback will be
+`https://glow.grosu-development.com/api/tiktok/callback`. Until then a labelled **DEMO stand-in** keeps every TikTok
+screen working without ever calling TikTok (`glow/tiktok.py`, `glow/tiktok_api.py`):
+
+- `GLOW_TIKTOK_DEMO=1`: "Conectează TikTok" (`GET /api/tiktok/connect`) connects a dummy account from
+  `data/demo/tiktok_demo.json` ("GLOW demo (simulat)") and returns to `/#/clips?tiktok=connected`;
+  `DELETE /api/tiktok` disconnects. `GET /api/me` shows it: `"tiktok": {"available", "connected", "display_name",
+  "status", "demo": true}`. The demo never marks a post verified and never makes a number real: stats stay
+  simulated and views perks stay DEMO.
+- Otherwise: `available: false`, and connect answers `503 tiktok_not_configured`.
+- `docker-compose.yml` turns on `GLOW_STATS_SIMULATED=1` and `GLOW_TIKTOK_DEMO=1` for the demo. A real server sets both
+  to `0` in its env file. The tests ignore them (`tests/conftest.py`).
+
 ### Good to know
 
 - `docker compose run --rm glow <command>` runs one command in a fresh container and removes it afterwards.
