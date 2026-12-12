@@ -17,7 +17,7 @@ export interface MascotProps {
 }
 
 /**
- * GLOW's mascot: a small Black Sea rock crab with its phone up, scuttling sideways along the bottom of the
+ * Glow, GLOW's mascot: a small Black Sea rock crab with its phone up, scuttling sideways along the bottom of the
  * screen. It is a fixed, transparent overlay with `pointer-events: none`, so it never blocks the page; only the
  * crab itself can be tapped. The model and its actions are built in Blender by art/mascot/build_crab.py.
  *

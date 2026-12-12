@@ -30,7 +30,7 @@ function Preview() {
   });
   return (
     <div style={{ minHeight: '100vh', background: light ? '#f4f1ea' : '#04050b', color: ink, font: '15px/1.5 system-ui, sans-serif', padding: '28px 20px', boxSizing: 'border-box' }}>
-      <h1 style={{ font: '700 22px/1.2 system-ui, sans-serif', margin: '0 0 6px' }}>GLOW crab: preview</h1>
+      <h1 style={{ font: '700 22px/1.2 system-ui, sans-serif', margin: '0 0 6px' }}>Glow the crab: preview</h1>
       <p style={{ margin: '0 0 18px', opacity: 0.7, maxWidth: '52ch' }}>
         The Perks page mascot. Tap the crab to make it celebrate. Reduced motion is {reduced ? 'on: it stands still' : 'off'}.
       </p>

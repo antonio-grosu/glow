@@ -1,8 +1,8 @@
-# GLOW mascot: the crab
+# Glow, GLOW's mascot crab
 
 A small Black Sea rock crab (*Pachygrapsus marmoratus*, "crabul de piatră") with its phone up. It scuttles sideways
-along the bottom of GLOW's web app, mostly on the Perks page, and celebrates when a perk unlocks. Its name is not
-picked yet (Clipu, Sclipici or Licu), so the files are called `glow-crab`.
+along the bottom of GLOW's web app, mostly on the Perks page, and celebrates when a perk unlocks. Its name is
+**Glow** (team decision, 2026-12-12); the files are called `glow-crab`.
 
 It is an original character: no festival logo, no ▼ triangle, no pink planet, no existing crab character. The design
 brief (silhouette, palette, animations) came from the team's mascot research of 2026-12-12.
