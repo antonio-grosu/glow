@@ -2,12 +2,13 @@
  * Accounts (BE-02): sign up, sign in, the session restored on load, sign out, and where each role may go. When the
  * backend cannot be reached, sign-in is a local demo labelled "mod demo · simulat" and no real account is involved.
  */
+import type { Badge } from './perks';
 import { ApiError, apiFetch, getJson, RETURN_ROUTE_KEY } from './api';
 import { USER } from './data';
 import { parse, type Route } from './router';
 import { setState } from './store';
 
-export interface User { id: string; role: 'fan' | 'staff'; display_name: string | null; email_masked: string }
+export interface User { id: string; role: 'fan' | 'staff'; display_name: string | null; email_masked: string; badges?: Badge[] }
 
 export const MIN_PASSWORD_CHARS = 8;
 export const MAX_PASSWORD_CHARS = 128;
