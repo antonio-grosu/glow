@@ -10,6 +10,11 @@ import './reset.css';
 
 type View = 'password' | 'expired' | 'request';
 const TITLE: Record<View, string> = { password: 'Parolă nouă', expired: 'Link expirat', request: 'Link nou' };
+const LEDE: Record<View, string> = {
+  password: 'O parolă nouă închide toate celelalte sesiuni ale contului și te duce direct la clipurile tale.',
+  expired: 'Clipurile tale sunt în siguranță. Cere un link nou și alegi parola de acolo.',
+  request: 'Îți trimitem pe email un link cu care alegi o parolă nouă.',
+};
 
 /** #/reset/<token>, the link from the reset email (US-18): a new password, then the fan is signed in and lands on
  * their clips (staff on their home). An expired or used link offers a new one. Without a token: ask for a link. */
@@ -24,7 +29,7 @@ export function ResetPassword({ token }: { token?: string }) {
       <div className="reset-title">
         <span className="kicker">GLOW · contul tău</span>
         <h1 className="title-l">{TITLE[view]}</h1>
-        <p>Clipurile tale te așteaptă. O parolă nouă închide toate celelalte sesiuni ale contului și te duce direct în univers.</p>
+        <p>{LEDE[view]}</p>
       </div>
       <Hud title="Resetare parolă" code="RO · 2027" className="reset-card">
         {view === 'password' && <NewPassword token={token ?? ''} leaving={leaving} onSignedIn={land} onExpired={() => setView('expired')} />}
