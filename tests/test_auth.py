@@ -1,0 +1,302 @@
+"""Account rules of glow/auth.py (BE-02): emails, passwords, scrypt hashes, session tokens and cookie, the public user
+and the login rate limit. Pure unit tests: no database, no HTTP."""
+import base64
+import hashlib
+import json
+import re
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from glow import auth
+
+GOOD_PASSWORD = "Costinesti-2026 drop"
+
+
+# --- email ---------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("raw, expected", [
+    ("ana@gmail.com", "ana@gmail.com"),
+    ("  Ana.Pop@Gmail.COM \n", "ana.pop@gmail.com"),
+    ("ANA+glow@sub.example.ro", "ana+glow@sub.example.ro"),
+    ("Ștefan@exemplu.ro", "ștefan@exemplu.ro"),
+    ("a" * 242 + "@example.com", "a" * 242 + "@example.com"),     # 254 characters: the longest allowed
+])
+def test_email_is_trimmed_and_lower_case(raw, expected):
+    assert auth.normalize_email(raw) == expected
+
+
+@pytest.mark.parametrize("raw", [
+    "", "   ", "ana", "ana@", "@gmail.com", "ana@gmail", "ana@@gmail.com", "ana@b@gmail.com",
+    "ana pop@gmail.com", "ana@gmail .com", "ana\t@gmail.com", "ana@gmail.com\x00x", "ana@.ro", "ana@gmail.",
+    "ana@gmail..com", "a" * 243 + "@example.com", None, 42, ["ana@gmail.com"],
+])
+def test_every_invalid_email_shape_is_refused(raw):
+    with pytest.raises(auth.AuthInputError) as err:
+        auth.normalize_email(raw)
+    assert err.value.code == "invalid_email"
+    assert isinstance(err.value, ValueError)
+
+
+def test_auth_input_error_carries_code_and_reason():
+    err = auth.AuthInputError("weak_password", reason="too_short")
+    assert (err.code, err.reason) == ("weak_password", "too_short")
+    assert auth.AuthInputError("invalid_email").reason is None
+
+
+# --- password rules ------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("password, problem", [
+    ("", "too_short"),
+    ("glow-Zq", "too_short"),               # 7
+    ("glow-Zq7", None),                     # 8
+    ("glow-Zq7" * 16, None),                # 128
+    ("glow-Zq7" * 16 + "x", "too_long"),    # 129
+    (" ab12c  ", None),                     # 8 with spaces: never trimmed, so not too short
+    (GOOD_PASSWORD, None),
+])
+def test_password_length(password, problem):
+    assert auth.password_problem(password) == problem
+
+
+@pytest.mark.parametrize("password", ["password", "PASSWORD", "PassWord", "12345678", "iloveyou", "Sunshine"])
+def test_common_password_is_refused_in_any_case(password):
+    assert auth.password_problem(password) == "too_common"
+
+
+def test_common_password_list_is_loaded_once_and_clean():
+    words = auth.common_passwords()
+    assert words is auth.common_passwords()                         # cached
+    assert 300 <= len(words) <= 1000
+    assert all(8 <= len(w) <= 128 and w == w.lower() and not w.startswith("#") for w in words)
+    raw = [line for line in auth.COMMON_PASSWORDS.read_text().splitlines() if not line.startswith("#")]
+    assert len(raw) == len(set(raw)) == len(words)                  # no duplicates, no blank lines
+
+
+# --- hashing -------------------------------------------------------------------------------------------------------
+
+def test_hash_round_trip():
+    stored = auth.hash_password(GOOD_PASSWORD)
+    assert auth.verify_password(GOOD_PASSWORD, stored)
+
+
+def test_hash_names_its_parameters_and_hides_the_password():
+    stored = auth.hash_password(GOOD_PASSWORD)
+    scheme, n, r, p, salt, digest = stored.split("$")
+    assert (scheme, n, r, p) == ("scrypt", "16384", "8", "1")
+    assert len(base64.b64decode(salt)) == 16 and len(base64.b64decode(digest)) == 32
+    assert GOOD_PASSWORD not in stored and "Costinesti" not in stored
+
+
+def test_same_password_gives_different_hashes():
+    assert auth.hash_password(GOOD_PASSWORD) != auth.hash_password(GOOD_PASSWORD)
+
+
+@pytest.mark.parametrize("attempt", ["Costinesti-2026 drox", "costinesti-2026 drop", GOOD_PASSWORD + " ", ""])
+def test_wrong_password_fails(attempt):
+    assert not auth.verify_password(attempt, auth.hash_password(GOOD_PASSWORD))
+
+
+def _flip_last_char(b64: str) -> str:
+    """Change the encoded bytes while keeping valid base64."""
+    body = b64.rstrip("=")
+    return body[:-2] + ("A" if body[-2] != "A" else "B") + body[-1] + b64[len(body):]
+
+
+def test_tampered_hash_fails():
+    scheme, n, r, p, salt, digest = auth.hash_password(GOOD_PASSWORD).split("$")
+    assert not auth.verify_password(GOOD_PASSWORD, "$".join([scheme, n, r, p, salt, _flip_last_char(digest)]))
+    assert not auth.verify_password(GOOD_PASSWORD, "$".join([scheme, n, r, p, _flip_last_char(salt), digest]))
+    assert not auth.verify_password(GOOD_PASSWORD, "$".join([scheme, "8192", r, p, salt, digest]))
+
+
+def test_hash_with_older_parameters_still_verifies():
+    """The stored string names its parameters, so hashes made with other ones keep working after a change."""
+    salt = b"0123456789abcdef"
+    digest = hashlib.scrypt(GOOD_PASSWORD.encode(), salt=salt, n=2**12, r=8, p=1, dklen=32)
+    stored = f"scrypt$4096$8$1${base64.b64encode(salt).decode()}${base64.b64encode(digest).decode()}"
+    assert auth.verify_password(GOOD_PASSWORD, stored)
+
+
+@pytest.fixture
+def scrypt_calls(monkeypatch):
+    """Records the parameters of every hashlib.scrypt call made by glow.auth."""
+    calls = []
+    real = hashlib.scrypt
+
+    def counting(password, **kwargs):
+        calls.append({k: kwargs[k] for k in ("n", "r", "p", "dklen")})
+        return real(password, **kwargs)
+
+    monkeypatch.setattr(auth.hashlib, "scrypt", counting)
+    return calls
+
+
+def test_unknown_email_runs_scrypt_like_a_wrong_password(scrypt_calls):
+    """Same work, so similar timing: nobody can tell from the answer time which emails have accounts."""
+    stored = auth.hash_password(GOOD_PASSWORD)
+    scrypt_calls.clear()
+    assert not auth.verify_password("wrong password", stored)
+    assert not auth.verify_password(GOOD_PASSWORD, None)
+    assert len(scrypt_calls) == 2
+    assert scrypt_calls[0] == scrypt_calls[1] == {"n": 2**14, "r": 8, "p": 1, "dklen": 32}
+
+
+@pytest.mark.parametrize("stored", [
+    "", "not a hash", "bcrypt$16384$8$1$AAAA$AAAA", "scrypt$16384$8$1$AAAA", "scrypt$abc$8$1$AAAA$AAAA",
+    "scrypt$16384$8$1$!!!!$AAAA", "scrypt$1000$8$1$AAAAAAAAAAAAAAAAAAAAAA==$" + "A" * 44,       # n not a power of 2
+    "scrypt$1048576$8$1$AAAAAAAAAAAAAAAAAAAAAA==$" + "A" * 44,                                 # 1 GiB: refused
+])
+def test_unreadable_hash_fails_without_crashing_and_still_hashes(stored, scrypt_calls):
+    assert not auth.verify_password(GOOD_PASSWORD, stored)
+    assert scrypt_calls == [{"n": 2**14, "r": 8, "p": 1, "dklen": 32}]
+
+
+def test_lone_surrogate_does_not_crash():
+    """JSON allows "\\ud800"; UTF-8 does not. A login with it must answer, not crash."""
+    stored = auth.hash_password("\ud800 glow-Zq7")
+    assert auth.verify_password("\ud800 glow-Zq7", stored)
+    assert not auth.verify_password("\ud800", None)
+
+
+# --- sessions ------------------------------------------------------------------------------------------------------
+
+def test_session_token_hash_is_sha256_of_the_token():
+    token, token_hash = auth.new_session_token()
+    assert token_hash == hashlib.sha256(token.encode()).hexdigest() == auth.hash_token(token)
+    assert re.fullmatch(r"[0-9a-f]{64}", token_hash)
+    assert re.fullmatch(r"[A-Za-z0-9_-]{43}", token)                  # 32 random bytes, URL-safe
+    assert token not in token_hash
+
+
+def test_session_tokens_are_unique():
+    tokens = [auth.new_session_token()[0] for _ in range(200)]
+    assert len(set(tokens)) == 200
+
+
+def test_session_lasts_30_days():
+    now = datetime(2026, 12, 12, 20, 0, tzinfo=timezone.utc)
+    assert auth.SESSION_MAX_AGE_S == 2592000
+    assert auth.session_expires_at(now) == datetime(2027, 1, 11, 20, 0, tzinfo=timezone.utc)
+
+
+def test_cookie_flags_without_https(monkeypatch):
+    monkeypatch.delenv("GLOW_HTTPS", raising=False)
+    assert auth.session_cookie("tok") == {"key": "glow_session", "value": "tok", "max_age": 2592000, "path": "/",
+                                          "secure": False, "httponly": True, "samesite": "lax"}
+    monkeypatch.setenv("GLOW_HTTPS", "true")                          # only "1" turns it on
+    assert auth.session_cookie("tok")["secure"] is False
+
+
+def test_cookie_flags_with_https(monkeypatch):
+    monkeypatch.setenv("GLOW_HTTPS", "1")
+    assert auth.session_cookie("tok")["secure"] is True
+
+
+@pytest.mark.parametrize("https, secure", [("0", False), ("1", True)])
+def test_cookie_arguments_fit_starlette(monkeypatch, https, secure):
+    """The dict is passed as is to Response.set_cookie in the API; check the header it makes (no server needed)."""
+    responses = pytest.importorskip("starlette.responses")
+    monkeypatch.setenv("GLOW_HTTPS", https)
+    response = responses.Response()
+    response.set_cookie(**auth.session_cookie("tok123"))
+    header = response.headers["set-cookie"]
+    for part in ("glow_session=tok123", "HttpOnly", "Max-Age=2592000", "Path=/", "SameSite=lax"):
+        assert part in header
+    assert ("Secure" in header) is secure
+
+
+# --- users ---------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("email, masked", [
+    ("ana@gmail.com", "a•••@gmail.com"),
+    ("Ana.Popescu@Gmail.com", "a•••@gmail.com"),
+    ("x@y.ro", "x•••@y.ro"),
+    ("not an email", "•••"),
+    ("@gmail.com", "•••@gmail.com"),
+])
+def test_mask_email(email, masked):
+    assert auth.mask_email(email) == masked
+
+
+def test_public_user_has_no_email_and_no_hash():
+    stored = auth.hash_password(GOOD_PASSWORD)
+    row = {"id": "u_8f3k2a", "email": "ana.popescu@gmail.com", "password_hash": stored, "role": "fan",
+           "display_name": "Ana", "created_at": "2026-12-12T20:00:00Z", "password_changed_at": None}
+    user = auth.public_user(row)
+    assert user == {"id": "u_8f3k2a", "role": "fan", "display_name": "Ana", "email_masked": "a•••@gmail.com"}
+    text = json.dumps(user, ensure_ascii=False)
+    assert "ana.popescu" not in text and stored not in text and "scrypt" not in text
+
+
+def test_public_user_without_display_name():
+    row = {"id": "u_000001", "email": "staff@glow.ro", "password_hash": "x", "role": "staff", "display_name": None}
+    assert auth.public_user(row)["display_name"] is None
+
+
+def test_new_user_id_format():
+    ids = [auth.new_user_id() for _ in range(200)]
+    assert all(re.fullmatch(r"u_[a-z0-9]{6}", i) for i in ids)
+    assert len(set(ids)) > 190
+
+
+# --- login rate limit ----------------------------------------------------------------------------------------------
+
+NOW = 1_000_000.0
+
+
+def ago(*seconds) -> list[float]:
+    """Failure times, given as seconds before NOW."""
+    return [NOW - s for s in seconds]
+
+
+def test_four_email_failures_are_allowed():
+    assert auth.lockout_seconds(ago(100, 90, 80, 70), [], NOW) == 0
+
+
+def test_fifth_email_failure_locks_until_the_oldest_leaves_the_window():
+    # the oldest failure is 100 s old: it leaves the 15-minute window in 800 s
+    assert auth.lockout_seconds(ago(100, 90, 80, 70, 60), [], NOW) == 800
+    # order does not matter
+    assert auth.lockout_seconds(ago(60, 100, 70, 90, 80), [], NOW) == 800
+
+
+def test_lock_ends_exactly_when_the_window_frees_a_place():
+    failures = ago(100, 90, 80, 70, 60)
+    assert auth.lockout_seconds(failures, [], NOW + 799) == 1
+    assert auth.lockout_seconds(failures, [], NOW + 800) == 0
+
+
+def test_more_than_five_failures_wait_for_enough_of_them_to_leave():
+    # 7 in the window: 3 must leave so that only 4 remain; the third oldest (80 s old) leaves in 820 s
+    assert auth.lockout_seconds(ago(100, 90, 80, 70, 60, 50, 40), [], NOW) == 820
+
+
+def test_wait_is_rounded_up_and_at_least_one_second():
+    assert auth.lockout_seconds(ago(899.75, 10, 10, 10, 10), [], NOW) == 1
+    assert auth.lockout_seconds(ago(100.5, 10, 10, 10, 10), [], NOW) == 800
+
+
+def test_failures_older_than_15_minutes_are_ignored():
+    assert auth.lockout_seconds(ago(900, 1000, 2000, 5000, 9000), [], NOW) == 0
+    assert auth.lockout_seconds(ago(901, 950, 1000, 10, 20, 30, 40), [], NOW) == 0     # only 4 recent
+
+
+def test_ip_limit_is_20():
+    assert auth.lockout_seconds([], ago(*range(100, 119)), NOW) == 0                    # 19
+    assert auth.lockout_seconds([], ago(*range(100, 120)), NOW) == 900 - 119            # 20: the oldest is 119 s old
+
+
+def test_the_larger_wait_wins():
+    email = ago(100, 90, 80, 70, 60)             # waits 800 s
+    ip = ago(*range(50, 70))                     # waits 900 - 69 = 831 s
+    assert auth.lockout_seconds(email, ip, NOW) == 831
+    assert auth.lockout_seconds(ago(10, 10, 10, 10, 10), ip, NOW) == 890
+
+
+def test_rate_limit_accepts_datetimes():
+    now = datetime(2026, 12, 12, 21, 0, tzinfo=timezone.utc)
+    failures = [now - timedelta(seconds=s) for s in (100, 90, 80, 70, 60)]
+    assert auth.lockout_seconds(failures, [], now) == 800
+    assert auth.lockout_seconds(failures[:4], [], now) == 0
+    assert auth.lockout_seconds([now - timedelta(minutes=16)] * 5, [], now) == 0
