@@ -9,9 +9,9 @@ How to read this file:
 
 1. [System map](#1-system-map): what the code is today
 2. [Gap analysis](#2-gap-analysis-per-story): what each story already has and what is missing
-3. [Enhanced user stories](#3-enhanced-user-stories) US-01 … US-17
-4. [Backend tickets](#4-backend-tickets) BE-01 … BE-20, API contract first
-5. [Frontend tickets](#5-frontend-tickets) FE-01 … FE-16
+3. [Enhanced user stories](#3-enhanced-user-stories) US-01 … US-20
+4. [Backend tickets](#4-backend-tickets) BE-01 … BE-22, API contract first
+5. [Frontend tickets](#5-frontend-tickets) FE-01 … FE-19
 6. [Assignments and Planka placement](#6-assignments-and-planka-placement)
 7. [Assumptions, open questions and risks](#7-assumptions-open-questions-and-risks)
 
@@ -40,13 +40,15 @@ How they map to the stories below:
 | 7. *(team answers, 2026-12-12)* Staff upload a long reference recording; no upload without one; analyse each part of a reference once | **US-14** Upload an event's reference recording *(staff)* · **US-15** Analyse each part of a reference only once (cache) |
 | 8. *(team answers, 2026-12-12)* Perks thought through; terms that let the festival use every GLOW video | **US-16** Redeem perk codes at the festival *(staff)* · **US-17** Accept the terms at sign-up |
 | 9. *(team decision, 2026-12-12)* Email and password instead of SMS | **US-01** rewritten · **US-18** Reset a forgotten password *(follows from it)* |
+| 10. *(team request, 2026-12-12)* Gamified perks with a mascot | **US-19** Play along with Licu, GLOW's mascot · FE-07 rewritten as a constellation |
+| 11. *(added 2026-12-12)* CHOIR, step 4 of the stage demo (CLAUDE.md §10), left out of the first plan | **US-20** One CHOIR clip from many phones at the same chorus |
 
 Stories were split wherever a team story was over 8 points (INVEST). US-01 is the only story the team did not write. It is
 a technical enabler (accounts and roles) that five of the team's stories need, and it is marked as such.
 
-> **Timing.** The hackathon is today and tomorrow (12–13 Dec 2026, 24 h). The whole plan is 109 ticket points; the
-> **Must** stories are 41. Section 6 proposes the cut line. CHOIR, DIRECTOR and the LLM planning step (CLAUDE.md
-> milestones 6–7) are not in the team's stories, so they are not planned here, but they compete for the same hours.
+> **Timing.** The hackathon is today and tomorrow (12–13 Dec 2026, 24 h). The whole plan is 120 ticket points; the
+> **Must** stories are 46. Section 6 proposes the cut line. CHOIR is now US-20. DIRECTOR and the LLM planning step
+> (CLAUDE.md milestones 6–7) are still not planned here, but they compete for the same hours.
 
 ### Team decisions (2026-12-12)
 
@@ -220,6 +222,11 @@ followed post no longer needs a GLOW clip.
 | ✅ | SYNC already fingerprints a whole reference **once** and caches it on disk, keyed by the file (`glow/agents/sync.py:92`, `runs/cache/sync_ref_*.npy`). POW already copes with events that have only a stage camera: stage cutaways only if a `close` camera exists (`glow/agents/pow.py:153`), scale shots only for the roles present (`pow.py:178`). | – |
 | 🟡 | Event knowledge is one hand-written file (`footage/metadata.json`). **The reference window is analysed again for every fan clip:** POW runs `music_map` (beats + drops) on the reference (`pow.py:437`) and SENT decodes the same reference window (`glow/agents/sent.py:264`) | – |
 | ❌ | Events stored in the database, staff upload of long recordings, ingest job, refusing uploads without a reference, a cache for per-part analyses | Staff screen to create events and upload references |
+
+### US-19 Play along with Licu (gamified perks)
+
+Nothing exists yet. The web app already has GSAP (`web/package.json`) for the animations, and a universe of planets and
+stars (`web/src/e/universe.ts`) that the constellation and Licu can match.
 
 ### US-16 Redeem perk codes · US-17 Accept the terms
 
@@ -500,6 +507,9 @@ festival gets more fan posts.
 
 **Why Could:** perks push fans to post, but the demo works without them, and the festival perks need the festival's
 approval and budget (Q8b).
+
+**Gamified, with a mascot:** the perks screen is a constellation (FE-07), and Licu, GLOW's firefly mascot, adds levels,
+quests, celebrations and share cards: see US-19.
 
 **Perk catalogue (proposal)**
 
@@ -1008,6 +1018,116 @@ drop it.
 
 ---
 
+### US-19 · Play along with Licu, GLOW's mascot *(gamified perks)*
+
+**Team's words (2026-12-12):** *"The frontend tasks for the perks should be gamified and contain a mascot."*
+
+**Story:** As a **fan**, I want my perks to feel like a game, with a mascot that cheers me on, so that I enjoy posting my
+GLOW clips and come back every night of the festival.
+
+**Priority:** Could (it builds on US-07; it is also a strong moment for the pitch) · **Estimate:** 8 (6) · **Tickets:** FE-18, FE-19
+
+**The mascot: Licu, the firefly (proposal, Q20)**
+
+- **Who:** Licu is a firefly ("licurici"). It glows, it comes out at night, and it fits GLOW's universe of planets and stars. Licu is an original character, drawn as a small SVG by the team, so there are no rights to buy.
+- **Look:**
+  - a round body with a glowing tail light that gets brighter as the fan's **glow level** rises;
+  - big eyes, small wings;
+  - one accessory per festival skin: neon-green triangle sunglasses at Beach, Please! (the triangle the app already uses), a ringed-planet helmet at NIBIRU.
+- **Moods:** idle (floats, slow pulse), happy, celebrating (loop and sparks), thinking (while an edit runs), sleepy (nothing yet), pointing (a tip), and holding a little "simulat" sign whenever it shows simulated numbers.
+- **Voice:** short Romanian lines, at most 80 characters, friendly and never pushy. For example:
+  - "Hai să-ți aprindem prima stea ✨"
+  - "Încă o noapte și ai −20% la merch"
+  - "Cifrele astea sunt simulate până conectezi TikTok"
+
+**How the perks become a game**
+
+| Mechanic | What the fan sees | Where the data comes from |
+| --- | --- | --- |
+| Constellation | Each perk is a star on the festival's sky. Unlocked stars shine; locked stars are dim, with a progress ring. | BE-09 `GET /api/me/perks` (FE-07) |
+| Glow level | Licu's light and a level name: Scânteie → Licurici → Stea → Supernova. It goes up with real unlocked perks, never down. | Counted in the app from the unlocked, non-DEMO perks |
+| Tonight's quests ("Misiunile serii") | At most 3 things the fan can do now: link your first post, come back one more night, make a crew clip. A staff pick shows as a "surpriză" with no task. | Locked perks and their progress |
+| Unlock celebration | Once per perk: Licu celebrates, the star lights up; skippable | Perks unlocked since the last visit |
+| Share card | A story-sized picture of the badge, with Licu, the festival's name and colours, and "făcut cu GLOW", to post on stories. **More reach for the festival.** | Drawn in the browser |
+
+**Guardrails** (minors use the app, CLAUDE.md §4; honest demo, §5)
+
+- No random rewards or loot boxes.
+- No streaks that are lost, and no guilt messages.
+- No countdown pressure, no leaderboards, no push notifications.
+- Only rules GLOW can trust raise the level (US-07). DEMO perks glow dashed and never count.
+- Licu never presents simulated numbers as real, and never promises views.
+
+**Acceptance criteria**
+
+1. **Given** I open "Perks", **then** Licu greets me, glowing as bright as my glow level, and I see my constellation and at most 3 quests for tonight.
+2. **Given** a perk unlocked since my last visit, **when** I open the app, **then** I see its celebration once: Licu celebrates and the star lights up. I can skip it.
+3. **Given** an unlocked perk, **when** I tap "Distribuie", **then** a story-sized picture of the badge is shared through the phone's share sheet, or downloaded. A DEMO perk's picture carries a "DEMO" watermark.
+4. **Given** the numbers on screen are simulated, **then** Licu holds the "simulat" sign and its line says so.
+5. **Given** I have no clips, no perks or no crew yet, **then** Licu explains in one sentence what to do next.
+6. **Given** I turn on "Ascunde-l pe Licu", **then** it disappears everywhere, and every screen still works without it.
+7. **Given** my device asks for reduced motion, **then** Licu keeps still poses and the celebrations are static.
+8. **Given** I am staff, **then** Licu never appears on staff screens.
+
+**Edge cases and validation**
+
+- A level never goes down, even if a post is unlinked.
+- Several perks unlocked at once: one celebration that shows them all.
+- A festival without a catalogue: Licu says "Perks în curând" and there is no constellation.
+- Licu stays out of the way of the studio's agent animation and of the before/after videos.
+
+**Non-functional**
+
+- Performance: Licu is SVG animated with GSAP (already in `web/package.json`), under 30 KB, with no extra WebGL, and runs smoothly on a mid-range phone.
+- Accessibility: Licu is decorative (`aria-hidden`); its lines are real text in an `aria-live` region; the constellation also has a plain list view.
+
+**Out of scope:** leaderboards, random rewards, notifications, sounds, a 3D Licu, Licu stickers or merch (a later idea for the festival).
+
+**Dependencies:** US-07 (BE-09's perks data, FE-07's constellation), US-04 (linking the first post). Q20: the team approves Licu's name and look before animation starts.
+
+---
+
+### US-20 · One CHOIR clip from many phones at the same chorus
+
+**Where it comes from:** CLAUDE.md §5 (the CHOIR agent) and §10 step 4 ("CHOIR clip made from all the phones at the same
+chorus"). The first version of this plan left CHOIR out; it was added on 2026-12-12 because it is part of the stage demo.
+
+**Story:** As the **festival's content team**, I want one clip that cuts between many fans' phones singing the same
+chorus, so that the festival's and the artist's accounts get a post that shows the whole crowd.
+
+**Priority:** Must (stage demo, CLAUDE.md §10 step 4) · **Estimate:** 5 (5) · **Tickets:** BE-22
+
+**Acceptance criteria**
+
+1. **Given** several fan clips of the same event and a part of the concert (a section such as the chorus of "Talk", or a start and end time), **when** CHOIR runs, **then** one clip comes out that cuts between the phones on the beat, over one phone's continuous sound.
+2. **Given** a phone whose SYNC is not `ok`, or that does not cover the chosen part, **then** it is left out, and the report says why.
+3. **Given** a phone whose picture is unusable at a moment (LOOK: dark, blocked, too shaky), **then** it is not shown at that moment.
+4. **Given** phones where the fan is singing at that moment (SENT), **then** they are preferred: the clip is about the crowd singing.
+5. **Given** the result, **then** it passes every `glow.verify` check. All of it is fan footage, and nothing is added to the sound (CLAUDE.md §4).
+6. **Given** fewer than 2 usable phones for the chosen part, **then** CHOIR stops with a plain reason and renders nothing.
+7. **Given** the report, **then** it lists every phone used and for how long, so the festival can credit the fans.
+
+**Edge cases and validation**
+
+- The soundtrack is one phone's recording that covers the whole part; the phone with the least nearby talking is chosen (SENT).
+- No phone is shown twice in a row. Phones take turns, so every usable phone appears.
+- A part longer than the output's maximum length is cut on the beat.
+
+**Non-functional**
+
+- Performance: 6 phones of 10–30 s in under 2 minutes, the same target as one fan clip (CLAUDE.md §7).
+- Privacy: CHOIR shows many fans at once. It uses only clips uploaded to GLOW (terms, US-17; Q21), and never face recognition (CLAUDE.md §4).
+
+**Out of scope:**
+- a mosaic or grid of several phones at once (needs a new layout in the EDL and the renderer);
+- a button for staff in the app (needs BE-04 and BE-17; a later ticket);
+- choosing among thousands of phones (v1 is checked with the 6 synthetic phones);
+- choosing phones by hand.
+
+**Dependencies:** none for a first version from the command line, on the synthetic footage, like CREW (BE-12). It reuses SYNC, SENT, POW's beat and LOOK helpers, and HOOK, which are all merged.
+
+---
+
 ## 4. Backend tickets
 
 ### API conventions (apply to every ticket)
@@ -1146,7 +1266,7 @@ drop it.
 - **Start from:** `glow/api.py` (`Run`, `runs`, `process`, `find_run`, `run_events`, `run_file`), `glow/clips.py` (new), `glow/migrations/002_clips.sql`, `tests/test_api.py`
 - **Migration `002_clips.sql`:** `clips` with these columns, and an index on `(user_id, created_at DESC)`:
   - identity: `id` (the run id), `user_id`, `kind` (default `'solo'`), `original_name`, `run_dir`;
-  - context from BE-03: `festival`, `event_id`, `recorded_at`, `recorded_at_source`;
+  - context from BE-03: `festival`, `event_id`, `recorded_at`, `recorded_at_source`, and `context` JSON (the upload's answer without the id, so a restarted run and BE-05's `event` need no new lookup);
   - state: `status` (`queued` / `processing` / `finished` / `failed`), `ok`, `error`, `problems` JSON, `failed_checks` JSON, `events` JSON;
   - results: `duration_s`, `sync` JSON, `hook_caption`, `edit_features` JSON (filled by BE-14);
   - times: `created_at`, `started_at`, `finished_at`.
@@ -1725,6 +1845,42 @@ drop it.
   - [ ] Tests
 - **Done when:** with the console provider, the whole reset works from `curl`; with the real provider, the email arrives in a team inbox; an expired or used link gives 410.
 
+### BE-22 · CHOIR agent: one montage from many phones at the same part of the concert
+
+- **Parent:** US-20 · **Assignee:** Antonio Grosu · **Estimate:** 5 · **Depends on:** none (command line first, like BE-12)
+- **Description:** implement `glow/agents/choir.py`, today a stub. It is a beat montage of many phones over one phone's
+  continuous sound, with explainable rules like POW and CREW, then HOOK, the validator, the renderer and verify.
+- **Start from:** `glow/agents/choir.py` (stub), `glow/agents/sync.py` (`locate`, sections), `glow/agents/sent.py`, `glow/music.py`, `glow/look.py`, `glow/agents/pow.py` (beat grid, window helpers), `glow/agents/hook.py`, `glow/orchestrator.py`, `glow/edl.py` (`apply_mix_plan`), `style/beachplease_style.md` §4, `tests/test_choir.py` (new), `footage/fans/fan_01…06.mp4`, `footage/metadata.json` (the chorus of "Talk": master 14.0–19.6 s)
+- **Contract (Python):**
+  - `choir.run(clips, syncs, sents, part, run_dir, metadata_path) -> dict`, where `part` is `{"section": "chorus"}` or `{"from_s", "to_s"}` on the master timeline.
+  - It writes `runs/<run_id>/choir.json` (+ `choir.png`): `{"agent": "CHOIR", "part": {...}, "clips": [{"clip","master_offset_s","covers_part","usable_s","singing_s","used","shots","seconds_on_screen","why_not"}], "soundtrack": "fan:<clip>", "shots": [{"source","master_in_s","master_out_s","beat","reason"}], "phones_used": 6, "seconds", "_edl": {EDL v1}}`.
+  - `orchestrator.run_choir(clips, part, run_dir, on_step, metadata_path)` runs SYNC and SENT on each clip, then CHOIR, HOOK, validate, render and verify, with the same report and `on_step` events as `run()`. Append it like `run_crew`, without touching `run()`.
+  - CLI: `python -m glow.agents.choir footage/fans/*.mp4 --section chorus [--run runs/x] [--no-render]`.
+- **Rules (v1):**
+  - only clips with SYNC `ok` that cover the part;
+  - the soundtrack is the covering clip with the least nearby talking (SENT);
+  - one shot per beat (a fast montage), never the same phone twice in a row;
+  - at each beat, prefer a phone whose fan is singing (SENT), then the phone shown least so far;
+  - never a frame LOOK marks unusable;
+  - EDL v1 with every source `kind: fan`, `audio.source` = the soundtrack, SENT's mix plan for that phone, and a reason on every segment;
+  - no official cameras.
+- **Shared code with CREW:** if BE-12 (#22) is merged first, reuse its helpers instead of copying them. Do not build on unmerged code.
+- **Subtasks:**
+  - [ ] Pick the part (a section from SYNC's `locate`, or times) and the phones that cover it
+  - [ ] Soundtrack choice (covers the part, least nearby talking)
+  - [ ] Beat montage: one beat per shot, singing first, then fairness; LOOK never shows unusable frames
+  - [ ] EDL, `choir.json` and the debug plot `choir.png`
+  - [ ] HOOK on the CHOIR edit (the same input HOOK takes from POW and CREW)
+  - [ ] `orchestrator.run_choir` and the CLI
+  - [ ] Tests on the 6 synthetic phones (`needs_footage`) and on the hard cases: one phone not synced, one blocked view, fewer than 2 phones
+  - [ ] Render the chorus of "Talk" from all 6 phones; watch and listen to it (CLAUDE.md §11)
+- **Done when:**
+  - On `fan_01`…`fan_06` with `--section chorus`, the EDL validates and every `glow.verify` check passes.
+  - Cuts fall on the beat grid within 1 frame; all usable phones appear; `fan_01`'s blocked view (14.40–14.93 s) is never shown.
+  - The soundtrack is one continuous recording.
+  - The render was watched and listened to.
+  - The placeholder CHOIR clip in the web app can be replaced by this render, labelled with what it really is.
+
 ---
 
 ## 5. Frontend tickets
@@ -1854,23 +2010,24 @@ drop it.
   - [ ] Tests: query parsing
 - **Done when:** the full round trip works with the team's sandbox TikTok account in Chrome.
 
-### FE-07 · Perks wallet
+### FE-07 · Perks as a constellation: unlocked stars, progress, codes
 
 - **Parent:** US-07 · **Assignee:** Steze Stez · **Estimate:** 3 · **API:** BE-09
-- **Description:** a "Perks" screen with digital perks (applied automatically), festival-perk codes, locked perks'
-  progress, and a notice when a perk unlocks.
-- **Start from:** `web/src/shared/router.ts` (new `perks` route), `web/src/e/App.tsx` (nav item, universe shot, badge in the top bar), `web/src/e/screens/Perks.tsx` (new), `web/src/shared/mocks/`
+- **Description:** the "Perks" screen as a game board: every perk is a star on the festival's sky. Unlocked stars shine, and
+  locked stars show their progress. Tapping a star opens its details: a digital perk (already active) or a festival-perk
+  code. Licu and the levels come from US-19 (FE-18, FE-19).
+- **Start from:** `web/src/shared/router.ts` (new `perks` route), `web/src/e/App.tsx` (nav item, universe shot, badge in the top bar), `web/src/e/screens/Perks.tsx` (new), `web/src/e/universe.ts` (the star look), `web/src/shared/mocks/`
 - **Subtasks:**
   - [ ] Mocks from the BE-09 contract (digital, festival, DEMO, locked with progress)
   - [ ] Route `#/perks` and nav item "Perks"
-  - [ ] Digital perks: what they do and that they are already active (badge, "bandă prioritară până la …", "Ales de festival")
-  - [ ] Festival perks: big code with copy, how and where to use it, "DEMO" badge when `demo`, "folosit" once redeemed (US-16)
-  - [ ] Locked perks: progress in text and as a bar (nights, views)
+  - [ ] Constellation: one star per perk on the festival's sky; unlocked stars lit, locked stars dim with a progress ring; DEMO stars dashed
+  - [ ] Star details: a digital perk shows what it does and that it is already active ("bandă prioritară până la …"); a festival perk shows the code with copy, how and where to use it, "DEMO", or "folosit" once redeemed (US-16)
+  - [ ] Locked progress in text and as a ring (nights, views); views-based perks say "necesită TikTok conectat" while the stats are not verified
   - [ ] Badges from `/api/me` in the top bar and on the fan's clips
-  - [ ] Toast for perks unlocked since the last visit (last seen ids in `localStorage`, wrapped in try/catch)
+  - [ ] List view of the same perks, for the keyboard and screen readers
   - [ ] Empty state; "Perks în curând" when the festival has no catalogue; loading and error
-  - [ ] Tests
-- **Done when:** linking a first post shows the badge, the priority lane and a DEMO festival perk with a toast; a redeemed code shows "folosit".
+  - [ ] Tests: mapping perks to stars, progress text
+- **Done when:** in Chrome (desktop and 390 px), linking a first post (mocks, then the real API) lights its star and shows the badge; a DEMO perk is dashed; a redeemed code shows "folosit"; the list view shows the same data.
 
 ### FE-08 · Create or join a crew
 
@@ -2029,6 +2186,39 @@ drop it.
   - [ ] Tests
 - **Done when:** with the console mail provider, the link printed by the server opens the reset screen in Chrome, sets a new password and signs in; an old link shows the expired message.
 
+### FE-18 · Licu, GLOW's mascot: the character and its moods
+
+- **Parent:** US-19 · **Assignee:** David Grosu · **Estimate:** 3 · **API:** none (reads the app's state; BE-09 through FE-07)
+- **Description:** draw Licu, the firefly mascot, as an SVG and build one reusable component with its moods, its speech
+  bubble and the places it appears. Licu appears across the fan's screens, which is David's area.
+- **Start from:** `web/src/e/Licu.tsx` (new), `web/src/shared/licu-copy.ts` (new, every line Licu says), `web/src/e/screens/Clips.tsx`, `web/src/e/screens/Perks.tsx` (FE-07), `web/src/e/screens/Result.tsx`, `web/src/e/App.tsx` (settings menu), `web/src/e/e.css`, `gsap` (already in `web/package.json`)
+- **Subtasks:**
+  - [ ] Draw Licu as an original SVG in layers (body, wings, tail light, eyes) plus the two festival accessories; the team approves the look before animating (Q20)
+  - [ ] `<Licu mood size skin glow />` component; moods: idle, happy, celebrating, thinking, sleepy, pointing, "simulat" sign; GSAP animations
+  - [ ] The tail light's brightness follows the glow level (from FE-19)
+  - [ ] Speech bubble: at most 80 characters, every line in `licu-copy.ts`, shown in an `aria-live` region; Licu itself `aria-hidden`
+  - [ ] Places: the perks screen, the empty states (Clipurile mele, Perks, Crew), 3 first-run tips after sign-up, and the result screen's "Leagă postarea ca să-ți urmăresc vizualizările"; never on staff screens, never over the studio's agents or the before/after videos
+  - [ ] "Ascunde-l pe Licu" setting (stored in `localStorage`, wrapped in try/catch)
+  - [ ] `prefers-reduced-motion`: still poses only; SVG under 30 KB; no WebGL
+  - [ ] Tests: which app event gives which mood, every line ≤ 80 characters
+- **Done when:** Licu appears in every listed place in Chrome (desktop and 390 px) with the right mood; reduced motion shows still poses; hiding Licu leaves every screen working.
+
+### FE-19 · Glow levels, tonight's quests, unlock celebration and share card
+
+- **Parent:** US-19 · **Assignee:** Steze Stez · **Estimate:** 3 · **API:** BE-09 (through FE-07)
+- **Description:** the game layer on top of the perks: a glow level, up to 3 quests for tonight, a one-time celebration per
+  unlocked perk, and a story-sized share card. Everything is computed in the app from BE-09's data, so no backend work
+  is needed.
+- **Start from:** `web/src/shared/glow.ts` (new: levels and quests), `web/src/e/screens/Perks.tsx` (FE-07), `web/src/e/Licu.tsx` (FE-18), `web/src/e/Celebration.tsx` (new), `web/src/shared/shareCard.ts` (new, canvas), `web/src/shared/mocks/`
+- **Subtasks:**
+  - [ ] Glow level from the unlocked, non-DEMO perks: Scânteie → Licurici → Stea → Supernova (thresholds in one config, placeholders for the team); DEMO perks never count; the level never goes down
+  - [ ] "Misiunile serii": at most 3 quests from locked perks the fan can act on (`first_post`, `nights`, `crew_edit`); `staff_pick` shown as a "surpriză" with no task; views quests only when TikTok is connected
+  - [ ] Unlock celebration: Licu celebrates and the star lights up, once per perk (last seen ids in `localStorage`, wrapped in try/catch); several perks in one celebration; skippable; static with reduced motion
+  - [ ] Share card: a 1080×1920 PNG drawn on canvas (Licu, the badge, the festival's name and colours, "făcut cu GLOW"); Web Share API with the file, download as fallback; "DEMO" watermark on DEMO perks
+  - [ ] Guardrails in code review: no random rewards, no lost streaks, no countdowns, no leaderboard, no notifications
+  - [ ] Tests: level and quest calculation, one celebration per perk, the watermark on DEMO cards
+- **Done when:** in Chrome (desktop and 390 px), linking a first post (mocks, then the real API) raises the level, shows the celebration once, and "Distribuie" downloads or shares a card with the right badge; a DEMO perk's card carries the watermark.
+
 ---
 
 ## 6. Assignments and Planka placement
@@ -2039,8 +2229,8 @@ Each person owns one coherent area, so nobody alternates between unrelated ticke
 
 - **Antonio Grosu** (backend): **media, clips and agents.** Everything that touches uploads, runs, agents and media files: events and reference recordings, the reference analysis cache, clips, the crew's videos, the CREW agent, ECHO, and the staff queue of clips.
 - **Razvan Pica** (backend): **identity and engagement.** Database, email/password sign-in, password reset and roles, terms, TikTok links, stats (also for posts made without GLOW), TikTok connect, perks and their redemption, crew membership.
-- **David Grosu** (frontend): **the fan's core flow and crews.** Sign-up, sign-in, password reset and terms, upload, my clips, TikToks followed without GLOW, crew screens.
-- **Steze Stez** (frontend; "Steze" in Planka): **engagement and staff console.** Linking a TikTok post, stats, TikTok connect, perks wallet, staff dashboard, staff queue, events and references, perk redemption.
+- **David Grosu** (frontend): **the fan's core flow and crews.** Sign-up, sign-in, password reset and terms, upload, my clips, TikToks followed without GLOW, crew screens, and Licu the mascot, who appears across the fan's screens.
+- **Steze Stez** (frontend; "Steze" in Planka): **engagement and staff console.** Linking a TikTok post, stats, TikTok connect, perks constellation, glow levels and quests, staff dashboard, staff queue, events and references, perk redemption.
 
 | Ticket | Points | Antonio Grosu | Razvan Pica | David Grosu | Steze Stez |
 | --- | --- | --- | --- | --- | --- |
@@ -2070,7 +2260,7 @@ Each person owns one coherent area, so nobody alternates between unrelated ticke
 | FE-04 Link TikTok post | 2 | | | | ✔ |
 | FE-05 Stats panel + totals | 3 | | | | ✔ |
 | FE-06 Connect TikTok | 1 | | | | ✔ |
-| FE-07 Perks wallet | 3 | | | | ✔ |
+| FE-07 Perks constellation | 3 | | | | ✔ |
 | FE-08 Create / join crew | 3 | | | ✔ | |
 | FE-09 Crew page + timeline | 3 | | | ✔ | |
 | FE-10 Make our crew clip | 2 | | | ✔ | |
@@ -2081,18 +2271,21 @@ Each person owns one coherent area, so nobody alternates between unrelated ticke
 | FE-15 Staff: redeem perk codes | 2 | | | | ✔ |
 | FE-16 Terms at sign-up | 2 | | | ✔ | |
 | BE-21 Password reset by email | 2 | | ✔ | | |
+| BE-22 CHOIR agent (montage) | 5 | ✔ | | | |
 | FE-17 Forgot-password and reset screens | 2 | | | ✔ | |
-| **Total** | **109** | **31** | **31** | **23** | **24** |
+| FE-18 Licu, the mascot | 3 | | | ✔ | |
+| FE-19 Glow levels, quests, celebration, share card | 3 | | | | ✔ |
+| **Total** | **120** | **36** | **31** | **26** | **27** |
 
-Backend 62 points, frontend 47. Antonio and Razvan have 31 each; David and Steze differ by 1 point.
+Backend 67 points, frontend 53. David and Steze differ by 1 point. Antonio has 5 more than Razvan because of CHOIR (BE-22), which can start now, while most of his other cards wait on BE-02.
 
 ### Priority and the cut line (24-hour hackathon)
 
 | Order | Stories | Points | Why |
 | --- | --- | --- | --- |
-| **1 · Must** | US-01, US-17, US-14, US-02, US-03, US-11 | 41 | The demo flow (CLAUDE.md §10: upload → live agents → before/after) on real accounts. Fans accept the terms, and a staff member uploads the event's reference first, because no fan upload works without one. Plus the ECHO panel the demo script requires. |
+| **1 · Must** | US-01, US-17, US-14, US-02, US-03, US-11, US-20 | 46 | The demo flow (CLAUDE.md §10: upload → live agents → before/after) on real accounts. Fans accept the terms, and a staff member uploads the event's reference first, because no fan upload works without one. Plus the ECHO panel the demo script requires. |
 | **2 · Should** | US-04, US-05 (simulated provider), US-13, US-15, US-18, US-08, US-09, US-10, US-12 | 50 | Measurable reach on stage (link + stats, GLOW vs posts without GLOW), speed at scale (cache), CREW (milestone 7), and the staff queue the festival can use right away |
-| **3 · Could** | US-06, US-07, US-16 | 18 | Need TikTok's sandbox or review (US-06), and the festival's approval of real perks (US-07, US-16) |
+| **3 · Could** | US-06, US-07, US-19, US-16 | 24 | Need TikTok's sandbox or review (US-06), and the festival's approval of real perks (US-07, US-16). US-19 (Licu) builds on US-07, but Licu alone is a good pitch moment: worth a slot if the Must work is done early. |
 
 - **Must work per person:** Antonio 16 (BE-03, BE-04, BE-05, BE-14, BE-17), Razvan 6 (BE-01, BE-02, BE-20), David 11 (FE-01, FE-02, FE-03, FE-16), Steze 8 (FE-11, FE-14).
 - Razvan and Steze then start the Should stories (BE-21, BE-06, BE-07, BE-16; FE-04, FE-05) against the mocks.
@@ -2103,26 +2296,20 @@ Backend 62 points, frontend 47. Antonio and Razvan have 31 each; David and Steze
 
 | Board | Cards | List |
 | --- | --- | --- |
-| **User Stories** | US-01 … US-18 (18 cards, unassigned) | **Backlog** |
-| **Backend** | BE-01 … BE-21 (21 cards) | **Backlog** |
-| **Frontend** | FE-01 … FE-17 (17 cards) | **Backlog** |
+| **User Stories** | US-01 … US-20 (20 cards, unassigned) | **Backlog** |
+| **Backend** | BE-01 … BE-22 (22 cards) | **Backlog** |
+| **Frontend** | FE-01 … FE-19 (19 cards) | **Backlog** |
 
 - Story cards hold: the story, acceptance criteria (also as card tasks), edge cases, non-functional requirements, out of scope, assumptions and open questions, and a "Tickets" section linking the BE/FE cards.
 - Ticket cards hold: the parent story link, priority, estimate, assignee, description, contract, start-from paths, and the common and specific Definition of Done; subtasks as card tasks.
 - The boards have no labels, so priority and estimate are at the top of each description.
 - New cards go where their dependencies put them; for example, BE-17 goes between BE-02 and BE-03.
 
-### Planka cards to update after these decisions
+### Planka state
 
-The cards were created from the approved plan before the team's answers. Bringing Planka in line means:
-
-| Board | Update | Create |
-| --- | --- | --- |
-| User Stories | All 13 existing cards: the "Tickets" sections change. Rewritten: US-01 (email and password), US-07, US-12, US-13; changed: US-02, US-03, US-04, US-05, US-06, US-11. Acceptance-criteria tasks change on US-01, US-02, US-04, US-07, US-12, US-13 | US-14, US-15, US-16, US-17, US-18 |
-| Backend | All 16 existing cards: the common API conventions list new migrations. Rewritten: BE-02 (email and password), BE-03, BE-09 (estimate 3 → 5), BE-15; changed: BE-05, BE-07, BE-08, BE-11, BE-14, BE-16 | BE-17, BE-18, BE-19, BE-20, BE-21 |
-| Frontend | Rewritten: FE-01 (email and password), FE-04, FE-07, FE-12, FE-13 (estimate 3 → 2); changed: FE-02 | FE-14, FE-15, FE-16, FE-17 |
-
-Also delete the duplicate "AC7" task on US-01 by hand. The Planka tools cannot delete tasks.
+Planka was synced with this plan on 2026-12-12 (all story and ticket cards checked one by one against this file).
+The team's own additions on the boards (the "In progress", "In Review" and "Done" lists, and notes) are left alone.
+US-19, FE-18 and FE-19 (Licu and the gamified perks), the new FE-07, and US-20 with BE-22 (CHOIR) were added after that sync, the same day.
 
 ---
 
@@ -2178,6 +2365,8 @@ Also delete the duplicate "AC7" task on US-01 by hand. The Planka tools cannot d
 | Q17 | Is the equal share across all staff, or per festival team? | US-12 |
 | Q18 | Will references always be files uploaded during or after the night, or do we later need to ingest a live stream? Who uploads them, and how soon after a set? | US-14 |
 | Q19 | Who writes the terms' legal text, including the usage clause? | US-17 |
+| Q21 | CHOIR shows many fans' clips on the festival's accounts. Do the terms (US-17) cover using the uploaded clips, not only GLOW's edits, in a CHOIR montage? | US-20 |
+| Q20 | Licu the firefly: does the team like the name and the look (US-19)? Does the festival allow its name and colours on the share cards? | US-19 |
 
 ### Risks
 

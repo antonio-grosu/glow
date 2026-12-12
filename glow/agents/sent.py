@@ -30,6 +30,7 @@ import numpy as np
 from scipy.io import wavfile
 from scipy.ndimage import uniform_filter1d
 
+from glow import refcache
 from glow.media import decode_audio, show_path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -49,6 +50,20 @@ MIX_REASON = {"scream": "fan's own scream lifted", "singing": "fan singing the c
 
 
 # ------------------------------------------------------------------ 1. separation
+def reference_window(ref_path: str | Path, offset_s: float, n: int, cached: bool = True) -> np.ndarray:
+    """What the speakers played during the clip: n samples of the reference from offset_s on, zeros where the clip
+    starts before the reference or runs past its end. cached=True reads it from glow/refcache.py (decoded once per
+    30 s chunk, whoever's clip needs it)."""
+    start = max(0.0, offset_s)
+    if cached:
+        ref = refcache.get(ref_path, "audio48k", start, offset_s + n / SR)["y"]
+    else:
+        ref = decode_audio(ref_path, SR, start=start, dur=n / SR)
+    lead = int(round((start - offset_s) * SR))                           # clip starts before the reference
+    ref = np.concatenate([np.zeros(lead, np.float32), ref])[:n]
+    return np.pad(ref, (0, n - len(ref)))
+
+
 def separate(phone: np.ndarray, concert_ref: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """(near, music): what the phone recorded beyond the speakers, and the speakers as the phone heard them."""
     import librosa
@@ -260,12 +275,7 @@ def analyse(clip_path: str | Path, ref_path: str | Path | None, ref_offset_s: fl
     duration = len(phone) / SR
     separation = ref_path is not None and ref_offset_s is not None
     if separation:
-        start = max(0.0, ref_offset_s)
-        ref = decode_audio(ref_path, SR, start=start, dur=duration)
-        lead = int(round((start - ref_offset_s) * SR))                   # clip starts before the reference
-        ref = np.concatenate([np.zeros(lead, np.float32), ref])[: len(phone)]
-        ref = np.pad(ref, (0, len(phone) - len(ref)))
-        near, music = separate(phone, ref)
+        near, music = separate(phone, reference_window(ref_path, ref_offset_s, len(phone)))
     else:
         near, music = phone, np.zeros_like(phone)      # no reference: everything counts as near, weaker results
     frames, bins = measure(near, music, phone)
