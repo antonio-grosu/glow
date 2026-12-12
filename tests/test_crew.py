@@ -410,7 +410,7 @@ def test_crew_end_to_end_passes_every_check(crew_run):
     names, report, run_dir, steps = crew_run
     assert report["problems"] == []
     assert report["ok"], [c for c in report["checks"] if not c["ok"]]
-    assert [s["step"] for s in steps if s["state"] == "done"] == ["constant_fps", "sync", "sent", "crew", "hook", "render", "verify"]
+    assert [s["step"] for s in steps if s["state"] == "done"] == ["constant_fps", "sync", "sent", "crew", "hook", "plan", "render", "verify"]
     assert any(line.startswith("HOOK: ") and "first" in line for line in report["lines"])
     crew_json = json.loads((run_dir / "crew.json").read_text())
     assert crew_json["angles_used"] >= min(3, len(names)) and all(r["used"] for r in crew_json["clips"])
