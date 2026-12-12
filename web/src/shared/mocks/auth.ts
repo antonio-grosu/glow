@@ -1,0 +1,72 @@
+/**
+ * Accounts from the BE-02 contract, kept in memory. Two seeded accounts: fan@glow.ro / festival2027 (fan) and
+ * staff@glow.ro / staff-glow-2027 (staff). The session lives in sessionStorage so a reload keeps it, like the cookie.
+ */
+import type { User } from '../auth';
+import type { MockAnswer, MockRoute } from '.';
+
+const SESSION_KEY = 'glow.mockSession';
+const WINDOW_MS = 15 * 60 * 1000;
+const MAX_FAILURES = 5;
+const COMMON = ['password', '12345678', '123456789', 'parola123', 'qwertyui'];
+
+interface Account { user: User; email: string; password: string }
+
+const mask = (email: string) => `${email[0]}•••@${email.split('@')[1]}`;
+const account = (id: string, email: string, password: string, role: User['role'], name: string | null): Account => ({ email, password, user: { id, role, display_name: name, email_masked: mask(email) } });
+
+const accounts: Account[] = [account('u_fan001', 'fan@glow.ro', 'festival2027', 'fan', 'Andra Popescu'), account('u_staff01', 'staff@glow.ro', 'staff-glow-2027', 'staff', 'Ana')];
+const failures = new Map<string, number[]>();
+
+const error = (status: number, code: string, detail: string, extra: object = {}): MockAnswer => ({ status, body: { ...extra, detail, code } });
+const signedIn = (user: User, status = 200): MockAnswer => { sessionStorage.setItem(SESSION_KEY, user.id); return { status, body: { user } }; };
+const field = (body: unknown, name: string) => { const value = (body as Record<string, unknown> | null)?.[name]; return typeof value === 'string' ? value : ''; };
+const emailOk = (email: string) => /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(email);
+
+function weakness(password: string): string | null {
+  const length = [...password.normalize('NFKC')].length;
+  if (length < 8) return 'too_short';
+  if (length > 128) return 'too_long';
+  return COMMON.includes(password.toLowerCase()) ? 'too_common' : null;
+}
+
+function signup(body: unknown): MockAnswer {
+  const email = field(body, 'email').trim().toLowerCase();
+  const password = field(body, 'password');
+  if (!emailOk(email)) return error(400, 'invalid_email', 'this is not an email address');
+  const reason = weakness(password);
+  if (reason) return error(400, 'weak_password', `weak password: ${reason}`, { reason });
+  if (accounts.some((a) => a.email === email)) return error(409, 'email_taken', 'there is already an account with this email');
+  const created = account(`u_${Math.random().toString(36).slice(2, 8)}`, email, password, 'fan', field(body, 'display_name').trim().slice(0, 40) || null);
+  accounts.push(created);
+  return signedIn(created.user, 201);
+}
+
+function login(body: unknown): MockAnswer {
+  const email = field(body, 'email').trim().toLowerCase();
+  const now = Date.now();
+  const recent = (failures.get(email) ?? []).filter((at) => now - at < WINDOW_MS);
+  if (recent.length >= MAX_FAILURES) {
+    const retryAfterS = Math.ceil((recent[0] + WINDOW_MS - now) / 1000);
+    return error(429, 'too_many_attempts', 'too many failed attempts', { retry_after_s: retryAfterS });
+  }
+  const found = accounts.find((a) => a.email === email && a.password === field(body, 'password'));
+  if (!found) {
+    failures.set(email, [...recent, now]);
+    return error(401, 'bad_credentials', 'wrong email or password');
+  }
+  failures.delete(email);
+  return signedIn(found.user);
+}
+
+function me(): MockAnswer {
+  const found = accounts.find((a) => a.user.id === sessionStorage.getItem(SESSION_KEY));
+  return found ? { body: { user: found.user } } : error(401, 'not_signed_in', 'sign in first');
+}
+
+export const authMocks: MockRoute[] = [
+  { method: 'POST', path: '/api/auth/signup', answer: ({ body }) => signup(body) },
+  { method: 'POST', path: '/api/auth/login', answer: ({ body }) => login(body) },
+  { method: 'GET', path: '/api/me', answer: () => me() },
+  { method: 'POST', path: '/api/auth/logout', answer: () => { sessionStorage.removeItem(SESSION_KEY); return { status: 204 }; } },
+];
