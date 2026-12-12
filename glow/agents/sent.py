@@ -125,9 +125,9 @@ def _band(x: float, lo0: float, lo1: float, hi0: float, hi1: float) -> float:
     return min(_ramp(x, lo0, lo1), 1.0 - _ramp(x, hi0, hi1))
 
 
-def classify_rules(bins: list[dict]) -> list[dict]:
-    """Scores 0..1 per 0.5 s. Thresholds placed between the measured values of each true label on the synthetic
-    footage (tests/test_sent.py prints them with --eval); see CLAUDE.md section 5."""
+def classify_rules(bins: list[dict], sound: dict) -> list[dict]:
+    """Scores 0..1 per 0.5 s from the measurements only (`sound` is not needed here). Thresholds placed between the
+    measured values of each true label on the synthetic footage (--eval prints the result); see CLAUDE.md section 5."""
     out = []
     for b in bins:
         not_voiced = 1 - _ramp(b["voiced"], 0.2, 0.4)
@@ -147,7 +147,13 @@ def classify_rules(bins: list[dict]) -> list[dict]:
     return out
 
 
-CLASSIFIERS = {"rules": classify_rules}    # "yamnet" (on near.wav) plugs in here with the same output
+# A classifier is a function (bins, sound) -> one dict per bin with a 0..1 score for each of TYPES.
+#   bins   the per-0.5 s measurements from measure() (bins[i]["t"] is the start of bin i, in clip seconds)
+#   sound  {"near": the sound near the phone (concert removed), "phone": the raw recording, "sr": 48000,
+#           "step": 0.5, "separation": False if SYNC was not sure (then "near" is the raw recording)}
+# Add one by putting it in this dict; `python -m glow.agents.sent --eval --classifier <name>` scores it against the
+# ground truth. docs/sent-yamnet.md walks through adding YAMNet.
+CLASSIFIERS = {"rules": classify_rules}
 
 
 # ------------------------------------------------------------------ 4. events, peaks, plans
@@ -244,7 +250,10 @@ def analyse(clip_path: str | Path, ref_path: str | Path | None, ref_offset_s: fl
     else:
         near, music = phone, np.zeros_like(phone)      # no reference: everything counts as near, weaker results
     frames, bins = measure(near, music, phone)
-    scores = CLASSIFIERS[classifier](bins)
+    sound = {"near": near, "phone": phone, "sr": SR, "step": STEP, "separation": separation}
+    scores = CLASSIFIERS[classifier](bins, sound)
+    if len(scores) != len(bins) or any(set(sc) != set(TYPES) for sc in scores):
+        raise ValueError(f"classifier {classifier!r} must return one dict per bin with exactly these keys: {TYPES}")
     near_floor = float(np.median([b["near_vs_music"] for b in bins])) if separation else None
     noisy = near_floor is not None and near_floor > NOISY_NEAR_DB
     if noisy:

@@ -117,6 +117,7 @@ glow/
   fonts.py, doctor.py  # caption fonts; `python -m glow.doctor` environment check
   api.py            # FastAPI
 tests/              # pytest, run in Docker
+docs/               # onboarding.md (start here), sent-yamnet.md (adding a model to SENT)
 scripts/
   use_synthetic_footage.py  # copies the synthetic concert into footage/ until we film our own
 web/                # upload page + live agent view

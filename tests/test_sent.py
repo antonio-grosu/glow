@@ -212,3 +212,24 @@ def test_edl_needs_the_near_stem_for_near_gains(demo_edl):
     demo_edl["segments"][0]["audio"]["near_gain_db"] = 12.0
     demo_edl["audio"]["near_stem"] = "runs/x/near.wav"
     assert any("near_gain_db 12.0 is outside" in p for p in E.validate(demo_edl, check_files=False))
+
+
+def test_a_new_classifier_plugs_in(monkeypatch):
+    """What a teammate adding a model does: register a function (bins, sound) -> scores; analyse() and --eval use it.
+    This fake one hears a scream wherever the near sound is very loud."""
+    def loud_is_scream(bins, sound):
+        x, sr, step = sound["near"], sound["sr"], sound["step"]
+        out = []
+        for b in bins:
+            seg = x[int(b["t"] * sr): int((b["t"] + step) * sr)]
+            rms = float(np.sqrt(np.mean(seg ** 2))) if len(seg) else 0.0
+            out.append({"scream": 1.0 if rms > 0.1 else 0.0, "singing": 0.0, "speech": 0.0, "cheering": 0.0})
+        return out
+
+    monkeypatch.setitem(S.CLASSIFIERS, "loud", loud_is_scream)
+    res, _, _ = S.analyse(C.fan("fan_01"), C.REF, TRUTH["fans"]["fan_01"]["master_offset_s"], classifier="loud")
+    assert res["method"] == "loud"
+    assert [e["type"] for e in res["events"]] == ["scream", "scream"]
+    monkeypatch.setitem(S.CLASSIFIERS, "broken", lambda bins, sound: [{"scream": 1.0}])
+    with pytest.raises(ValueError, match="must return one dict per bin"):
+        S.analyse(C.fan("fan_01"), C.REF, 1.0, classifier="broken")

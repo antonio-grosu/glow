@@ -3,6 +3,9 @@
 Turns every fan video from Beach, Please! and NIBIRU into a clip that looks edited by the festival, keeping the fan's
 real emotion. Project context: [CLAUDE.md](CLAUDE.md). Web app: [web/README.md](web/README.md).
 
+**New on the project? Start with [docs/onboarding.md](docs/onboarding.md)**: setup, which branch to start from, how the
+backend fits together, rules of the repo. Trying a model in SENT: [docs/sent-yamnet.md](docs/sent-yamnet.md).
+
 ## Backend: start here (Linux and Mac)
 
 Everything Python runs inside Docker, so every laptop and the server use exactly the same Python, ffmpeg and fonts.
