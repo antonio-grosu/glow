@@ -3,6 +3,9 @@ import { CRAB_PNG, groundPx, MascotStage, type MascotMood } from './stage';
 
 export type { MascotMood };
 
+/** The strip's height for a crab `size` px tall: room for the hop and the sparkles above it. */
+export const stripHeight = (size: number) => Math.round(size * 1.75 + groundPx(size) + 12);
+
 export interface MascotProps {
   /** 'walk' (default): roams along the bottom, stops now and then. 'idle': stands and breathes.
    *  'celebrate': hops with its claws up, again and again while the mood stays 'celebrate'. */
@@ -58,7 +61,7 @@ export function Mascot({ mood = 'walk', size = 80, bottom = 0, tappable = true, 
 
   const strip: CSSProperties = {
     position: 'fixed', left: 0, right: 0, bottom: `calc(${bottom}px + env(safe-area-inset-bottom, 0px))`,
-    height: Math.round(size * 1.75 + groundPx(size) + 12), pointerEvents: 'none', zIndex, contain: 'strict',
+    height: stripHeight(size), pointerEvents: 'none', zIndex, contain: 'strict',
   };
   if (failed) {
     return (
