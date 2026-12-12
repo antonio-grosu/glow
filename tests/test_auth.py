@@ -152,6 +152,20 @@ def test_unreadable_hash_fails_without_crashing_and_still_hashes(stored, scrypt_
     assert scrypt_calls == [{"n": 2**14, "r": 8, "p": 1, "dklen": 32}]
 
 
+def test_password_is_unicode_normalised_before_hashing():
+    """NFKC: the same password typed on two keyboards gives the same hash check (NIST 800-63B)."""
+    composed, decomposed = "Costinești 2026", "Costineşti 2026".replace("ş", "s\u0326")   # ș vs s + comma below
+    assert composed != decomposed and auth.normalize_password(decomposed) == composed
+    assert auth.verify_password(decomposed, auth.hash_password(composed))
+    assert auth.verify_password("drop la ﬁnal 2026", auth.hash_password("drop la final 2026"))    # ligature ﬁ
+    assert not auth.verify_password("drop la final 2026 ", auth.hash_password("drop la final 2026"))  # never trimmed
+
+
+def test_password_rules_apply_after_normalising():
+    assert auth.password_problem("ＰＡＳＳＷＯＲＤ") == "too_common"      # full-width letters are "PASSWORD"
+    assert auth.password_problem("ﬁﬁﬁﬁ") is None                      # 4 ligatures are 8 letters: length counts after
+
+
 def test_lone_surrogate_does_not_crash():
     """JSON allows "\\ud800"; UTF-8 does not. A login with it must answer, not crash."""
     stored = auth.hash_password("\ud800 glow-Zq7")
@@ -193,6 +207,13 @@ def test_cookie_flags_with_https(monkeypatch):
     assert auth.session_cookie("tok")["secure"] is True
 
 
+def test_cleared_cookie_has_the_same_name_path_and_flags(monkeypatch):
+    for https in ("0", "1"):
+        monkeypatch.setenv("GLOW_HTTPS", https)
+        cookie, cleared = auth.session_cookie("tok"), auth.cleared_session_cookie()
+        assert cleared == {k: v for k, v in cookie.items() if k not in ("value", "max_age")}
+
+
 @pytest.mark.parametrize("https, secure", [("0", False), ("1", True)])
 def test_cookie_arguments_fit_starlette(monkeypatch, https, secure):
     """The dict is passed as is to Response.set_cookie in the API; check the header it makes (no server needed)."""
@@ -204,6 +225,21 @@ def test_cookie_arguments_fit_starlette(monkeypatch, https, secure):
     for part in ("glow_session=tok123", "HttpOnly", "Max-Age=2592000", "Path=/", "SameSite=lax"):
         assert part in header
     assert ("Secure" in header) is secure
+    response = responses.Response()
+    response.delete_cookie(**auth.cleared_session_cookie())
+    cleared = response.headers["set-cookie"]
+    for part in ('glow_session=""', "Max-Age=0", "HttpOnly", "Path=/", "SameSite=lax"):
+        assert part in cleared
+    assert ("Secure" in cleared) is secure
+
+
+def test_times_are_utc_text_to_the_second():
+    bucharest = timezone(timedelta(hours=2))
+    moment = datetime(2026, 12, 12, 22, 0, 5, 999, tzinfo=bucharest)
+    assert auth.iso(moment) == "2026-12-12T20:00:05Z"
+    assert auth.parse_iso("2026-12-12T20:00:05Z") == datetime(2026, 12, 12, 20, 0, 5, tzinfo=timezone.utc)
+    now = auth.utc_now()
+    assert now.tzinfo is not None and now.microsecond == 0 and auth.parse_iso(auth.iso(now)) == now
 
 
 # --- users ---------------------------------------------------------------------------------------------------------
@@ -232,6 +268,19 @@ def test_public_user_has_no_email_and_no_hash():
 def test_public_user_without_display_name():
     row = {"id": "u_000001", "email": "staff@glow.ro", "password_hash": "x", "role": "staff", "display_name": None}
     assert auth.public_user(row)["display_name"] is None
+
+
+@pytest.mark.parametrize("raw, name", [
+    ("Ana", "Ana"),
+    ("  Ana   Maria \n Pop\t", "Ana Maria Pop"),
+    ("Ana\x00\x1b[31m", "Ana[31m"),
+    ("Ștefan 🎉", "Ștefan 🎉"),
+    ("x" * 41, "x" * 40),
+    ("A" * 39 + " B", "A" * 39),          # cut at 40, then trimmed again
+    ("   ", None), ("", None), ("\x00\x07", None), (None, None), (42, None), ("\ud800", None),
+])
+def test_display_name_is_cleaned(raw, name):
+    assert auth.clean_display_name(raw) == name
 
 
 def test_new_user_id_format():

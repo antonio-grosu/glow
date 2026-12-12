@@ -2,7 +2,8 @@
 rate limit.
 
 Pure functions on Python's standard library: no database and no HTTP here, so every rule can be tested on its own.
-The API (glow/api.py) turns an AuthInputError into the error format `{"detail", "code"}` of glow/errors.py.
+The routes (glow/auth_api.py) turn an AuthInputError into the error format `{"detail", "code"}` of glow/errors.py;
+the users table is glow/users.py.
 
 Privacy (CLAUDE.md §4): a password is never stored, logged or returned; it is kept only as a salted scrypt hash. A full
 email address is never logged or returned either: only mask_email() ("a•••@gmail.com").
@@ -17,7 +18,8 @@ import math
 import os
 import secrets
 import string
-from datetime import datetime, timedelta
+import unicodedata
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
 
@@ -27,6 +29,7 @@ COMMON_PASSWORDS = ROOT / "data" / "common_passwords.txt"
 MAX_EMAIL_CHARS = 254
 MIN_PASSWORD_CHARS = 8
 MAX_PASSWORD_CHARS = 128
+MAX_DISPLAY_NAME_CHARS = 40
 
 # scrypt cost of new hashes: 16 MiB of memory and a few tens of milliseconds per password.
 SCRYPT_N, SCRYPT_R, SCRYPT_P, SCRYPT_DKLEN = 2**14, 8, 1, 32
@@ -35,6 +38,7 @@ MAX_SCRYPT_MEMORY = 64 * 2**20   # stored hashes that would need more are refuse
 
 SESSION_COOKIE = "glow_session"
 SESSION_MAX_AGE_S = 30 * 24 * 3600   # 2592000: a fan stays signed in for 30 days
+LAST_SEEN_EVERY_S = 3600             # sessions.last_seen_at is written at most once an hour
 
 WINDOW_S = 15 * 60    # failed logins count for 15 minutes
 MAX_PER_EMAIL = 5     # failures for one email within the window
@@ -52,6 +56,23 @@ class AuthInputError(ValueError):
         super().__init__(code if reason is None else f"{code}: {reason}")
         self.code = code
         self.reason = reason
+
+
+# --- time ----------------------------------------------------------------------------------------------------------
+
+def utc_now() -> datetime:
+    """Now, in UTC, to the second (the precision of the times in the database)."""
+    return datetime.now(timezone.utc).replace(microsecond=0)
+
+
+def iso(moment: datetime) -> str:
+    """A time as the database stores it: "2026-12-12T20:00:00Z" (UTC, so the text sorts like the time)."""
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_iso(text: str) -> datetime:
+    """The time a database column holds (the reverse of iso())."""
+    return datetime.fromisoformat(text)
 
 
 # --- email ---------------------------------------------------------------------------------------------------------
@@ -91,9 +112,16 @@ def common_passwords() -> frozenset[str]:
     return frozenset(line.strip().lower() for line in lines if line.strip() and not line.startswith("#"))
 
 
+def normalize_password(password: str) -> str:
+    """Unicode NFKC, as NIST 800-63B advises: "ș" typed as one character or as "s" + a comma below, or a "ﬁ" ligature,
+    give the same password on every keyboard. Applied before every check and every hash; nothing is trimmed."""
+    return unicodedata.normalize("NFKC", password)
+
+
 def password_problem(password: str) -> str | None:
     """Why a new password is refused ("too_short", "too_long", "too_common"), or None if it is fine. Any character is
     allowed, spaces too, and the password is never trimmed."""
+    password = normalize_password(password)
     if len(password) < MIN_PASSWORD_CHARS:
         return "too_short"
     if len(password) > MAX_PASSWORD_CHARS:
@@ -130,7 +158,7 @@ def _parse_hash(stored: str) -> tuple[int, int, int, bytes, bytes] | None:
 
 
 def _scrypt(password: str, n: int, r: int, p: int, salt: bytes, dklen: int) -> bytes:
-    return hashlib.scrypt(_utf8(password), salt=salt, n=n, r=r, p=p, dklen=dklen, maxmem=2 * MAX_SCRYPT_MEMORY)
+    return hashlib.scrypt(_utf8(normalize_password(password)), salt=salt, n=n, r=r, p=p, dklen=dklen, maxmem=2 * MAX_SCRYPT_MEMORY)
 
 
 def hash_password(password: str) -> str:
@@ -177,8 +205,17 @@ def session_expires_at(now: datetime) -> datetime:
 def session_cookie(token: str) -> dict:
     """Keyword arguments for Starlette's `Response.set_cookie`. JavaScript cannot read the cookie (HttpOnly), other
     sites do not send it (SameSite=Lax), and it goes over HTTPS only when the server runs on HTTPS (GLOW_HTTPS=1)."""
-    return {"key": SESSION_COOKIE, "value": token, "max_age": SESSION_MAX_AGE_S, "path": "/",
-            "secure": os.environ.get("GLOW_HTTPS") == "1", "httponly": True, "samesite": "lax"}
+    return {"key": SESSION_COOKIE, "value": token, "max_age": SESSION_MAX_AGE_S, **_cookie_scope()}
+
+
+def cleared_session_cookie() -> dict:
+    """Keyword arguments for Starlette's `Response.delete_cookie` at sign-out: the same cookie (name, path, flags) as
+    session_cookie(), or the browser would keep it."""
+    return {"key": SESSION_COOKIE, **_cookie_scope()}
+
+
+def _cookie_scope() -> dict:
+    return {"path": "/", "secure": os.environ.get("GLOW_HTTPS") == "1", "httponly": True, "samesite": "lax"}
 
 
 # --- users ---------------------------------------------------------------------------------------------------------
@@ -186,6 +223,17 @@ def session_cookie(token: str) -> dict:
 def new_user_id() -> str:
     """A short random user id such as "u_8f3k2a" (6 lower-case letters or digits)."""
     return "u_" + "".join(secrets.choice(USER_ID_CHARS) for _ in range(6))
+
+
+def clean_display_name(raw: object) -> str | None:
+    """The display name as stored: whitespace collapsed to single spaces, control characters removed, trimmed, cut to
+    40 characters. Empty (or not text) gives None: no name is stored unless the fan typed one (CLAUDE.md §4, minors)."""
+    if not isinstance(raw, str):
+        return None
+    name = " ".join(raw.split())                                                  # newlines and tabs become spaces
+    name = "".join(c for c in name if unicodedata.category(c) not in ("Cc", "Cs"))  # control chars, lone surrogates
+    name = name.strip()[:MAX_DISPLAY_NAME_CHARS].strip()
+    return name or None
 
 
 def public_user(row) -> dict:
