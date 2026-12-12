@@ -81,7 +81,8 @@ def perks_of(conn, user_id: str = "u_ana") -> dict[str, dict]:
 
 def test_the_migration_adds_user_perks_and_the_priority_lane(db):
     assert [row["name"] for row in db.execute("PRAGMA table_info(user_perks)").fetchall()] == [
-        "user_id", "perk_id", "source_clip_id", "source_post_id", "unlocked_at", "code", "demo"]
+        "user_id", "perk_id", "source_clip_id", "source_post_id", "unlocked_at", "code", "demo",
+        "used_at", "used_by"]                                       # the last two from BE-19's 013_perk_redemptions
     assert "priority_until" in {row["name"] for row in db.execute("PRAGMA table_info(users)").fetchall()}
 
 
