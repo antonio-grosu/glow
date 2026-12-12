@@ -22,6 +22,7 @@ from fastapi.responses import FileResponse
 
 from glow import auth_api, clips, festivals, posts_api
 from glow.errors import ApiError
+from glow import crew_runs  # BE-13: who may read a crew edit
 
 POSTER = "poster.jpg"
 EDIT = "final.mp4"
@@ -31,7 +32,7 @@ router = APIRouter()
 
 
 def _find_clip(clip_id: str, user: dict) -> dict:
-    clip = clips.get_owned(clip_id, user["id"])
+    clip = crew_runs.readable(clip_id, user)    # BE-13: a crew edit is every current crew member's
     if clip is None:
         raise ApiError(404, "not_found", f"no clip '{clip_id}'")
     return clip

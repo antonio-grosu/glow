@@ -228,7 +228,7 @@ def why_not(clips: list[dict], pieces: list[dict]) -> str | None:
 
 def timeline(group_id: str, user_id: str) -> dict:
     """GET /api/groups/{id}/timeline: every video, the overlaps of the placed ones, and whether the crew can combine.
-    404 not_found if `user_id` is not in the crew. `edits` is filled by BE-13."""
+    404 not_found if `user_id` is not in the crew. `edits` is filled by glow/group_clips_api.py (BE-13)."""
     groups.member_group(group_id, user_id)
     clips = crew_clips(group_id)
     pieces = overlaps([c for c in clips if c["status"] == "placed"])

@@ -5,10 +5,14 @@
              413 too_large; 400 unknown_festival, bad_recorded_at; 409 no_reference; 403 terms_not_accepted);
              409 duplicate_clip (+ clip_id); 409 group_clip_limit (20)
     GET    /api/groups/{id}/timeline              -> 200 {"clips": [GroupClip], "overlaps": [{"start_s", "end_s",
-                                                     "clip_ids"}], "can_combine", "why_not", "edits": []}
+                                                     "clip_ids"}], "can_combine", "why_not",
+                                                     "edits": [ClipSummary of the crew's edits, newest first]}
     GET    /api/groups/{id}/clips/{clip_id}/video        -> the video (HTTP Range, so players can seek)
     GET    /api/groups/{id}/clips/{clip_id}/poster.jpg   -> its frame at 1 s; 404 if there is none
     DELETE /api/groups/{id}/clips/{clip_id}       -> 204; 403 not_yours (a friend's video)
+    POST   /api/groups/{id}/runs                  -> 201 {"id"}: a crew edit (BE-13, glow/crew_runs.py) on the shared
+             worker; follow it like a solo run (/api/runs/{id}/events, /files/{name}, /api/clips/{id}/download).
+             409 cannot_combine (+ why_not); 409 crew_run_in_progress (+ id, the edit to follow)
 
     GroupClip = {"id", "user": {"user_id", "display_name"}, "original_name", "duration_s", "status",
                  "sync": {"status", "confidence", "artist", "song", "section"} | null, "master_start_s",
@@ -18,7 +22,8 @@ Every endpoint needs a session (401 not_signed_in); a crew the caller is not in 
 does not exist. The event comes from the crew's festival and `recorded_at` (else the file's creation_time), with
 BE-03's rules (glow/festivals.py). Everything that can refuse before the body is read (membership, type, festival,
 time, no_reference, the 20 limit) is checked first; a refused upload leaves no file and no row. SYNC then runs on the
-shared worker (glow.api.worker), one video after the other, between the solo edits.
+shared worker (glow.api.worker), one video after the other, between the solo edits. A crew edit's events, files
+and download are every current member's: a member who left gets 404 (glow/crew_runs.py readable()).
 """
 from __future__ import annotations
 
@@ -30,7 +35,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import FileResponse
 
-from glow import auth_api, group_clips, groups, terms_api
+from glow import auth_api, clips_api, crew_runs, group_clips, groups, terms_api
 from glow.errors import ApiError
 
 router = APIRouter()
@@ -51,14 +56,26 @@ def queue(clip_id: str) -> None:
     api.worker.submit(group_clips.sync_clip, clip_id).add_done_callback(api.log_crash)
 
 
+def queue_run(run_id: str) -> None:
+    """Hand a crew edit (BE-13) to the shared worker: CREW, never the solo chain (also for a retry, glow/api.py)."""
+    from glow import api
+
+    api.worker.submit(crew_runs.process, run_id).add_done_callback(api.log_crash)
+
+
 async def requeue_at_startup() -> None:
-    """Called by glow.api's lifespan after the solo clips: videos a stopped server left waiting or syncing are queued
-    again."""
+    """Called by glow.api's lifespan after the solo clips: videos a stopped server left waiting or syncing, then the
+    crew edits it left queued or processing, are queued again."""
     unfinished = await asyncio.to_thread(group_clips.requeue_unfinished)
     if unfinished:
         logger.info("crew videos queued again after a restart: %s", ", ".join(unfinished))
     for clip_id in unfinished:
         queue(clip_id)
+    edits = await asyncio.to_thread(crew_runs.requeue_unfinished)
+    if edits:
+        logger.info("crew edits queued again after a restart: %s", ", ".join(edits))
+    for run_id in edits:
+        queue_run(run_id)
 
 
 @router.post("/api/groups/{group_id}/clips", status_code=201, dependencies=[Depends(terms_api.require_terms)])
@@ -98,8 +115,10 @@ async def add_clip(group_id: str, request: Request, name: str, recorded_at: str 
 
 @router.get("/api/groups/{group_id}/timeline")
 def crew_timeline(group_id: str, user: dict = Depends(auth_api.current_user)) -> dict:
-    """The crew's videos on the concert's timeline, where they overlap, and whether a crew edit is possible."""
-    return group_clips.timeline(group_id, user["id"])
+    """The crew's videos on the concert's timeline, where they overlap, whether a crew edit is possible, and the
+    crew's edits as /api/clips lists clips."""
+    body = group_clips.timeline(group_id, user["id"])
+    return {**body, "edits": [clips_api.summary(clip) for clip in crew_runs.edits(group_id)]}
 
 
 @router.get("/api/groups/{group_id}/clips/{clip_id}/video")
@@ -124,3 +143,13 @@ def delete_clip(group_id: str, clip_id: str, user: dict = Depends(auth_api.curre
     """Remove one of the caller's own videos from the crew, with its files."""
     group_clips.delete(group_id, clip_id, user["id"])
     return Response(status_code=204)
+
+
+@router.post("/api/groups/{group_id}/runs", status_code=201)
+def start_crew_run(group_id: str, user: dict = Depends(auth_api.current_user)) -> dict:
+    """Start a crew edit of the crew's placed videos and queue it; the app then follows /api/runs/{id}/events."""
+    from glow import api
+
+    run_id = crew_runs.start(group_id, user["id"], api.RUNS_DIR)
+    queue_run(run_id)
+    return {"id": run_id}
