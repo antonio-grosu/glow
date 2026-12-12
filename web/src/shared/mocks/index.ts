@@ -3,6 +3,7 @@
  * endpoint exists. Each area adds its routes in mocks/<area>.ts; a request no route answers goes to the real backend.
  */
 import { authMocks } from './auth';
+import { clipsMocks } from './clips';
 import { eventsMocks } from './events';
 import { festivalsMocks } from './festivals';
 import { insightsMocks } from './insights';
@@ -11,7 +12,7 @@ export interface MockRequest { params: Record<string, string>; query: URLSearchP
 export interface MockAnswer { status?: number; body?: unknown }
 export interface MockRoute { method: string; path: string; answer: (request: MockRequest) => MockAnswer | null }
 
-const ROUTES: MockRoute[] = [...authMocks, ...insightsMocks, ...eventsMocks, ...festivalsMocks];
+const ROUTES: MockRoute[] = [...authMocks, ...insightsMocks, ...eventsMocks, ...festivalsMocks, ...clipsMocks];
 const LATENCY_MS = 300;
 
 export function matchPath(pattern: string, path: string): Record<string, string> | null {

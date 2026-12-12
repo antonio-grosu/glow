@@ -22,6 +22,9 @@ const COPY: Record<string, string> = {
   empty_upload: 'Fișierul e gol.',
   unreadable_video: 'Fișierul nu e un video pe care GLOW îl poate citi. Alege alt clip.',
   needs_audio_and_video: 'Clipul trebuie să aibă și imagine, și sunet. Alege alt clip.',
+  too_many_in_progress: 'Ai deja 3 clipuri în lucru. Așteaptă să fie gata unul.',
+  not_failed: 'Clipul nu a eșuat, nu trebuie trimis din nou.',
+  not_finished: 'Clipul nu e gata încă.',
 };
 const FALLBACK = 'Ceva n-a mers. Încearcă din nou.';
 
