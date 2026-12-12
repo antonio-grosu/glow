@@ -287,6 +287,22 @@ screen working without ever calling TikTok (`glow/tiktok.py`, `glow/tiktok_api.p
 - `docker-compose.yml` turns on `GLOW_STATS_SIMULATED=1` and `GLOW_TIKTOK_DEMO=1` for the demo. A real server sets both
   to `0` in its env file. The tests ignore them (`tests/conftest.py`).
 
+### Events and reference recordings
+
+Staff create an event (festival, stage, night, times, optional set list) and upload its long reference recording
+(`/api/staff/events`; contract in `docs/planning/user-stories-plan.md`, BE-17; code in `glow/events.py`). Fans can
+upload clips of an event only once its reference is `ready`.
+
+- Uploads go to `runs/references/<event>/<reference>/`, at most 10 GB, streamed to disk. GLOW then processes the file
+  once on its own thread: sound check, a normalised copy when the sound starts over 0.15 s after the picture, sha256 and
+  SYNC's fingerprint (cached in `runs/cache/ref/`). A new upload replaces the reference; the old file stays.
+- `GLOW_REF_WARM=audio48k,music` also fills those parts of the reference cache for the whole recording at upload.
+  Off by default: it costs disk (measured on a 1-hour reference in BE-17's PR) and fan clips fill it anyway.
+- **Development seed:** unless `GLOW_ENV=production`, an empty database gets the SIMULATED test event of
+  `footage/metadata.json` (Beach, Please! 2026, night 4, labelled "simulated"), with `footage/official/stage_cam.mp4` as
+  its reference as soon as that file is there (processed at startup). Set `GLOW_ENV=production` on a server whose
+  events are real.
+
 ### Good to know
 
 - `docker compose run --rm glow <command>` runs one command in a fresh container and removes it afterwards.
