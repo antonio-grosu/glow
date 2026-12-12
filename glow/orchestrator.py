@@ -22,6 +22,87 @@ from glow.media import show_path, with_constant_frame_rate
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def run_choir(clips: list[str | Path], part: dict, run_dir: str | Path | None = None, on_step=lambda event: None,
+              metadata_path: str | Path | None = None, render: bool = True, log=print) -> dict:
+    """CHOIR end to end on many phones at the same part of the concert: SYNC and SENT on every phone, then CHOIR (the
+    beat montage), HOOK, validate, render and verify. Same report and on_step events as run(); report["clip"] is the
+    uploaded phone whose sound is the soundtrack, report["clips"] all of them (as given, not the constant frame rate
+    copies). part: {"section": "chorus"} or {"from_s", "to_s"} on the master timeline. Raises CHOIR.ChoirError (with
+    why_not on every phone, also in choir.json) if no CHOIR clip is possible. report["cache"]: what came from the
+    reference cache, as in run(). After HOOK, choir.json's credits are counted on the final clip."""
+    import json
+    import time
+    from datetime import datetime
+    from pathlib import Path
+
+    from glow import edl as E
+    from glow import refcache
+    from glow.agents import choir as CHOIR
+    from glow.agents import hook as HOOK
+    from glow.agents import sent as SENT
+    from glow.agents import sync as SYNC
+    from glow.media import show_path, with_constant_frame_rate
+    from glow.render import render as render_edl
+    from glow.verify import verify
+
+    uploaded = [Path(c) for c in clips]
+    run_dir = Path(run_dir) if run_dir else CHOIR.ROOT / "runs" / f"choir_{datetime.now():%Y%m%d-%H%M%S}"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    seconds: dict[str, float] = {}
+    report: dict = {"clips": [show_path(p) for p in uploaded], "run_dir": show_path(run_dir), "lines": [],
+                    "seconds": seconds}
+
+    def step(name: str, fn, summary=None):
+        on_step({"step": name, "state": "started"})
+        t0 = time.perf_counter()
+        out = fn()
+        seconds[name] = round(time.perf_counter() - t0, 2)
+        line = summary(out) if summary else None
+        if line:
+            report["lines"].append(line)
+            log(line)
+        on_step({"step": name, "state": "done", "line": line})
+        return out
+
+    paths = step("constant_fps", lambda: [with_constant_frame_rate(p, run_dir / "constant_fps" / f"{i + 1:02d}")
+                                          for i, p in enumerate(uploaded)])
+    dirs = [CHOIR.clip_dir(run_dir, i, p) for i, p in enumerate(paths)]
+    with refcache.counting() as report["cache"]:
+        syncs = step("sync", lambda: [SYNC.run(p, metadata_path=metadata_path, run_dir=d)
+                                      for p, d in zip(paths, dirs, strict=True)], CHOIR.sync_summary)
+        sents = step("sent", lambda: [SENT.run(p, sync=s, run_dir=d) for p, s, d in zip(paths, syncs, dirs, strict=True)],
+                     lambda out: CHOIR.sent_summary(out, syncs))
+        choir = step("choir", lambda: CHOIR.run(paths, syncs, sents, part, run_dir=run_dir, metadata_path=metadata_path),
+                     CHOIR.summary)
+        i = choir["_soundtrack"]
+        report.update(clip=show_path(uploaded[i]), part=choir["part"])
+        hook = step("hook", lambda: HOOK.run(paths[i], sync=syncs[i], sent=choir["_hook_sent"],
+                                             pow_res=choir["_hook_input"], run_dir=run_dir, metadata_path=metadata_path),
+                    HOOK.summary)
+    CHOIR.after_hook(choir, hook["_edl"])                   # credits (US-20 AC7) on the final clip, HOOK included
+
+    edl = hook["_edl"]
+    edl_path = run_dir / "edit.edl.json"
+    edl["metrics"] = E.compute_metrics(E.parse(edl))
+    edl_path.write_text(json.dumps(edl, indent=2, ensure_ascii=False) + "\n")
+    report["edl"] = show_path(edl_path)
+    report["problems"] = E.validate(edl)
+    if report["problems"] or not render:
+        report["ok"] = not report["problems"]
+        return report
+
+    video = run_dir / "final.mp4"
+    rendered = step("render", lambda: render_edl(edl, video))
+    report["video"] = show_path(video)
+    report["render"] = {k: rendered.get(k) for k in ("seconds", "loudness")}
+    result = step("verify", lambda: verify(edl, video))
+    report["checks"] = result["checks"]
+    report["ok"] = result["ok"]
+    seconds["total"] = round(sum(seconds.values()), 2)
+    (run_dir / "glow.json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
+    return report
+
+
 def run(fan_clip: str | Path, run_dir: str | Path | None = None, render: bool = True, backup: bool = False,
         log=print, on_step=lambda event: None, context: dict | None = None) -> dict:
     """Process one fan clip end to end. Writes everything into run_dir (default runs/<clip>_<time>/) and returns a
