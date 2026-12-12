@@ -25,7 +25,7 @@ from uuid import uuid4
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import FileResponse, StreamingResponse
 
-from glow import auth_api, db, doctor, errors, orchestrator, terms, terms_api
+from glow import auth_api, db, doctor, errors, orchestrator, password_reset_api, terms, terms_api
 from glow.errors import ApiError
 from glow.media import FFmpegError, probe
 
@@ -53,6 +53,7 @@ app = FastAPI(title="GLOW", lifespan=lifespan)
 errors.install(app)
 app.include_router(auth_api.router)   # accounts: /api/auth/*, /api/me (glow/auth_api.py)
 app.include_router(terms_api.router)  # terms: /api/terms, /api/terms/accept (glow/terms_api.py)
+app.include_router(password_reset_api.router)  # /api/auth/password-reset[/confirm] (glow/password_reset_api.py)
 worker = ThreadPoolExecutor(max_workers=1)
 
 

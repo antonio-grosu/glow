@@ -116,6 +116,47 @@ uploads get 403 `terms_not_accepted`; staff are not asked.
 - Staff may repost a fan's clips (BE-15) when the newest version the fan accepted has `usage_clause: true`.
   **The draft counts as consent until the legal text arrives; decide before real fans sign up** (Q19, risk R2).
 
+### Password reset
+
+A fan who forgot their password asks for a link (`POST /api/auth/password-reset`), gets it by email, and sets a new
+password with it (`POST /api/auth/password-reset/confirm`; contract in `docs/planning/user-stories-plan.md`, BE-21).
+
+- The answer is always `202 {"sent": true}`, whether or not the account exists. Before answering, GLOW only checks
+  the email's format. Finding the account, the hourly limit, the link and the email all happen after the answer, so
+  its timing does not reveal the account either.
+- At most 3 links go to one email per hour; further requests send nothing and get the same answer.
+- A link works once, for 30 minutes, and a newer link voids the older ones once its email has gone out. An unknown,
+  used or expired link gets `410 reset_link_expired`.
+- A new password signs the account out everywhere and signs in the browser that set it.
+- The database keeps only the SHA-256 of the link's token; logs show emails masked and never the link.
+
+**In development** nothing is sent: without `GLOW_SMTP_HOST` the API prints each email, link included, in its output
+(a block starting with `GLOW email · console provider`). Open that link in the browser.
+
+**On the server** GLOW sends through SMTP, which almost every email provider offers. The provider is not chosen yet
+(planning question Q16). Put these variables in the server's git-ignored env file, never in the repo:
+
+| Variable | Default | |
+| --- | --- | --- |
+| `GLOW_SMTP_HOST` | unset: print emails instead | the SMTP server |
+| `GLOW_SMTP_PORT` | `587` | 587 (or any port but 465): STARTTLS; 465: TLS from the start |
+| `GLOW_SMTP_USER`, `GLOW_SMTP_PASSWORD` | unset: no login | the SMTP login |
+| `GLOW_MAIL_FROM` | required with `GLOW_SMTP_HOST` | the sender, e.g. `GLOW <noreply@example.com>` |
+| `GLOW_PUBLIC_URL` | `http://127.0.0.1:5173` | the web app's address, used in the link: `<GLOW_PUBLIC_URL>/#/reset/<token>` |
+
+- **If sending fails,** GLOW tries once more and logs the failure (masked email, error type).
+  - The link that was not sent is deleted. It does not count towards the 3 per hour, and the link already in the
+    fan's inbox keeps working.
+  - The fan's answer does not change.
+- **An HTTPS server (`GLOW_HTTPS=1`) sends no reset email** until both `GLOW_SMTP_HOST` and an `https://`
+  `GLOW_PUBLIC_URL` are set. Until then it logs `password reset needs GLOW_SMTP_HOST on an HTTPS server` (or the same
+  for `GLOW_PUBLIC_URL`). This keeps working links out of the server's log and away from the development address.
+- **A broken SMTP setup** (missing `GLOW_MAIL_FROM`, a bad port) is logged at the first reset request, not when the
+  server starts.
+- **Every email goes to exactly the address it names.** An address such as `x<victim@corp.ro>` is refused before
+  anything is sent.
+- **Non-ASCII addresses** (`ștefan@exemplu.ro`) need a provider with SMTPUTF8 support: a follow-up for Q16.
+
 ### Good to know
 
 - `docker compose run --rm glow <command>` runs one command in a fresh container and removes it afterwards.
