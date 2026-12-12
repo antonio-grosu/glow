@@ -36,7 +36,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal, Protocol, runtime_checkable
 
-from glow import db, perks
+from glow import db, perks, tiktok
 from glow.auth import env_limit, iso, parse_iso, utc_now
 
 Source = Literal["tiktok", "simulated"]
@@ -375,7 +375,8 @@ def next_refresh_at(post: dict, now: datetime, every_s: int | None = None) -> st
 def stats_body(post: dict, now: datetime) -> dict:
     """What GET …/stats and POST …/refresh answer: the source, the latest numbers, the history (the latest 200, oldest
     first), the last error and the next refresh. Every snapshot carries its source, so every simulated number is
-    labelled; `source` is the latest snapshot's (else the provider's that will make the first one)."""
+    labelled; `source` is the latest snapshot's (else the provider's that will make the first one). `demo_tiktok`: the fan
+    has BE-08's demo connection, so the app shows these simulated numbers as "TikTok · DEMO"; `source` stays the truth."""
     rows = db.connect().execute(
         "SELECT fetched_at, views, likes, comments, shares, source FROM post_stats WHERE post_id = ? "
         "ORDER BY fetched_at DESC LIMIT ?", (post["id"], HISTORY_LIMIT)).fetchall()
@@ -387,6 +388,7 @@ def stats_body(post: dict, now: datetime) -> dict:
         "history": history,
         "last_error": post["last_error"],
         "next_refresh_at": next_refresh_at(post, now),
+        "demo_tiktok": tiktok.demo_connected(post["user_id"]),
     }
 
 

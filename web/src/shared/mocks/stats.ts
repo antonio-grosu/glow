@@ -7,6 +7,7 @@
 import type { Post } from '../posts';
 import type { PostStats, Snapshot, StatsSource } from '../stats';
 import { mockClips } from './clips';
+import { mockTikTok } from './tiktok';
 import type { MockAnswer, MockRoute } from '.';
 
 const STEP_MS = 15 * 60_000;
@@ -30,6 +31,7 @@ export function stats(post: Post): PostStats {
     source: sourceOf(post), latest: history[history.length - 1], history,
     last_error: post.video_id.endsWith('500') ? 'TikTok did not answer' : null,
     next_refresh_at: post.status === 'gone' ? null : new Date(now + STEP_MS).toISOString(),
+    demo_tiktok: mockTikTok().connected,
   };
   if (post.video_id.endsWith('410')) post.status = 'gone';
   return body;

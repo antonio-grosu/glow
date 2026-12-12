@@ -17,7 +17,7 @@ function post(videoId: string, user: string, festival: Post['festival'], linkedA
   return {
     id: `x_${videoId.slice(-6)}`, clip_id: null, origin: 'external', festival, platform: 'tiktok', url: `https://www.tiktok.com/@${user}/video/${videoId}`,
     video_id: videoId, author_name: user, title: 'Seara la Beach, Please! fără GLOW', thumbnail_url: `https://p16-sign.tiktokcdn.com/mock/${videoId}.jpeg`,
-    verified: false, checked: true, status: 'active', linked_at: linkedAt,
+    verified: false, demo_verified: false, checked: true, status: 'active', linked_at: linkedAt,
   };
 }
 

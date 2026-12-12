@@ -14,6 +14,7 @@ export interface PostStats {
   history: Snapshot[];
   last_error: string | null;
   next_refresh_at: string | null;
+  demo_tiktok: boolean;
 }
 
 export interface MyTotals { posts: number; views: number; likes: number; comments: number; shares: number; simulated: boolean }
@@ -44,6 +45,10 @@ export async function refreshPostStats(clipId: string | null, postId: string): P
 export const fetchMyTotals = () => getJson<MyTotals>('/api/me/stats');
 
 export const sourceLabel = (source: StatsSource) => (source === 'tiktok' ? 'TikTok' : 'simulat');
+
+/** The panel's source: "TikTok · DEMO" while the fan has the demo connection (the numbers stay simulated and say so). */
+export const panelSourceLabel = (stats: Pick<PostStats, 'source' | 'demo_tiktok'>) =>
+  stats.demo_tiktok ? 'TikTok · DEMO' : stats.source && sourceLabel(stats.source);
 
 /** "actualizat acum 3 min", in whole minutes, then hours, then days. */
 export function updatedAgo(fetchedAt: string, now: number = Date.now()): string {
