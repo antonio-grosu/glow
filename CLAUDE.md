@@ -122,11 +122,33 @@ glow/
   media.py          # ffmpeg/ffprobe helpers
   fonts.py, doctor.py  # caption fonts; `python -m glow.doctor` environment check
   api.py            # FastAPI
+  errors.py         # API error format {"detail", "code"}: ApiError + its FastAPI handler
+  db.py             # SQLite (runs/glow.sqlite3, or $GLOW_DB): connect, transaction, migrate (`python -m glow.db migrate`)
+  migrations/       # NNN_<name>.sql, applied in order at API startup (numbers reserved per ticket in the plan)
+  auth.py           # account rules, no database: email/password checks, scrypt hashes, session tokens + cookie, login rate limit
+  auth_api.py       # /api/auth/signup, login, logout, /api/me; dependencies current_user (401) and require_staff (403)
+  users.py          # the users table + CLI: python -m glow.users add-staff | list | set-password
+  terms.py          # versioned terms texts (data/terms/YYYY-MM-DD.md), who accepted which, has_usage_clause(user_id)
+  terms_api.py      # GET /api/terms, POST /api/terms/accept; require_terms, the upload guard (403 terms_not_accepted)
+  mail.py           # sending email: console provider (development) or SMTP (GLOW_SMTP_*), one retry, masked logs
+  password_reset.py # reset rules, no database: token + hash, 30-minute expiry, 3 links per hour, the Romanian email
+  password_reset_api.py  # POST /api/auth/password-reset (always 202) and /confirm (410 reset_link_expired)
+  groups.py         # crews, no HTTP: create, 8-character invite codes, join (8 members max, BEGIN IMMEDIATE), leave
+  groups_api.py     # /api/groups: create, list, detail, invite preview, join, leave (BE-10)
+  perks.py          # perks (BE-09): catalogue data/perks.json, the trusted rules, evaluate() + hooks, codes, wallet
+  perks_api.py      # GET /api/me/perks (unlocked + locked with progress); badges in GET /api/me
+  worker.py         # the editing worker: one clip at a time, priority lane first, every second start a normal clip
+  echo_api.py       # GET /api/staff/insights/edits (staff only): ECHO's median views and shares per kind of edit
+  posts.py          # TikTok link checks, no database: first URL, TikTok's hosts only, short links (3 redirects, 5 s), oEmbed, the video's page (checked)
+  posts_api.py      # /api/clips/{id}/posts: link (201 Post) and unlink a TikTok post; posts in the clip responses (BE-06);
+                    # /api/posts: follow, list, stop following TikToks made without GLOW, at most 50 per fan (BE-16)
+  origin_insights_api.py  # GET /api/staff/insights/origin (staff only): median views and shares with vs without GLOW (BE-16)
 tests/              # pytest, run in Docker; sync_cases.py / look_cases.py build the hard cases
 docs/               # onboarding.md (start here), sent-yamnet.md (adding a model to SENT), tiktok-app-setup.md,
                     # planning/user-stories-plan.md (stories + tickets of the platform, section 12)
 scripts/
   use_synthetic_footage.py  # copies the synthetic concert into footage/ until we film our own
+  make_echo_mock.py         # writes the SIMULATED data/echo_mock.csv (invented effects, documented at its top)
 web/                # upload page + live agent view
 footage/
   official/         # stage_cam.mp4, high_cam.mp4 (drone stand-in), reference audio
