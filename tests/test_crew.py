@@ -97,7 +97,7 @@ CREWS = [["fan_01", "fan_02"], ["fan_01", "fan_02", "fan_03", "fan_04"]]
 def test_only_clips_sync_placed_for_sure_are_used():
     res = crew(["fan_01", "fan_02", "fan_03"], fan_02={"status": "unsure"})
     row = next(r for r in res["clips"] if r["clip"].endswith("fan_02.mp4"))
-    assert not row["used"] and "SYNC is unsure" in row["why_not"]
+    assert not row["used"] and "SYNC is not sure" in row["why_not"]
     assert "fan:fan_02.mp4" not in res["edl"]["sources"]
     assert {s["source"] for s in segments(res)} == {"fan:fan_01.mp4", "fan:fan_03.mp4"}
 

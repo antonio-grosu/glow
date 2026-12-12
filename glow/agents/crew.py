@@ -227,7 +227,8 @@ def plan(clips: list[dict], syncs: list[dict], sents: list[dict], looks: list[di
                "used": False, "why_not": None}
         rows.append(row)
         if sy.get("status") != "ok" or sy.get("master_offset_s") is None:
-            row["why_not"] = f"SYNC is {sy.get('status')}: not sure where it sits in the concert"
+            row["why_not"] = ("SYNC did not find it in the concert" if sy.get("status") == "not_found"
+                              else "SYNC is not sure where it sits in the concert") + f" ({sy.get('status')})"
             continue
         dur = min(c["duration_s"], lk["duration"]) if lk else c["duration_s"]
         bad = (lk or {}).get("unusable", [])
@@ -297,11 +298,12 @@ def plan(clips: list[dict], syncs: list[dict], sents: list[dict], looks: list[di
             got = split_run(j, e, ok, order, S["key"] if after_hold and level["edges"] else None,
                             S["key"] if before_hold and level["edges"] else None, shown, level["lengths"], level["same"])
             if got is not None:
+                relaxed = note
                 break
-        if note:
-            notes.append(f"beats {j}-{e}: no split kept every rule; relaxed to allow {note}")
+        if relaxed:
+            notes.append(f"beats {j}-{e}: no split kept every rule; relaxed to allow {relaxed}")
         for a, b, k in got:
-            shots.append({"j": a, "e": b, "key": k, "relaxed": note})
+            shots.append({"j": a, "e": b, "key": k, "relaxed": relaxed})
             shown[k] = a
         j = e
 
@@ -409,21 +411,15 @@ def _music(paths: list[Path], syncs: list[dict]) -> dict:
     return {**music_map(ROOT / ref, max(0.0, lo), hi, offset_s=ref_master), "heard_from": ref}
 
 
-def run(clips: list[str | Path], syncs: list[dict] | None = None, sents: list[dict] | None = None,
-        run_dir: str | Path | None = None, metadata_path: str | Path | None = None, plot: bool = True) -> dict:
-    """Entry point for the GLOW orchestrator: SYNC and SENT per clip if not given, then LOOK per placed clip, the music
-    map and the plan. Writes crew.json, crew.png and crew.edl.json in run_dir. Raises CrewError if no edit is possible."""
-    from glow.agents import sent as SENT
-    from glow.agents import sync as SYNC
+def run(clips: list[str | Path], syncs: list[dict], sents: list[dict], run_dir: str | Path | None = None,
+        metadata_path: str | Path | None = None, plot: bool = True) -> dict:
+    """Entry point for the GLOW orchestrator, after SYNC and SENT on every clip: LOOK per placed clip, the music map and
+    the plan. Writes crew.json, crew.png and crew.edl.json in run_dir. Raises CrewError if no edit is possible."""
     from glow.look import look as look_at
 
     paths = [Path(c) for c in clips]
     run_dir = Path(run_dir) if run_dir else ROOT / "runs" / f"crew_{paths[0].stem}_{datetime.now():%Y%m%d-%H%M%S}"
     run_dir.mkdir(parents=True, exist_ok=True)
-    if syncs is None:
-        syncs = [SYNC.run(p, metadata_path=metadata_path, run_dir=clip_dir(run_dir, i, p), plot=False) for i, p in enumerate(paths)]
-    if sents is None:
-        sents = [SENT.run(p, sync=s, run_dir=clip_dir(run_dir, i, p), plot=False) for i, (p, s) in enumerate(zip(paths, syncs, strict=True))]
     meta = _metadata(Path(metadata_path) if metadata_path else None)
 
     t0 = time.perf_counter()
@@ -463,9 +459,8 @@ def summary(res: dict) -> str:
 
 
 def sync_summary(syncs: list[dict]) -> str:
-    placed = sum(s.get("status") == "ok" for s in syncs)
-    return f"SYNC: {placed}/{len(syncs)} clips placed: " + ", ".join(
-        f"{_name(s['clip'])} {s.get('master_offset_s') if s.get('master_offset_s') is not None else '?'} s ({s['status']})" for s in syncs)
+    return (f"SYNC: {sum(s['status'] == 'ok' for s in syncs)}/{len(syncs)} clips placed: "
+            + ", ".join(f"{_name(s['clip'])} at {s.get('master_offset_s')} s ({s['status']})" for s in syncs))
 
 
 def sent_summary(sents: list[dict]) -> str:
@@ -482,8 +477,8 @@ def _plot(res: dict, looks: list[dict | None], music: dict, path: Path) -> None:
     import matplotlib.pyplot as plt
 
     rows = res["clips"]
-    colours = plt.get_cmap("tab10").colors
-    colour = {r["key"]: colours[i % 10] for i, r in enumerate(rows)}
+    colours = [c for i, c in enumerate(plt.get_cmap("tab10").colors) if i != 3]     # red marks what is unusable
+    colour = {r["key"]: colours[i % len(colours)] for i, r in enumerate(rows)}
     fig, ax = plt.subplots(2, 1, figsize=(13, 3 + 0.6 * len(rows)), sharex=True,
                            gridspec_kw={"height_ratios": [max(1, len(rows)), 1.2]})
     w = res["window"]
@@ -537,18 +532,11 @@ def main() -> None:
     crew = json.loads((run_dir / "crew.json").read_text())
     for s in crew["shots"]:
         print(f"  {s['source']:20s} {s['master_in_s']:7.2f}-{s['master_out_s']:7.2f}  {s['reason']}")
-    for r in crew["clips"]:
-        if not r["used"]:
-            print(f"  left out {r['clip']}: {r['why_not']}")
-    for note in crew["notes"]:
-        print(f"  note: {note}")
-    if report["problems"]:
-        raise SystemExit("the EDL is not valid:\n  - " + "\n  - ".join(report["problems"]))
+    for line in [f"left out {r['clip']}: {r['why_not']}" for r in crew["clips"] if not r["used"]] + crew["notes"] + report["problems"]:
+        print(f"  {line}")
     for c in report.get("checks", []):
         print(f"{'PASS' if c['ok'] else 'FAIL'}  {c['name']:<18} {c['detail']}")
     print(f"EDL: {report['edl']}" + (f"\nclip: {report['video']}" if "video" in report else ""))
-    if "checks" in report:
-        print("ALL CHECKS PASSED" if report["ok"] else "SOME CHECKS FAILED")
     raise SystemExit(0 if report["ok"] else 1)
 
 
