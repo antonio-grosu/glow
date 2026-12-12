@@ -27,13 +27,15 @@ def run_choir(clips: list[str | Path], part: dict, run_dir: str | Path | None = 
     """CHOIR end to end on many phones at the same part of the concert: SYNC and SENT on every phone, then CHOIR (the
     beat montage), HOOK, validate, render and verify. Same report and on_step events as run(); report["clip"] is the
     phone whose sound is the soundtrack, report["clips"] all of them. part: {"section": "chorus"} or {"from_s", "to_s"}
-    on the master timeline. Raises CHOIR.ChoirError (with why_not on every phone) if no CHOIR clip is possible."""
+    on the master timeline. Raises CHOIR.ChoirError (with why_not on every phone) if no CHOIR clip is possible.
+    report["cache"]: what came from the reference cache, as in run()."""
     import json
     import time
     from datetime import datetime
     from pathlib import Path
 
     from glow import edl as E
+    from glow import refcache
     from glow.agents import choir as CHOIR
     from glow.agents import hook as HOOK
     from glow.agents import sent as SENT
@@ -63,16 +65,18 @@ def run_choir(clips: list[str | Path], part: dict, run_dir: str | Path | None = 
     paths = step("constant_fps", lambda: [with_constant_frame_rate(p, run_dir / "constant_fps" / f"{i + 1:02d}")
                                           for i, p in enumerate(paths)])
     dirs = [CHOIR.clip_dir(run_dir, i, p) for i, p in enumerate(paths)]
-    syncs = step("sync", lambda: [SYNC.run(p, metadata_path=metadata_path, run_dir=d) for p, d in zip(paths, dirs, strict=True)],
-                 CHOIR.sync_summary)
-    sents = step("sent", lambda: [SENT.run(p, sync=s, run_dir=d) for p, s, d in zip(paths, syncs, dirs, strict=True)],
-                 CHOIR.sent_summary)
-    choir = step("choir", lambda: CHOIR.run(paths, syncs, sents, part, run_dir=run_dir, metadata_path=metadata_path),
-                 CHOIR.summary)
-    i = choir["_soundtrack"]
-    report.update(clip=show_path(paths[i]), part=choir["part"])
-    hook = step("hook", lambda: HOOK.run(paths[i], sync=syncs[i], sent=choir["_hook_sent"], pow_res=choir["_hook_input"],
-                                         run_dir=run_dir, metadata_path=metadata_path), HOOK.summary)
+    with refcache.counting() as report["cache"]:
+        syncs = step("sync", lambda: [SYNC.run(p, metadata_path=metadata_path, run_dir=d)
+                                      for p, d in zip(paths, dirs, strict=True)], CHOIR.sync_summary)
+        sents = step("sent", lambda: [SENT.run(p, sync=s, run_dir=d) for p, s, d in zip(paths, syncs, dirs, strict=True)],
+                     CHOIR.sent_summary)
+        choir = step("choir", lambda: CHOIR.run(paths, syncs, sents, part, run_dir=run_dir, metadata_path=metadata_path),
+                     CHOIR.summary)
+        i = choir["_soundtrack"]
+        report.update(clip=show_path(paths[i]), part=choir["part"])
+        hook = step("hook", lambda: HOOK.run(paths[i], sync=syncs[i], sent=choir["_hook_sent"],
+                                             pow_res=choir["_hook_input"], run_dir=run_dir, metadata_path=metadata_path),
+                    HOOK.summary)
 
     edl = hook["_edl"]
     edl_path = run_dir / "edit.edl.json"

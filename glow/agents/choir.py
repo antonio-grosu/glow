@@ -25,6 +25,7 @@ renders and checks the clip. Explainable rules, like POW and CREW:
    previous beat can show a beat, its shot runs on (one longer shot, not a cut to itself). If no phone can show some
    beat, the montage keeps the longest run of beats that can all be shown, so the sound stays in one piece.
 5. No official cameras (CLAUDE.md 4.2): every source is a fan's phone.
+The phone rows, the EDL (glow.agents.crew.build_edl) and the run folders are CREW's: the same cut between fans.
 No CHOIR clip (ChoirError, with why_not on every phone) when the part is not in the metadata, no beat is heard in it,
 fewer than 2 placed phones record it whole, or fewer than 2 of them have a usable picture there.
 
@@ -41,6 +42,7 @@ from datetime import datetime
 from pathlib import Path
 
 from glow import edl as E
+from glow.agents import crew as CREW
 from glow.agents import hook as HOOK
 from glow.agents import pow as POW
 from glow.agents import sync as SYNC
@@ -48,7 +50,6 @@ from glow.media import probe, show_path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 FPS = POW.FPS
-LOUDNESS_LUFS = POW.LOUDNESS_LUFS
 HOOK_ROOM_S = HOOK.HOOK_RANGE_S[1] + 1 / FPS   # HOOK adds up to 2 s in front, and its last beat may sit a frame later
 MIN_PHONES = 2
 SING_SHARE = 0.5                               # "the fan sings during the beat": SENT's singing covers half of it
@@ -134,26 +135,11 @@ def on_the_beat(frm: float, to: float, beats: list[float], max_s: float) -> tupl
 # ------------------------------------------------------------------ 2-3. who is in, the soundtrack
 def phones(clips: list[dict], syncs: list[dict], sents: list[dict | None],
            looks: list[dict | None]) -> tuple[list[dict], list[dict]]:
-    """One choir.json row per clip, and the phones SYNC placed for sure (rule 2) with what the plan needs of each."""
-    rows, placed, keys = [], [], set()
-    for i, (c, sy, se, lk) in enumerate(zip(clips, syncs, sents, looks, strict=True)):
-        key = f"fan:{Path(c['path']).name}"
-        key = key if key not in keys else f"fan:{i + 1:02d}_{Path(c['path']).name}"
-        keys.add(key)
-        row = {"clip": show_path(c["path"]), "key": key, "master_offset_s": sy.get("master_offset_s"), "covers_part": None,
-               "usable_s": None, "singing_s": None, "used": False, "shots": 0, "seconds_on_screen": 0.0, "why_not": None}
-        rows.append(row)
-        if sy.get("status") != "ok" or sy.get("master_offset_s") is None:
-            row["why_not"] = ("SYNC did not find it in the concert" if sy.get("status") == "not_found"
-                              else "SYNC is not sure where it sits in the concert") + f" ({sy.get('status')})"
-            continue
-        if lk is None:
-            row["why_not"] = "its picture was not checked (no LOOK result)"
-            continue
-        off = float(sy["master_offset_s"])
-        placed.append({"i": i, "key": key, "name": _name(c["path"]), "path": c["path"], "offset": off,
-                       "dur": min(float(c["duration_s"]), float(lk["duration"])), "sent": se or {},
-                       "unusable": lk.get("unusable", []), "row": row})
+    """Rule 2: CREW's rows (one per clip; why_not for those SYNC did not place for sure) and placed phones, plus
+    CHOIR's columns. usable_s is counted inside the part, later (plan)."""
+    rows, placed = CREW.candidates(clips, syncs, [s or {} for s in sents], looks)
+    for r in rows:
+        r.update(usable_s=None, covers_part=None, singing_s=None, shots=0, seconds_on_screen=0.0)
     return rows, placed
 
 
@@ -358,7 +344,7 @@ def plan(clips: list[dict], syncs: list[dict], sents: list[dict | None], looks: 
         S["row"]["why_not"] = None                       # its sound is the soundtrack, and HOOK opens with its view
         S["row"]["used"] = True
     A_f, B_f = wb[j0], wb[j1]
-    edl = build_edl(shots, wb, by_key, S, metadata, max_duration_s)
+    edl = CREW.build_edl(shots, wb, cands, S, S["sent"], metadata, max_duration_s)   # all fan, SENT's mix plan
     master = lambda x: round(off_s + x / FPS, 3)         # noqa: E731 - soundtrack frame -> master seconds
     found.update(master_start_s=master(A_f), master_end_s=master(B_f), seconds=round((B_f - A_f) / FPS, 3), beats=j1 - j0)
     a_s, b_s = A_f / FPS, B_f / FPS
@@ -379,32 +365,8 @@ def plan(clips: list[dict], syncs: list[dict], sents: list[dict | None], looks: 
     }
 
 
-def build_edl(shots: list[dict], wb: list[int], by_key: dict, S: dict, metadata: dict, max_duration_s: float) -> dict:
-    """EDL v1: every source a fan, the soundtrack's own sound under every shot (same concert moment), SENT's mix plan."""
-    sources = {}
-    for k in [S["key"], *dict.fromkeys(s["key"] for s in shots)]:
-        c = by_key[k]
-        sources[k] = {"path": show_path(c["path"]), "kind": "fan", "master_offset_s": c["offset"], "sync_status": "ok"}
-    segments = []
-    for s in shots:
-        a, b, c = wb[s["j"]], wb[s["e"]], by_key[s["key"]]
-        t_in = max(0.0, round(a / FPS + S["offset"] - c["offset"], 6))
-        seg = {"source": s["key"], "in_s": t_in, "out_s": round(t_in + (b - a) / FPS, 6), "speed": 1.0, "layout": "fill",
-               "reason": s["reason"]}
-        segments.extend(POW.split_at_mix_changes(seg, {"kind": "fan", "a": a, "b": b}, S["sent"]))
-    edl = {"version": 1, "output": {**POW.OUTPUT, "max_duration_s": max_duration_s}, "sources": sources,
-           "audio": {"source": S["key"], "loudness_lufs": LOUDNESS_LUFS}, "segments": segments, "overlays": []}
-    duration = E.compute_metrics(E.parse(edl))["duration_s"]
-    festival = "nibiru" if "nibiru" in metadata.get("event", "").lower() else "beachplease"
-    edl["overlays"] = [{"type": "logo", "festival": festival, "start_s": 0, "end_s": duration}]
-    if S["sent"].get("near_stem") and S["sent"].get("mix_plan"):
-        edl = E.apply_mix_plan(edl, S["sent"])
-    return edl
-
-
-def clip_dir(run_dir: str | Path, i: int, clip: str | Path) -> Path:
-    """Where one phone's SYNC and SENT results go (numbered: phones may name their files alike)."""
-    return Path(run_dir) / "clips" / f"{i + 1:02d}_{_name(clip)}"
+clip_dir = CREW.clip_dir              # runs/<id>/clips/NN_<phone>/: one phone's SYNC and SENT results
+sync_summary = CREW.sync_summary
 
 
 def _metadata(path: Path | None) -> dict:
@@ -427,7 +389,7 @@ def _music(part: dict, meta: dict, syncs: list[dict], info: list[dict]) -> dict:
     sy = ok[0][0]
     ref_master = sy["master_offset_s"] - sy["ref_offset_s"]       # where the reference starts on the master timeline
     return {**music_map(ROOT / sy["reference"], max(0.0, p["from_s"] - ref_master), p["to_s"] - ref_master,
-                        offset_s=ref_master), "heard_from": sy["reference"]}
+                        offset_s=ref_master, cached=True), "heard_from": sy["reference"]}
 
 
 def run(clips: list[str | Path], syncs: list[dict], sents: list[dict], part: dict, run_dir: str | Path | None = None,
@@ -485,11 +447,6 @@ def summary(res: dict) -> str:
     return line + (f" ({len(out)} phone(s) left out: {out[0]['why_not']})" if out else "")
 
 
-def sync_summary(syncs: list[dict]) -> str:
-    return (f"SYNC: {sum(s['status'] == 'ok' for s in syncs)}/{len(syncs)} phones placed: "
-            + ", ".join(f"{_name(s['clip'])} at {s.get('master_offset_s')} s ({s['status']})" for s in syncs))
-
-
 def sent_summary(sents: list[dict]) -> str:
     sing = [s for s in sents if any(e["type"] == "singing" for e in s.get("events", []))]
     return f"SENT: the fan sings on {len(sing)}/{len(sents)} phones"
@@ -528,7 +485,7 @@ def _plot(res: dict, looks: list[dict | None], sents: list[dict | None], music: 
     ax[0].set(yticks=range(len(rows)), yticklabels=names,
               title=f"1. The phones on the concert (blue: the fan sings, SENT; red: unusable picture, LOOK); "
                     f"green: {part_label(part)}")
-    ax[0].invert_yaxis()
+    ax[0].set_ylim(len(rows) - 0.1, -0.6)                         # top to bottom, room for the last row's text
     for s in res["shots"]:
         ax[1].barh(0, s["master_out_s"] - s["master_in_s"], left=s["master_in_s"], color=colour[s["source"]], edgecolor="white")
         ax[1].text(s["master_in_s"] + 0.02, 0, _name(s["source"].split(":", 1)[1]).replace("fan_", ""), fontsize=7, va="center")
