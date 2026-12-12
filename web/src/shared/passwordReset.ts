@@ -15,6 +15,16 @@ export const LINK_SENT = 'Dacă există un cont cu acest email, ți-am trimis un
 export type RequestOutcome = { kind: 'sent' } | { kind: 'problem'; text: string };
 export type ResetOutcome = { kind: 'signed_in'; user: User } | { kind: 'weak'; text: string } | { kind: 'expired' } | { kind: 'problem'; text: string };
 
+let emailForSignIn = '';
+/** The email typed on the reset screen, handed to the sign-in form when the fan goes back: in memory only, never stored. */
+export const handEmailToSignIn = (email: string) => { emailForSignIn = email.trim(); };
+/** The handed-over email, once: the next call returns ''. */
+export function takeEmailForSignIn(): string {
+  const email = emailForSignIn;
+  emailForSignIn = '';
+  return email;
+}
+
 const postJson = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
 
 /** Ask for a reset link. A malformed email is refused here with the server's own copy (invalid_email). */

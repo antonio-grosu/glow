@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, apiFetch, RETURN_ROUTE_KEY } from './api';
-import { canOpen, redirectFor, restoreSession, type User } from './auth';
+import { canOpen, homeAfterReset, redirectFor, restoreSession, screenFor, type User } from './auth';
 import { errorCopy } from './errors';
-import { authMocks } from './mocks/auth';
-import { confirmReset, LINK_SENT, requestResetLink } from './passwordReset';
+import { authMocks, resetMockState } from './mocks/auth';
+import { confirmReset, handEmailToSignIn, LINK_SENT, requestResetLink, takeEmailForSignIn } from './passwordReset';
 import { isPublic, parse, PUBLIC_ROUTES } from './router';
 import { getState, setState } from './store';
 
@@ -24,12 +24,13 @@ beforeEach(() => {
   sessionStorage.clear();
   localStorage.clear();
   location.hash = '#/login';
+  resetMockState();
   setState({ user: null, authChecked: false, demo: false });
 });
 afterEach(() => { vi.resetAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 describe('mocks from the BE-21 contract', () => {
-  it('answer every well-formed request the same, account or not', () => {
+  it('answer every well-formed request 202 {sent: true}', () => {
     const answers = ['fan@glow.ro', 'nobody@glow.ro', ' Staff@Glow.ro '].map((email) => askMock({ email }));
     for (const answer of answers) expect(answer).toEqual({ status: 202, body: { sent: true } });
   });
@@ -67,7 +68,7 @@ describe('requestResetLink', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/auth/password-reset', expect.objectContaining({ method: 'POST', body: JSON.stringify({ email: 'ana@gmail.com' }) }));
   });
 
-  it('ends the same way for an account and for no account (through the mocks)', async () => {
+  it('ends on "sent" for any well-formed email: the client has no account-dependent branch', async () => {
     vi.stubEnv('VITE_API_MOCKS', '1');
     expect(await requestResetLink('fan@glow.ro')).toEqual({ kind: 'sent' });
     expect(await requestResetLink('nimeni@glow.ro')).toEqual({ kind: 'sent' });
@@ -124,7 +125,7 @@ describe('the reset route', () => {
     expect(parse('#/reset')).toEqual({ name: 'reset', param: undefined });
   });
 
-  it('is open while signed out, like sign-in', () => {
+  it('is one of the public routes', () => {
     expect(PUBLIC_ROUTES).toEqual(['login', 'reset']);
     expect(isPublic(parse(`#/reset/${TOKEN}`))).toBe(true);
     expect(isPublic(parse('#/clips'))).toBe(false);
@@ -149,12 +150,53 @@ describe('the reset route', () => {
     expect(sessionStorage.getItem(RETURN_ROUTE_KEY)).toBe('#/upload');
   });
 
-  it('lands a fan on Clipurile mele and staff on their home once signed in', () => {
+  it('stays open to a signed-in fan or staff member: the reset signs this browser in to the link’s account', () => {
     const route = parse(`#/reset/${TOKEN}`);
-    expect(canOpen('fan', route)).toBe(false);
-    expect(canOpen('staff', route)).toBe(false);
-    expect(redirectFor(fan, route)).toBe('/clips');
-    expect(redirectFor(staff, route)).toBe('/staff/insights');
+    expect(canOpen('fan', route)).toBe(true);
+    expect(canOpen('staff', route)).toBe(true);
+    expect(redirectFor(fan, route)).toBeNull();
+    expect(redirectFor(staff, route)).toBeNull();
+  });
+
+  it('lands a fan on Clipurile mele and staff on their home, dropping a remembered route', () => {
+    sessionStorage.setItem(RETURN_ROUTE_KEY, '#/upload');
+    expect(homeAfterReset('fan')).toBe('/clips');
+    expect(sessionStorage.getItem(RETURN_ROUTE_KEY)).toBeNull();
+    sessionStorage.setItem(RETURN_ROUTE_KEY, '#/staff/events');
+    expect(homeAfterReset('staff')).toBe('/staff/insights');
+    expect(sessionStorage.getItem(RETURN_ROUTE_KEY)).toBeNull();
+  });
+});
+
+describe('screenFor (the screen App shows)', () => {
+  const at = (hash: string) => parse(hash);
+  it('waits for the session first', () => {
+    expect(screenFor(null, false, at(`#/reset/${TOKEN}`))).toBe('boot');
+    expect(screenFor(fan, false, at('#/clips'))).toBe('boot');
+  });
+
+  it.each([[`#/reset/${TOKEN}`, 'reset'], ['#/reset', 'reset'], ['#/login', 'login'], ['#/clips', 'login'], ['#/staff/insights', 'login'], ['#/nope', 'login']])(
+    'signed out, %s shows %s', (hash, shown) => expect(screenFor(null, true, at(hash))).toBe(shown));
+
+  it.each([[`#/reset/${TOKEN}`, 'reset'], ['#/clips', 'clips'], ['#/login', 'boot'], ['#/staff/insights', 'boot']])(
+    'a signed-in fan, %s shows %s', (hash, shown) => expect(screenFor(fan, true, at(hash))).toBe(shown));
+
+  it.each([[`#/reset/${TOKEN}`, 'reset'], ['#/staff/insights', 'staff'], ['#/clips', 'boot'], ['#/login', 'boot']])(
+    'staff, %s shows %s', (hash, shown) => expect(screenFor(staff, true, at(hash))).toBe(shown));
+
+  it('still lands a signed-in user from sign-in on the remembered route, once', () => {
+    sessionStorage.setItem(RETURN_ROUTE_KEY, '#/upload');
+    expect(redirectFor(fan, at('#/login'))).toBe('/upload');
+    expect(redirectFor(fan, at('#/login'))).toBe('/clips');
+  });
+});
+
+describe('the email handed back to sign-in', () => {
+  it('is handed once, trimmed, and kept in memory only', () => {
+    handEmailToSignIn('  ana@gmail.com ');
+    expect(everythingStored()).not.toContain('ana@gmail.com');
+    expect(takeEmailForSignIn()).toBe('ana@gmail.com');
+    expect(takeEmailForSignIn()).toBe('');
   });
 });
 

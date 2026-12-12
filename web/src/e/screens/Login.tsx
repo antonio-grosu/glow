@@ -6,6 +6,7 @@ import { ApiError } from '../../shared/api';
 import { enterDemo, looksLikeEmail, MAX_DISPLAY_NAME_CHARS, minutesToWait, passwordRules, signIn, signUp, type User } from '../../shared/auth';
 import { errorCopy } from '../../shared/errors';
 import { ForgotPassword } from './ForgotPassword';
+import { takeEmailForSignIn } from '../../shared/passwordReset';
 
 type Mode = 'signin' | 'signup' | 'forgot';
 type Problem = { text: string; offerSignIn: boolean };
@@ -78,7 +79,7 @@ function DemoEntry({ onEnter }: { onEnter: () => void }) {
 
 function AccountForm({ leaving, onSignedIn }: { leaving: boolean; onSignedIn: (user: User) => void }) {
   const [mode, setMode] = useState<Mode>('signin');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(takeEmailForSignIn);
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [showPassword, setShowPassword] = useState(false);

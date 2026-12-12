@@ -71,8 +71,17 @@ function me(): MockAnswer {
  * load, then answer like a used link; #/reset/expired (or any other token) answers 410 reset_link_expired. A weak
  * password answers 400 weak_password before the link is checked, so the link stays usable, as on the server.
  */
-export const RESET_TOKENS: Record<string, string> = { fan: 'fan@glow.ro', staff: 'staff@glow.ro' };
+const RESET_TOKENS: Record<string, string> = { fan: 'fan@glow.ro', staff: 'staff@glow.ro' };
 const usedTokens = new Set<string>();
+const SEEDED = accounts.map((a) => ({ ...a, user: { ...a.user } }));
+
+/** Back to the seeded accounts, no failed sign-ins, no used links and no session: for tests' beforeEach. */
+export function resetMockState() {
+  accounts.splice(0, accounts.length, ...SEEDED.map((a) => ({ ...a, user: { ...a.user } })));
+  failures.clear();
+  usedTokens.clear();
+  sessionStorage.removeItem(SESSION_KEY);
+}
 
 function requestReset(body: unknown): MockAnswer {
   return emailOk(field(body, 'email').trim().toLowerCase()) ? { status: 202, body: { sent: true } } : error(400, 'invalid_email', 'this is not an email address');

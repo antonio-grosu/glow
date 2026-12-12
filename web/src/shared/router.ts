@@ -7,7 +7,9 @@ export function parse(hash: string): Route {
   if (name === 'reset' || name === 'clips' || name === 'upload' || name === 'studio' || name === 'result' || name === 'crew' || name === 'join' || name === 'perks' || name === 'staff') return { name, param };
   return { name: 'login' };
 }
-/** The routes a signed-out visitor may open; any other route sends them to sign in. */
+/** The routes a signed-out visitor may open; any other route sends them to sign in. Not the same list as auth.ts's
+ * SIGNED_OUT_ONLY: that one says which public routes a signed-in user is sent away from (only sign-in), so a reset
+ * link (and later the terms) opens for everyone. */
 export const PUBLIC_ROUTES: readonly Route['name'][] = ['login', 'reset'];
 export const isPublic = (route: Route) => PUBLIC_ROUTES.includes(route.name);
 export const go = (path: string) => { if (location.hash !== `#${path}`) location.hash = path; };

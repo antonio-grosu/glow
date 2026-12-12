@@ -7,7 +7,7 @@ import { type FestivalId } from '../shared/data';
 import { canOpen, initialsOf, redirectFor, restoreSession, signOut } from '../shared/auth';
 import { Login } from './screens/Login';
 import { ResetPassword } from './screens/ResetPassword';
-import { isPublic } from '../shared/router';
+import { screenFor } from '../shared/auth';
 import { Clips } from './screens/Clips';
 import { Upload } from './screens/Upload';
 import { Studio } from './screens/Studio';
@@ -56,7 +56,7 @@ export function App() {
     const target = user && redirectFor(user, route);
     if (target) go(target);
   }, [user, route]);
-  const screen = !authChecked ? 'boot' : !user ? (isPublic(route) ? route.name : 'login') : canOpen(user.role, route) ? route.name : 'boot';
+  const screen = screenFor(user, authChecked, route);
   useEffect(() => { uni?.setSkin(skinOf(festival)); core?.setSkin(skinOf(festival)); }, [uni, core, festival]);
   useEffect(() => {
     if (!uni) return;
