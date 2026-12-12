@@ -19,7 +19,7 @@ needs_footage = pytest.mark.skipif(
 # Switches docker-compose.yml (or a server's env file) may set for the demo. Every test starts without them, so the
 # suite gives the same answers in any container; a test that needs one sets it itself.
 DEMO_SWITCHES = ("GLOW_STATS_SIMULATED", "GLOW_TIKTOK_DEMO", "GLOW_DEMO_NO_REFERENCE",
-                 "TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET", "GLOW_SECRET")
+                 "TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET", "GLOW_SECRET", "ANTHROPIC_API_KEY")
 
 
 @pytest.fixture(autouse=True)
