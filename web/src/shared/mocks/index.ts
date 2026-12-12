@@ -2,11 +2,13 @@
  * Fake API answers for VITE_API_MOCKS=1, written from the backend contracts so a screen can be built before its
  * endpoint exists. Each area adds its routes in mocks/<area>.ts; a request no route matches goes to the real backend.
  */
+import { insightsMocks } from './insights';
+
 export interface MockRequest { params: Record<string, string>; query: URLSearchParams; body: unknown }
 export interface MockAnswer { status?: number; body?: unknown }
 export interface MockRoute { method: string; path: string; answer: (request: MockRequest) => MockAnswer }
 
-const ROUTES: MockRoute[] = [];
+const ROUTES: MockRoute[] = [...insightsMocks];
 const LATENCY_MS = 300;
 
 export function matchPath(pattern: string, path: string): Record<string, string> | null {
