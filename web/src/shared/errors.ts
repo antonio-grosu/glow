@@ -17,6 +17,11 @@ const COPY: Record<string, string> = {
   email_taken: 'Există deja un cont cu acest email.',
   bad_credentials: 'Email sau parolă greșită.',
   too_many_attempts: 'Prea multe încercări.',
+  no_reference: 'Nu avem încă înregistrarea oficială pentru acest moment · încearcă mai târziu',
+  bad_recorded_at: 'Ora la care ai filmat nu e validă.',
+  empty_upload: 'Fișierul e gol.',
+  unreadable_video: 'Fișierul nu e un video pe care GLOW îl poate citi. Alege alt clip.',
+  needs_audio_and_video: 'Clipul trebuie să aibă și imagine, și sunet. Alege alt clip.',
 };
 const FALLBACK = 'Ceva n-a mers. Încearcă din nou.';
 
