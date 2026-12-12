@@ -1,53 +1,71 @@
-"""Crew edits (BE-13, glow/crew_runs.py) through real requests: POST /api/groups/{id}/runs and its errors (404,
-409 cannot_combine, 409 crew_run_in_progress, also for two members pressing at once), the edit as a `clips` row,
-who reads it (every current member; a member who left and a non-member get 404), retry (the starter only, on the crew
-path), the timeline's `edits`, the restart, and the migration.
+"""Crew edits (BE-13, glow/crew_runs.py) through real requests: POST /api/groups/{id}/runs and its errors (401, 403,
+404, 409 cannot_combine with BE-11's why_not and why_not_code, 409 crew_run_in_progress, also for two members pressing
+at once), the edit as a `clips` row and its linked videos, who reads it (every current member and the staff member it
+is assigned to; a member who left and a non-member get 404), retry (any current member, one crew edit at a time), the
+raw videos of a member who removed theirs or left, the last member leaving, the crew ClipSummary, "my clips", the
+TikTok post of a crew edit, perks, the restart and the migration.
 
 Most tests place the videos with a stand-in SYNC and record the editing queue's jobs instead of running them; the
 crew edit's job (glow.api.process, which sends a crew edit to crew_runs.process) runs with a stand-in for
-orchestrator.run_crew. test_a_crew_edit_streams_on_the_shared_worker runs it on the real
-worker; the slow test (pytest -m slow, about 4 minutes) runs the real SYNC and CREW chain, render and checks included,
-on the stand-in phones of tests/group_clips_cases.py.
+orchestrator.run_crew. test_a_crew_edit_streams_on_the_shared_worker runs it on the real editing Worker; the slow
+test (pytest -m slow, about 2 minutes) runs the real SYNC and CREW chain, render and checks included, on the stand-in
+phones of tests/group_clips_cases.py.
 """
 from __future__ import annotations
 
+import errno
 import json
 import shutil
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
-from glow import api, clips, crew_runs, db, group_clips, orchestrator
+from glow import api, clips, crew_runs, db, festivals, group_clips, orchestrator, perks, users
 from glow.agents import crew as CREW
 from glow.agents import sync as SYNC
-from glow.media import show_path
+from glow.media import show_path, write_frame
+from glow.worker import Worker
 from tests.test_api import sse_events
-from tests.test_group_clips import (EVENT_ID, TEST_EVENT, _env, _signup, code, crew, drop, fake_sync, settle,
-                                    stand_in, video, wait_until, with_events)  # noqa: F401 (stand_in: a fixture)
+from tests.test_group_clips import (EVENT_ID, PASSWORD, TEST_EVENT, _env, _signup, code, crew, drop, fake_sync,
+                                    real_worker, settle, stand_in, video, wait_until, with_events)  # noqa: F401
+from tests.test_posts import CANONICAL
+from tests.test_posts_api import tiktok  # noqa: F401 (a fixture: TikTok without the network)
 
 EVENT_STEP = {"step": "event", "state": "done",
               "line": "Beach, Please! · Main Stage · Noaptea 4 · crew edit of 2 videos"}
 SUMMARY_KEYS = {"id", "kind", "original_name", "festival", "event", "recorded_at", "status", "ok", "error",
                 "created_at", "finished_at", "duration_s", "sync", "caption", "poster_url", "before_url", "after_url",
-                "download_url", "posts"}
+                "download_url", "posts", "started_by_me", "error_code"}
+IN_PROGRESS = {"detail": "your crew's edit is already being made: follow it", "code": "crew_run_in_progress"}
 
 
 # --- fixtures and helpers -------------------------------------------------------------------------------------------
+
+def keep_metadata(monkeypatch, metadata: Path) -> None:
+    """festivals.metadata_for on the stand-in's metadata, writing it to `out` when given, as the real one does."""
+    def metadata_for(event, out=None):
+        if out is None:
+            return Path(metadata)
+        shutil.copyfile(metadata, out)
+        return Path(out)
+    monkeypatch.setattr(festivals, "metadata_for", metadata_for)
+
 
 @pytest.fixture
 def env(tmp_path, monkeypatch, stand_in):
     """The API started as in production, the test event ready. Jobs are recorded, not run: the editing queue's (solo
     clips and crew edits, api.queue) in env.queued, the video SYNCs in env.syncs."""
     syncs = _env(tmp_path, monkeypatch, stand_in, record_jobs=True)
+    keep_metadata(monkeypatch, stand_in["metadata"])
     queued = []
     monkeypatch.setattr(api, "queue", queued.append)
     with TestClient(api.app) as client:
-        yield SimpleNamespace(client=client, queued=queued, syncs=syncs, tmp=tmp_path)
+        yield SimpleNamespace(client=client, queued=queued, syncs=syncs, tmp=tmp_path, metadata=stand_in["metadata"])
 
 
 @pytest.fixture
@@ -56,8 +74,18 @@ def fan(env):
     return _signup
 
 
-def place(env, monkeypatch, group_id: str, drops: list[tuple[TestClient, float]], seconds: float = 4.0) -> list[str]:
-    """Each (member, master start) drops a video of `seconds`, which a stand-in SYNC places there. Their ids."""
+def staff(name: str) -> TestClient:
+    """A staff account (python -m glow.users add-staff) signed in in a browser of its own."""
+    browser = TestClient(api.app)
+    browser.user = users.create_user(f"{name}@beachplease.ro", PASSWORD, role="staff", display_name=name.title())
+    assert browser.post("/api/auth/login", json={"email": f"{name}@beachplease.ro", "password": PASSWORD}).status_code \
+        == 200
+    return browser
+
+
+def place(env, monkeypatch, group_id: str, drops: list[tuple[TestClient, float]], seconds: float = 6.0) -> list[str]:
+    """Each (member, master start) drops a video of `seconds`, which a stand-in SYNC places there. Their ids. A stand-in
+    SYNC keeps no beat grid, so BE-11's can_combine asks for 4 s of overlap."""
     ids = []
     for k, (browser, start) in enumerate(drops):
         r = drop(browser, group_id, video(env.tmp, 440 + 110 * k, seconds), name=f"phone_{k}.mp4")
@@ -69,8 +97,8 @@ def place(env, monkeypatch, group_id: str, drops: list[tuple[TestClient, float]]
 
 
 def ready_crew(env, monkeypatch, *members: TestClient) -> str:
-    """A crew of the members that can combine: the first and the last member's videos overlap for 3.5 s (master
-    10.0-14.0 and 10.5-14.5)."""
+    """A crew of the members that can combine: the first and the last member's videos overlap for 5.5 s (master
+    10.0-16.0 and 10.5-16.5)."""
     group_id = crew(*members)
     place(env, monkeypatch, group_id, [(members[0], 10.0), (members[-1], 10.5)])
     return group_id
@@ -85,19 +113,26 @@ def crew_rows() -> list[dict]:
 
 
 def run_folders() -> list[str]:
-    """The run folders under runs/web/, the crews' video folders (runs/web/groups/) left out."""
+    """Everything under runs/web/ (staging folders included) but the crews' video folders (runs/web/groups/)."""
     return sorted(p.name for p in api.RUNS_DIR.iterdir() if p.name != "groups") if api.RUNS_DIR.exists() else []
 
 
-def fake_run_crew(calls: list | None = None, error: Exception | None = None, soundtrack: int = 1):
-    """Stands in for orchestrator.run_crew: two steps, then what the real one leaves in the run folder (the
-    soundtrack's sync.json and sent.json in its clips/ folder, edit.edl.json, hook.json, glow.json, final.mp4: a copy of
-    the first video) and its report, or the error."""
+def links(run_id: str) -> list[str]:
+    folder = api.RUNS_DIR / run_id / "upload"
+    return sorted(p.name for p in folder.iterdir()) if folder.exists() else []
+
+
+def fake_run_crew(calls: list | None = None, error: Exception | None = None, soundtrack: int = 1, during=None):
+    """Stands in for orchestrator.run_crew: two steps (and `during()` between them), then what the real one leaves in
+    the run folder (the soundtrack's sync.json and sent.json in its clips/ folder, edit.edl.json, hook.json, glow.json,
+    final.mp4: a copy of the first video) and its report, or the error."""
     def run_crew(clips_, run_dir, on_step=lambda e: None, metadata_path=None, render=True, log=print):
         paths = [Path(c) for c in clips_]
         if calls is not None:
             calls.append({"clips": paths, "run_dir": Path(run_dir), "metadata_path": Path(metadata_path)})
         on_step({"step": "sync", "state": "started"})
+        if during:
+            during()
         if error:
             raise error
         folder = CREW.clip_dir(run_dir, soundtrack, paths[soundtrack])
@@ -116,14 +151,32 @@ def fake_run_crew(calls: list | None = None, error: Exception | None = None, sou
     return run_crew
 
 
+def make(monkeypatch, run_id: str, **fake) -> dict:
+    """Run the crew edit's job (with the stand-in CREW); the clip afterwards."""
+    monkeypatch.setattr(orchestrator, "run_crew", fake_run_crew(**fake))
+    crew_runs.process(run_id)
+    return clips.get(run_id)
+
+
 def made(env, monkeypatch, *members: TestClient) -> tuple[str, str]:
     """A crew of the members and its finished edit, started by the first member: (group_id, run_id)."""
     group_id = ready_crew(env, monkeypatch, *members)
     r = start(members[0], group_id)
     assert r.status_code == 201, r.text
-    monkeypatch.setattr(orchestrator, "run_crew", fake_run_crew())
-    crew_runs.process(r.json()["id"])
+    assert make(monkeypatch, r.json()["id"])["status"] == "finished"
     return group_id, r.json()["id"]
+
+
+def failed(env, monkeypatch, *members: TestClient) -> tuple[str, str]:
+    """Like made(), but CREW's stand-in crashes: the edit failed."""
+    group_id = ready_crew(env, monkeypatch, *members)
+    run_id = start(members[0], group_id).json()["id"]
+    assert make(monkeypatch, run_id, error=RuntimeError("the render broke"))["status"] == "failed"
+    return group_id, run_id
+
+
+def video_ids(group_id: str) -> list[str]:
+    return [v["id"] for v in group_clips.crew_clips(group_id)]
 
 
 # --- the migration --------------------------------------------------------------------------------------------------
@@ -131,16 +184,16 @@ def made(env, monkeypatch, *members: TestClient) -> tuple[str, str]:
 def test_the_migration_applies_on_an_empty_database(temp_database):
     assert "009_crew_runs.sql" in db.migrate()
     conn = db.connect()
-    assert [c["name"] for c in conn.execute("PRAGMA table_info(clips)")][-1] == "group_id"
+    assert {"group_id", "error_code"} <= {c["name"] for c in conn.execute("PRAGMA table_info(clips)")}
     (fk,) = [f for f in conn.execute("PRAGMA foreign_key_list(clips)") if f["from"] == "group_id"]
-    assert (fk["table"], fk["to"], fk["on_delete"]) == ("groups", "id", "SET NULL")
+    assert (fk["table"], fk["to"], fk["on_delete"]) == ("groups", "id", "CASCADE")
 
 
 def test_the_migration_applies_on_top_of_every_other_migration(temp_database, tmp_path):
     folder = tmp_path / "migrations"
     folder.mkdir()
     others = [f.name for _, f in db.migration_files() if f.name != "009_crew_runs.sql"]
-    assert {"002_clips.sql", "007_groups.sql", "008_group_clips.sql", "015_password_resets.sql"} <= set(others)
+    assert {"002_clips.sql", "007_groups.sql", "008_group_clips.sql", "010_staff.sql"} <= set(others)
     for name in others:
         shutil.copy(db.MIGRATIONS / name, folder / name)
     assert db.migrate(folder) == others
@@ -152,14 +205,14 @@ def test_the_migration_applies_on_top_of_every_other_migration(temp_database, tm
                  " VALUES ('solo_1', 'u_1', 'a.mp4', 'r', 'beachplease', '{}', 't')")
     shutil.copy(db.MIGRATIONS / "009_crew_runs.sql", folder / "009_crew_runs.sql")
     assert db.migrate(folder) == ["009_crew_runs.sql"]
-    assert conn.execute("SELECT group_id FROM clips WHERE id = 'solo_1'").fetchone() == {"group_id": None}
+    assert conn.execute("SELECT group_id, error_code FROM clips WHERE id = 'solo_1'").fetchone() == \
+        {"group_id": None, "error_code": None}
     conn.execute("INSERT INTO clips (id, user_id, kind, group_id, original_name, run_dir, festival, context,"
                  " created_at) VALUES ('crew_1', 'u_1', 'crew', 'g_1', 'a.mp4', 'r', 'beachplease', '{}', 't')")
     with pytest.raises(Exception, match="FOREIGN KEY"):
         conn.execute("UPDATE clips SET group_id = 'g_nope' WHERE id = 'crew_1'")
-    conn.execute("DELETE FROM groups WHERE id = 'g_1'")            # the last member left: the edit stays, crew-less
-    assert conn.execute("SELECT id, group_id FROM clips WHERE kind = 'crew'").fetchall() == \
-        [{"id": "crew_1", "group_id": None}]
+    conn.execute("DELETE FROM groups WHERE id = 'g_1'")            # the last member left: its edits go with it
+    assert [r["id"] for r in conn.execute("SELECT id FROM clips")] == ["solo_1"]
 
 
 # --- starting a crew edit -------------------------------------------------------------------------------------------
@@ -177,19 +230,30 @@ def test_a_crew_i_am_not_in_is_404_like_an_unknown_one_and_nothing_is_stored(env
     assert crew_rows() == [] and run_folders() == [] and env.queued == []
 
 
-@pytest.mark.parametrize("spans,why", [
-    ([], "Drop at least 2 videos filmed at the same moment"),
-    ([10.0], "Drop at least 2 videos filmed at the same moment"),
-    ([10.0, 11.5], "Your videos do not overlap for 3 s"),             # 2.5 s
+def test_starting_needs_the_current_terms_403(env, fan, monkeypatch):
+    """Like an upload: a fan who has not accepted the current terms cannot start an edit of their crew."""
+    ana, bogdan = fan("ana"), fan("bogdan")
+    group_id = ready_crew(env, monkeypatch, ana, bogdan)
+    db.connect().execute("DELETE FROM terms_acceptances WHERE user_id = ?", (bogdan.user["id"],))
+    assert code(start(bogdan, group_id)) == (403, "terms_not_accepted")
+    assert crew_rows() == [] and run_folders() == [] and env.queued == []
+
+
+@pytest.mark.parametrize("starts,why_not_code", [
+    ([], "need_two_videos"),
+    ([10.0], "need_two_videos"),
+    ([10.0, 13.0], "overlap_too_short"),         # 3 s: no beat grid, so CREW's window needs 4 s (BE-11's can_combine)
 ])
-def test_a_crew_that_cannot_combine_is_409_with_why_not(env, fan, monkeypatch, spans, why):
+def test_a_crew_that_cannot_combine_is_409_with_why_not_and_its_code(env, fan, monkeypatch, starts, why_not_code):
     ana, bogdan = fan("ana"), fan("bogdan")
     group_id = crew(ana, bogdan)
-    place(env, monkeypatch, group_id, [((ana, bogdan)[k % 2], s) for k, s in enumerate(spans)])
+    place(env, monkeypatch, group_id, [((ana, bogdan)[k % 2], s) for k, s in enumerate(starts)])
     r = start(bogdan, group_id)
+    why = group_clips.WHY_NOT[why_not_code]
     assert r.status_code == 409
-    assert r.json() == {"why_not": why, "detail": why, "code": "cannot_combine"}
-    assert r.json()["why_not"] == bogdan.get(f"/api/groups/{group_id}/timeline").json()["why_not"]
+    assert r.json() == {"why_not": why, "why_not_code": why_not_code, "detail": why, "code": "cannot_combine"}
+    timeline = bogdan.get(f"/api/groups/{group_id}/timeline").json()
+    assert (timeline["why_not"], timeline["why_not_code"]) == (why, why_not_code)
     assert crew_rows() == [] and run_folders() == [] and env.queued == []
 
 
@@ -204,20 +268,35 @@ def test_a_crew_edit_is_a_queued_crew_clip_of_the_member_who_started_it(env, fan
     assert env.queued == [run_id]                     # the editing queue, with the solo clips
     (row,) = crew_rows()
     assert {k: row[k] for k in ("id", "user_id", "kind", "group_id", "original_name", "festival", "event_id",
-                                "status", "ok", "started_at")} == \
+                                "status", "ok", "started_at", "error_code")} == \
         {"id": run_id, "user_id": bogdan.user["id"], "kind": "crew", "group_id": group_id,
-         "original_name": "01_phone_0.mp4", "festival": "beachplease", "event_id": EVENT_ID, "status": "queued",
-         "ok": None, "started_at": None}
+         "original_name": f"01_{first}.mp4", "festival": "beachplease", "event_id": EVENT_ID, "status": "queued",
+         "ok": None, "started_at": None, "error_code": None}
     assert row["created_at"].endswith("Z")
     assert json.loads(row["events"]) == [EVENT_STEP]
     context = json.loads(row["context"])
     assert context["event"] == TEST_EVENT.public() and context["festival"] == "beachplease"
-    assert [(v["id"], v["user_id"], v["file"]) for v in context["crew"]["videos"]] == \
-        [(first, ana.user["id"], "01_phone_0.mp4"), (second, bogdan.user["id"], "02_phone_1.mp4")]
-    for video_id, name in ((first, "01_phone_0.mp4"), (second, "02_phone_1.mp4")):
+    assert [(v["id"], v["user_id"], v["file"], v["original_name"]) for v in context["crew"]["videos"]] == \
+        [(first, ana.user["id"], f"01_{first}.mp4", "phone_0.mp4"),
+         (second, bogdan.user["id"], f"02_{second}.mp4", "phone_1.mp4")]
+    for video_id, name in ((first, f"01_{first}.mp4"), (second, f"02_{second}.mp4")):
         linked = Path(row["run_dir"]) / "upload" / name
         dropped = next(api.RUNS_DIR.glob(f"groups/{group_id}/{video_id}/*.mp4"))
         assert linked.read_bytes() == dropped.read_bytes() and linked.stat().st_ino == dropped.stat().st_ino
+    kept = Path(row["run_dir"]) / festivals.CLIP_METADATA      # the event's metadata, kept as for a solo upload
+    assert kept.read_bytes() == Path(env.metadata).read_bytes()
+    assert run_folders() == [run_id]                            # no staging folder left
+
+
+def test_a_simulated_event_is_labelled_in_the_event_step(env, fan, monkeypatch):
+    """CLAUDE.md §4.5: the development seed's events say so, like a solo clip's event step."""
+    with_events(monkeypatch, [replace(TEST_EVENT, simulated=True)], env.metadata)
+    keep_metadata(monkeypatch, env.metadata)
+    ana, bogdan = fan("ana"), fan("bogdan")
+    group_id = ready_crew(env, monkeypatch, ana, bogdan)
+    start(ana, group_id)
+    assert json.loads(crew_rows()[0]["events"])[0]["line"] == \
+        "Beach, Please! · Main Stage · Noaptea 4 (simulat) · crew edit of 2 videos"
 
 
 def test_a_second_start_while_one_is_queued_or_processing_is_409_with_its_id(env, fan, monkeypatch):
@@ -228,9 +307,7 @@ def test_a_second_start_while_one_is_queued_or_processing_is_409_with_its_id(env
     for state in ("queued", "processing"):
         db.connect().execute("UPDATE clips SET status = ? WHERE id = ?", (state, first))
         r = start(bogdan, group_id)
-        assert r.status_code == 409
-        assert r.json() == {"id": first, "detail": "your crew's edit is already being made: follow it",
-                            "code": "crew_run_in_progress"}
+        assert (r.status_code, r.json()) == (409, {"id": first, **IN_PROGRESS})
     assert [row["id"] for row in crew_rows()] == [first] and env.queued == [first]
     for state in ("failed", "finished"):
         db.connect().execute("UPDATE clips SET status = ? WHERE kind = 'crew'", (state,))
@@ -239,9 +316,10 @@ def test_a_second_start_while_one_is_queued_or_processing_is_409_with_its_id(env
 
 
 def test_two_members_pressing_at_once_get_one_edit(env, fan, monkeypatch):
-    """Both reach start() at the same moment (a barrier holds them before the transaction) and reading the crew's
-    videos takes a while: without the write lock both would find no edit in progress. With BEGIN IMMEDIATE the second
-    waits for the first's row, then gets crew_run_in_progress with its id; its folder is removed."""
+    """Both get past the early checks at the same moment (a barrier holds them once each has its id), link their
+    videos, and reading the crew's videos takes a while: without the write lock both would find no edit in progress
+    when they check again. With BEGIN IMMEDIATE the second waits for the first's row, then gets crew_run_in_progress
+    with its id, and its staging folder is removed."""
     ana, bogdan = fan("ana"), fan("bogdan")
     group_id = ready_crew(env, monkeypatch, ana, bogdan)
     barrier = threading.Barrier(2, timeout=10)
@@ -267,78 +345,178 @@ def test_two_members_pressing_at_once_get_one_edit(env, fan, monkeypatch):
         t.join(30)
     assert sorted(r.status_code for r in answers) == [201, 409]
     winner = next(r.json()["id"] for r in answers if r.status_code == 201)
-    assert [r.json() for r in answers if r.status_code == 409] == \
-        [{"id": winner, "detail": "your crew's edit is already being made: follow it", "code": "crew_run_in_progress"}]
+    assert [r.json() for r in answers if r.status_code == 409] == [{"id": winner, **IN_PROGRESS}]
     assert [row["id"] for row in crew_rows()] == [winner] and env.queued == [winner] and run_folders() == [winner]
 
 
-def test_the_edit_takes_the_event_with_the_longest_shared_stretch():
-    def v(i, event, start, end, status="placed"):
-        return {"id": f"gc_{i}", "event_id": event, "status": status, "master_start_s": start, "master_end_s": end}
-    videos = [v(1, "n3", 0, 10), v(2, "n3", 6, 16), v(3, "n4", 0, 10), v(4, "n4", 2, 12), v(5, "n4", 0, 10, "failed"),
-              v(6, "n3", 0, 5)]
-    assert crew_runs.choose_videos(videos) == ("n4", [videos[2], videos[3]])   # 8 s against 4 s
+def test_the_videos_are_linked_outside_the_write_lock(env, fan, monkeypatch):
+    """Where a hard link is not possible (another file system), each video is copied: never while the edit holds
+    the database's write lock, so another writer (the worker saving an event, a login) is not kept waiting."""
+    ana, bogdan = fan("ana"), fan("bogdan")
+    group_id = ready_crew(env, monkeypatch, ana, bogdan)
+    real_copy, under_lock, writes = shutil.copyfile, [], []
+
+    def no_link(src, dst):
+        raise OSError(errno.EXDEV, "Invalid cross-device link")
+
+    def write_elsewhere():
+        try:
+            db.connect().execute("UPDATE users SET display_name = 'Ana' WHERE id = ?", (ana.user["id"],))
+            writes.append("ok")
+        except Exception as error:
+            writes.append(repr(error))
+        finally:
+            db.close()
+
+    def copy(src, dst, *args, **kwargs):
+        if str(dst).endswith(".mp4"):
+            under_lock.append(db.connect().in_transaction)
+            writer = threading.Thread(target=write_elsewhere)
+            writer.start()
+            writer.join(15)
+        return real_copy(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(crew_runs.os, "link", no_link)
+    monkeypatch.setattr(crew_runs.shutil, "copyfile", copy)
+    r = start(ana, group_id)
+    assert r.status_code == 201, r.text
+    assert under_lock == [False, False] and writes == ["ok", "ok"]
+    run_dir = api.RUNS_DIR / r.json()["id"]
+    for name, video_id in zip(links(r.json()["id"]), video_ids(group_id)):
+        dropped = next(api.RUNS_DIR.glob(f"groups/{group_id}/{video_id}/*.mp4"))
+        copied = run_dir / "upload" / name
+        assert copied.read_bytes() == dropped.read_bytes() and copied.stat().st_ino != dropped.stat().st_ino
 
 
-def test_the_edit_keeps_its_videos_when_a_member_removes_one_or_leaves(env, fan, monkeypatch):
+def test_a_video_removed_while_the_edit_starts_is_not_in_it(env, fan, monkeypatch):
+    """The videos are checked again under the write lock: one removed meanwhile makes start() link the crew's videos
+    again (here the crew can no longer combine: 409, and nothing is left behind)."""
+    ana, bogdan = fan("ana"), fan("bogdan")
+    group_id = ready_crew(env, monkeypatch, ana, bogdan)
+    first = video_ids(group_id)[0]
+    real_link = crew_runs._link
+
+    def link_then_remove(videos, folder):
+        files = real_link(videos, folder)
+        if group_clips.crew_clips(group_id)[0]["id"] == first:
+            assert ana.delete(f"/api/groups/{group_id}/clips/{first}").status_code == 204
+        return files
+
+    monkeypatch.setattr(crew_runs, "_link", link_then_remove)
+    r = start(bogdan, group_id)
+    assert (r.status_code, r.json()["why_not_code"]) == (409, "need_two_videos")
+    assert crew_rows() == [] and run_folders() == [] and env.queued == []
+
+
+def test_a_255_byte_file_name_is_kept_but_the_link_is_named_after_the_video(env, fan, monkeypatch):
+    """NN_<video id>.<ext>: a legal 255-byte name plus a prefix would be too long for the file system, and HOOK picks
+    a caption by the clip's name."""
     ana, bogdan = fan("ana"), fan("bogdan")
     group_id = crew(ana, bogdan)
-    first, second = place(env, monkeypatch, group_id, [(ana, 10.0), (bogdan, 10.5)])
-    assert start(ana, group_id).status_code == 201
-    run_dir = Path(crew_rows()[0]["run_dir"])
-    before = {p.name: p.read_bytes() for p in (run_dir / "upload").iterdir()}
-    assert ana.delete(f"/api/groups/{group_id}/clips/{first}").status_code == 204
-    assert bogdan.delete(f"/api/groups/{group_id}/members/me").status_code == 204
-    wait_until(lambda: not (api.RUNS_DIR / "groups" / group_id / second).exists())
-    assert {p.name: p.read_bytes() for p in (run_dir / "upload").iterdir()} == before
+    long_name = "a" * 251 + ".mp4"
+    ids = []
+    for k, (browser, at, name) in enumerate(((ana, 10.0, long_name), (bogdan, 10.5, "b.mp4"))):
+        r = drop(browser, group_id, video(env.tmp, 440 + 110 * k, 6.0), name=name)
+        assert r.status_code == 201, r.text
+        monkeypatch.setattr(SYNC, "run", fake_sync("ok", at))
+        group_clips.sync_clip(r.json()["id"])
+        ids.append(r.json()["id"])
+    r = start(ana, group_id)
+    assert r.status_code == 201, r.text
+    assert links(r.json()["id"]) == [f"01_{ids[0]}.mp4", f"02_{ids[1]}.mp4"]
+    assert [v["original_name"] for v in clips.get(r.json()["id"])["context"]["crew"]["videos"]] == [long_name, "b.mp4"]
+
+
+def test_the_edit_takes_the_event_can_combine_found_and_one_copy_of_a_video():
+    """group_clips.combine_event (BE-11): the event whose videos CREW will not refuse, the longest shared stretch
+    first; a member's second copy of the same video is not another angle."""
+    def v(i, user, event, start, end):
+        return {"id": f"gc_{i}", "user_id": user, "event_id": event, "status": "placed", "master_start_s": start,
+                "master_end_s": end, "sync": {}}
+    videos = [v(1, "u_a", "n3", 0, 10), v(2, "u_b", "n3", 4, 16), v(3, "u_a", "n4", 0, 10), v(4, "u_b", "n4", 1, 12),
+              v(5, "u_a", "n4", 0, 10), {**v(6, "u_c", "n4", 0, 10), "status": "failed"}]
+    assert crew_runs.choose_videos(videos) == ("n4", [videos[2], videos[3]])   # 9 s against 6 s; gc_5 is gc_3 again
 
 
 # --- the job --------------------------------------------------------------------------------------------------------
 
-def test_the_job_makes_the_edit_like_a_solo_clip(env, fan, monkeypatch, stand_in):
+def test_the_job_makes_the_edit_like_a_solo_clip(env, fan, monkeypatch):
     ana, bogdan = fan("ana"), fan("bogdan")
     group_id = ready_crew(env, monkeypatch, ana, bogdan)
+    first, second = video_ids(group_id)
     run_id = start(ana, group_id).json()["id"]
     calls = []
-    monkeypatch.setattr(orchestrator, "run_crew", fake_run_crew(calls))
-    crew_runs.process(run_id)
+    clip = make(monkeypatch, run_id, calls=calls)
     run_dir = api.RUNS_DIR / run_id
-    assert calls == [{"clips": [run_dir / "upload" / "01_phone_0.mp4", run_dir / "upload" / "02_phone_1.mp4"],
-                      "run_dir": run_dir, "metadata_path": Path(stand_in["metadata"])}]
-    clip = clips.get(run_id)
+    assert calls == [{"clips": [run_dir / "upload" / f"01_{first}.mp4", run_dir / "upload" / f"02_{second}.mp4"],
+                      "run_dir": run_dir, "metadata_path": run_dir / festivals.CLIP_METADATA}]
     assert clip["events"] == [EVENT_STEP, {"step": "sync", "state": "started"},
                               {"step": "crew", "state": "done", "line": "CREW: 2 angles"},
                               {"state": "finished", "ok": True, "problems": [], "failed_checks": [],
                                "seconds": {"total": 0.1}}]
-    assert (clip["status"], clip["ok"], clip["duration_s"], clip["hook_caption"]) == \
-        ("finished", True, 16.6, "POV: drop-ul la Yeat")
+    assert (clip["status"], clip["ok"], clip["duration_s"], clip["hook_caption"], clip["error_code"]) == \
+        ("finished", True, 16.6, "POV: drop-ul la Yeat", None)
     assert clip["sync"] == {"status": "ok", "artist": "Yeat", "song": "FE!N", "section": "chorus"}  # the soundtrack's
-    assert clip["original_name"] == "02_phone_1.mp4"                  # the soundtrack: the "before" of the edit
+    assert clip["original_name"] == f"02_{second}.mp4"                # the soundtrack: the "before" of the edit
     assert json.loads((run_dir / "sync.json").read_text())["song"] == "FE!N" and (run_dir / "sent.json").exists()
-    assert (run_dir / "poster.jpg").read_bytes()[:2] == b"\xff\xd8"
+    write_frame(run_dir / "upload" / f"02_{second}.mp4", 0.5, env.tmp / "expected.jpg", api.POSTER_WIDTH)
+    assert (run_dir / "poster.jpg").read_bytes() == (env.tmp / "expected.jpg").read_bytes()   # HOOK's moment, 0.5 s
 
 
-def test_a_crew_error_fails_the_edit_with_its_reason(env, fan, monkeypatch, caplog):
+def test_crews_refusal_fails_the_edit_with_its_reason_and_error_code(env, fan, monkeypatch, caplog):
     ana, bogdan = fan("ana"), fan("bogdan")
     group_id = ready_crew(env, monkeypatch, ana, bogdan)
     run_id = start(ana, group_id).json()["id"]
     reason = "the clips overlap for only 2.6 s on the beat; a crew edit needs at least 3 s"
-    monkeypatch.setattr(orchestrator, "run_crew", fake_run_crew(error=CREW.CrewError(reason, [])))
-    crew_runs.process(run_id)
-    clip = clips.get(run_id)
-    assert (clip["status"], clip["error"]) == ("failed", reason)                 # CREW's reason, as the app shows it
+    clip = make(monkeypatch, run_id, error=CREW.CrewError(reason, []))
+    assert (clip["status"], clip["error"], clip["error_code"]) == ("failed", reason, "cannot_combine")
     assert clip["events"][-1] == {"state": "failed", "error": reason}
     assert f"crew edit {run_id}: CREW cannot make it: {reason}" in caplog.text
+    (edit,) = ana.get(f"/api/groups/{group_id}/timeline").json()["edits"]
+    assert (edit["error"], edit["error_code"]) == (reason, "cannot_combine")   # the app offers to add videos
 
 
-def test_another_crash_fails_the_edit_with_its_error(env, fan, monkeypatch, caplog):
+def test_another_crash_fails_the_edit_with_its_error_and_no_code(env, fan, monkeypatch, caplog):
     ana, bogdan = fan("ana"), fan("bogdan")
     group_id = ready_crew(env, monkeypatch, ana, bogdan)
     run_id = start(ana, group_id).json()["id"]
-    monkeypatch.setattr(orchestrator, "run_crew", fake_run_crew(error=RuntimeError("the render broke")))
-    crew_runs.process(run_id)
-    assert clips.get(run_id)["error"] == "RuntimeError: the render broke"
+    clip = make(monkeypatch, run_id, error=RuntimeError("the render broke"))
+    assert (clip["error"], clip["error_code"]) == ("RuntimeError: the render broke", None)
     assert f"crew edit {run_id} failed" in caplog.text
+
+
+@pytest.mark.parametrize("breaks", ["write_poster", "finish"])
+def test_a_crash_after_crew_still_fails_the_edit_so_the_crew_is_not_blocked(env, fan, monkeypatch, breaks):
+    ana, bogdan = fan("ana"), fan("bogdan")
+    group_id = ready_crew(env, monkeypatch, ana, bogdan)
+    run_id = start(ana, group_id).json()["id"]
+
+    def broken(*args):
+        raise RuntimeError("database is locked")
+
+    module = api if breaks == "write_poster" else clips
+    working = getattr(module, breaks)
+    monkeypatch.setattr(module, breaks, broken)
+    clip = make(monkeypatch, run_id)
+    assert (clip["status"], clip["error"]) == ("failed", "RuntimeError: database is locked")
+    monkeypatch.setattr(module, breaks, working)
+    assert start(bogdan, group_id).status_code == 201       # not blocked by an edit left "processing"
+
+
+def test_the_event_metadata_kept_at_the_start_is_what_the_job_uses(env, fan, monkeypatch):
+    """Staff may replace the event's reference later, or the event may go from the catalogue: a retry or a restart
+    edits with the reference the videos were placed on. Without the kept file the edit fails with a clear error."""
+    ana, bogdan = fan("ana"), fan("bogdan")
+    group_id = ready_crew(env, monkeypatch, ana, bogdan)
+    first = start(ana, group_id).json()["id"]
+    (api.RUNS_DIR / first / festivals.CLIP_METADATA).unlink()
+    assert make(monkeypatch, first)["error"] == \
+        f"LookupError: the metadata of event '{EVENT_ID}' was not kept with the edit"
+    second = start(bogdan, group_id).json()["id"]
+    with_events(monkeypatch, [], Path("unused"))                # the event is gone from the catalogue
+    calls = []
+    assert make(monkeypatch, second, calls=calls)["status"] == "finished"
+    assert calls[0]["metadata_path"] == api.RUNS_DIR / second / festivals.CLIP_METADATA
 
 
 def test_the_editing_queues_job_sends_a_crew_edit_to_crew_and_a_solo_clip_to_the_solo_chain(env, fan, monkeypatch):
@@ -359,17 +537,6 @@ def test_the_editing_queues_job_sends_a_crew_edit_to_crew_and_a_solo_clip_to_the
     assert solo_runs == [env.tmp / "solo_1" / "upload" / "a.mp4"] and len(crew_runs_) == 1
 
 
-def test_an_event_gone_from_the_catalogue_fails_the_edit(env, fan, monkeypatch):
-    ana, bogdan = fan("ana"), fan("bogdan")
-    group_id = ready_crew(env, monkeypatch, ana, bogdan)
-    run_id = start(ana, group_id).json()["id"]
-    with_events(monkeypatch, [], Path("unused"))
-    monkeypatch.setattr(orchestrator, "run_crew", fake_run_crew())
-    crew_runs.process(run_id)
-    assert clips.get(run_id)["error"] == \
-        f"LookupError: the event '{EVENT_ID}' is not in beachplease's catalogue any more"
-
-
 # --- who reads a crew edit ------------------------------------------------------------------------------------------
 
 def reads(browser: TestClient, run_id: str) -> dict[str, int]:
@@ -384,6 +551,7 @@ def test_every_current_member_reads_the_edit(env, fan, monkeypatch):
     ana, bogdan, cezar = fan("ana"), fan("bogdan"), fan("cezar")
     group_id, run_id = made(env, monkeypatch, ana, bogdan, cezar)
     final = (api.RUNS_DIR / run_id / "final.mp4").read_bytes()
+    soundtrack = api.RUNS_DIR / run_id / "upload" / clips.get(run_id)["original_name"]
     for member in (ana, bogdan, cezar):                     # the starter and the others alike
         assert set(reads(member, run_id).values()) == {200}
         assert sse_events(member.get(f"/api/runs/{run_id}/events").text) == clips.get(run_id)["events"]
@@ -391,8 +559,10 @@ def test_every_current_member_reads_the_edit(env, fan, monkeypatch):
         assert r.content == final
         assert r.headers["content-disposition"].startswith('attachment; filename="GLOW_BeachPlease_')
         assert member.get(f"/api/runs/{run_id}/files/final.mp4").content == final
-        assert member.get(f"/api/clips/{run_id}/original").content == \
-            (api.RUNS_DIR / run_id / "upload" / "02_phone_1.mp4").read_bytes()
+        assert member.get(f"/api/clips/{run_id}/original").content == soundtrack.read_bytes()
+        detail = member.get(f"/api/clips/{run_id}").json()            # a crew ClipSummary, never a StaffClip
+        assert SUMMARY_KEYS <= set(detail) and "fan_label" not in detail
+        assert detail["started_by_me"] is (member is ana)
 
 
 def test_a_non_member_and_a_member_who_left_get_404(env, fan, monkeypatch):
@@ -420,24 +590,143 @@ def test_a_solo_clip_stays_its_owners_only(env, fan, monkeypatch):
     assert code(bogdan.get("/api/clips/solo_1")) == (404, "not_found")
 
 
-def test_only_the_starter_retries_a_crew_edit(env, fan, monkeypatch):
+def test_the_finished_edit_goes_to_a_staff_member_who_reads_it_while_the_starter_consents(env, fan, monkeypatch):
+    """BE-15: every finished, checked edit is assigned when it finishes; the staff member reads it (a StaffClip),
+    downloads it and sees its poster, never retries it. Consent is the starter's (team decision)."""
+    ioana, mihai = staff("ioana"), staff("mihai")
+    ana, bogdan = fan("ana"), fan("bogdan")
+    group_id, run_id = made(env, monkeypatch, ana, bogdan)
+    assigned = clips.get(run_id)["assigned_to"]
+    reviewer, other = (ioana, mihai) if assigned == ioana.user["id"] else (mihai, ioana)
+    assert assigned == reviewer.user["id"]
+    assert [c["id"] for c in reviewer.get("/api/staff/clips").json()["clips"]] == [run_id]
+    final = (api.RUNS_DIR / run_id / "final.mp4").read_bytes()
+    for url in (f"/api/clips/{run_id}", f"/api/clips/{run_id}/poster.jpg", f"/api/runs/{run_id}/files/final.mp4"):
+        assert reviewer.get(url).status_code == 200, url
+    assert reviewer.get(f"/api/clips/{run_id}/download").content == final
+    detail = reviewer.get(f"/api/clips/{run_id}").json()
+    assert "fan_label" in detail and "original_name" not in detail              # the StaffClip
+    assert set(reads(other, run_id).values()) == {404}                           # not theirs
+    assert code(reviewer.post(f"/api/runs/{run_id}/retry")) == (404, "not_found")
+    db.connect().execute("DELETE FROM terms_acceptances WHERE user_id = ?", (ana.user["id"],))  # consent gone
+    assert set(reads(reviewer, run_id).values()) == {404}
+    assert set(reads(bogdan, run_id).values()) == {200}
+
+
+# --- retry ----------------------------------------------------------------------------------------------------------
+
+def test_any_current_member_retries_a_failed_crew_edit(env, fan, monkeypatch):
+    """US-10 AC7: whoever sees the failure on the crew page may press "Încearcă din nou"."""
+    ana, bogdan = fan("ana"), fan("bogdan")
+    group_id, run_id = failed(env, monkeypatch, ana, bogdan)
+    db.connect().execute("UPDATE clips SET error_code = 'cannot_combine' WHERE id = ?", (run_id,))
+    r = bogdan.post(f"/api/runs/{run_id}/retry")                  # not the starter
+    assert (r.status_code, r.json()) == (202, {"id": run_id})
+    assert env.queued == [run_id, run_id]           # the editing queue, whose job runs CREW for it
+    clip = clips.get(run_id)
+    assert (clip["status"], clip["events"], clip["error"], clip["error_code"]) == ("queued", [EVENT_STEP], None, None)
+    assert code(ana.post(f"/api/runs/{run_id}/retry")) == (409, "not_failed")
+
+
+def test_a_retry_while_another_edit_of_the_crew_is_in_progress_is_409_with_its_id(env, fan, monkeypatch):
+    """The one-edit-at-a-time rule of POST /runs holds for a retry too: checked under the same write lock."""
+    ana, bogdan = fan("ana"), fan("bogdan")
+    group_id, old = failed(env, monkeypatch, ana, bogdan)
+    new = start(bogdan, group_id).json()["id"]
+    r = ana.post(f"/api/runs/{old}/retry")
+    assert (r.status_code, r.json()) == (409, {"id": new, **IN_PROGRESS})
+    assert clips.get(old)["status"] == "failed" and env.queued == [old, new]
+    assert [e["status"] for e in ana.get(f"/api/groups/{group_id}/timeline").json()["edits"]] == ["queued", "failed"]
+
+
+def test_a_non_member_and_a_member_who_left_cannot_retry(env, fan, monkeypatch):
+    ana, bogdan, dana = fan("ana"), fan("bogdan"), fan("dana")
+    group_id, run_id = failed(env, monkeypatch, ana, bogdan)
+    assert code(dana.post(f"/api/runs/{run_id}/retry")) == (404, "not_found")
+    assert ana.delete(f"/api/groups/{group_id}/members/me").status_code == 204
+    assert code(ana.post(f"/api/runs/{run_id}/retry")) == (404, "not_found")        # the starter, who left
+    assert clips.get(run_id)["status"] == "failed" and env.queued == [run_id]
+
+
+def test_a_retry_with_fewer_than_two_videos_left_fails_at_once_as_cannot_combine(env, fan, monkeypatch):
+    ana, bogdan = fan("ana"), fan("bogdan")
+    group_id, run_id = failed(env, monkeypatch, ana, bogdan)
+    assert bogdan.delete(f"/api/groups/{group_id}/clips/{video_ids(group_id)[1]}").status_code == 204
+    assert ana.post(f"/api/runs/{run_id}/retry").status_code == 202
+    calls = []
+    clip = make(monkeypatch, run_id, calls=calls)
+    assert calls == [] and clip["error_code"] == "cannot_combine"
+    assert clip["error"] == "CREW needs at least 2 videos; 1 of this edit's 2 are still in the crew: start a new edit"
+
+
+# --- raw videos of members who removed theirs or left; the last member leaving --------------------------------------
+
+def test_an_ended_edit_loses_the_raw_video_of_a_member_who_leaves_or_removes_it(env, fan, monkeypatch):
+    """The rendered edit stays for the members still there; the raw videos go with their members, and the "before"
+    falls back to a video still there, then answers 404."""
+    ana, bogdan, cezar = fan("ana"), fan("bogdan"), fan("cezar")
+    group_id, run_id = made(env, monkeypatch, ana, bogdan, cezar)
+    first, second = video_ids(group_id)              # ana's and cezar's; cezar's is the soundtrack
+    final = (api.RUNS_DIR / run_id / "final.mp4").read_bytes()
+    assert links(run_id) == [f"01_{first}.mp4", f"02_{second}.mp4"]
+    assert cezar.delete(f"/api/groups/{group_id}/members/me").status_code == 204     # leaves (a helper thread)
+    wait_until(lambda: links(run_id) == [f"01_{first}.mp4"])
+    upload = api.RUNS_DIR / run_id / "upload"
+    assert ana.get(f"/api/clips/{run_id}/original").content == (upload / f"01_{first}.mp4").read_bytes()
+    assert ana.delete(f"/api/groups/{group_id}/clips/{first}").status_code == 204    # removes it (at once)
+    assert links(run_id) == []
+    assert code(bogdan.get(f"/api/clips/{run_id}/original")) == (404, "not_found")
+    (edit,) = bogdan.get(f"/api/groups/{group_id}/timeline").json()["edits"]
+    assert edit["before_url"] is None
+    assert bogdan.get(f"/api/clips/{run_id}/download").content == final            # the edit itself stays
+
+
+def test_a_queued_edit_keeps_a_leavers_video_until_it_ends(env, fan, monkeypatch):
+    ana, bogdan, cezar = fan("ana"), fan("bogdan"), fan("cezar")
+    group_id = crew(ana, bogdan, cezar)
+    ids = place(env, monkeypatch, group_id, [(ana, 10.0), (bogdan, 10.25), (cezar, 10.5)])
+    run_id = start(ana, group_id).json()["id"]
+    assert cezar.delete(f"/api/groups/{group_id}/members/me").status_code == 204
+    wait_until(lambda: not (api.RUNS_DIR / "groups" / group_id / ids[2]).exists())
+    time.sleep(0.3)                                  # the tidy thread has run: the queued edit keeps all three
+    assert links(run_id) == [f"0{k + 1}_{i}.mp4" for k, i in enumerate(ids)]
+    calls = []
+    assert make(monkeypatch, run_id, calls=calls)["status"] == "finished"
+    assert len(calls[0]["clips"]) == 3                               # cezar's angle is in the edit
+    assert links(run_id) == [f"01_{ids[0]}.mp4", f"02_{ids[1]}.mp4"]  # and his raw video gone once it ended
+
+
+def test_the_last_member_leaving_deletes_the_crews_edits_and_their_folders(env, fan, monkeypatch):
+    ana, bogdan = fan("ana"), fan("bogdan")
+    group_id, finished = made(env, monkeypatch, ana, bogdan)
+    queued = start(bogdan, group_id).json()["id"]
+    assert run_folders() == sorted([finished, queued])
+    for member in (ana, bogdan):
+        assert member.delete(f"/api/groups/{group_id}/members/me").status_code == 204
+    wait_until(lambda: run_folders() == [])
+    assert crew_rows() == [] and not (api.RUNS_DIR / "groups" / group_id).exists()
+    crew_runs.process(queued)                        # the worker reaches the deleted edit: nothing happens
+    assert run_folders() == [] and crew_rows() == []
+
+
+def test_an_edit_being_made_when_its_crew_is_deleted_leaves_no_folder(env, fan, monkeypatch):
     ana, bogdan = fan("ana"), fan("bogdan")
     group_id = ready_crew(env, monkeypatch, ana, bogdan)
     run_id = start(ana, group_id).json()["id"]
-    monkeypatch.setattr(orchestrator, "run_crew", fake_run_crew(error=RuntimeError("the render broke")))
-    crew_runs.process(run_id)
-    assert code(bogdan.post(f"/api/runs/{run_id}/retry")) == (404, "not_found")          # a member, not the starter
-    assert clips.get(run_id)["status"] == "failed" and env.queued == [run_id]
-    r = ana.post(f"/api/runs/{run_id}/retry")
-    assert (r.status_code, r.json()) == (202, {"id": run_id})
-    assert env.queued == [run_id, run_id]           # the editing queue, whose job runs CREW for it (test above)
-    assert (clips.get(run_id)["status"], clips.get(run_id)["events"]) == ("queued", [EVENT_STEP])
-    assert code(ana.post(f"/api/runs/{run_id}/retry")) == (409, "not_failed")
+
+    def everyone_leaves():
+        for member in (ana, bogdan):
+            assert member.delete(f"/api/groups/{group_id}/members/me").status_code == 204
+        wait_until(lambda: not (api.RUNS_DIR / run_id).exists())
+
+    assert make(monkeypatch, run_id, during=everyone_leaves) is None
+    assert run_folders() == [] and crew_rows() == []
 
 
 # --- the timeline and my clips --------------------------------------------------------------------------------------
 
-def test_the_timeline_lists_the_crews_edits_newest_first(env, fan, monkeypatch):
+def test_the_timeline_lists_the_crews_edits_newest_first_and_my_clips_none(env, fan, monkeypatch):
+    """A8: crew edits are on the crew page, for every member alike; "Clipurile mele" lists solo clips only."""
     ana, bogdan, cezar = fan("ana"), fan("bogdan"), fan("cezar")
     group_id, first = made(env, monkeypatch, ana, bogdan)
     other_crew = ready_crew(env, monkeypatch, cezar)
@@ -446,15 +735,96 @@ def test_the_timeline_lists_the_crews_edits_newest_first(env, fan, monkeypatch):
     body = ana.get(f"/api/groups/{group_id}/timeline").json()
     assert [e["id"] for e in body["edits"]] == [second, first]
     edits = {e["id"]: e for e in body["edits"]}
-    mine = {c["id"]: c for c in ana.get("/api/clips").json()["clips"]}
-    assert set(edits[first]) == SUMMARY_KEYS and edits[first] == mine[first]              # the same ClipSummary
+    assert set(edits[first]) == SUMMARY_KEYS
     assert (edits[first]["kind"], edits[first]["status"], edits[first]["download_url"]) == \
         ("crew", "finished", f"/api/clips/{first}/download")
     assert (edits[second]["kind"], edits[second]["status"], edits[second]["after_url"]) == ("crew", "queued", None)
-    assert body["edits"] == bogdan.get(f"/api/groups/{group_id}/timeline").json()["edits"]
-    # /api/clips: the starter's own list has their edit, not the friends' (they find those on the crew page)
-    assert [c["id"] for c in bogdan.get("/api/clips").json()["clips"]] == [second]
-    assert first in mine and second not in mine
+    assert (edits[first]["started_by_me"], edits[second]["started_by_me"]) == (True, False)
+    theirs = {e["id"]: e for e in bogdan.get(f"/api/groups/{group_id}/timeline").json()["edits"]}
+    assert (theirs[first]["started_by_me"], theirs[second]["started_by_me"]) == (False, True)
+    assert {k: v for k, v in theirs[first].items() if k != "started_by_me"} == \
+        {k: v for k, v in edits[first].items() if k != "started_by_me"}
+    db.connect().execute("INSERT INTO clips (id, user_id, original_name, run_dir, festival, context, created_at)"
+                         " VALUES ('solo_1', ?, 'a.mp4', ?, 'beachplease', '{\"event\": null}', 't')",
+                         (ana.user["id"], str(env.tmp / "solo_1")))
+    for member, solo in ((ana, ["solo_1"]), (bogdan, []), (cezar, [])):
+        assert [c["id"] for c in member.get("/api/clips").json()["clips"]] == solo
+    assert ana.delete(f"/api/groups/{group_id}/members/me").status_code == 204       # no dead card either
+    assert [c["id"] for c in ana.get("/api/clips").json()["clips"]] == ["solo_1"]
+
+
+def test_crew_edits_and_solo_clips_have_separate_limits(env, fan, monkeypatch):
+    """The 3 clips in progress of a fan are solo uploads; a crew has its own rule, one edit at a time."""
+    ana, bogdan = fan("ana"), fan("bogdan")
+    group_id = ready_crew(env, monkeypatch, ana, bogdan)
+    other = ready_crew(env, monkeypatch, ana, bogdan)
+    assert start(ana, group_id).status_code == 201
+    for k in range(3):
+        clips.check_room(ana.user["id"])            # the crew edit does not take a solo place
+        db.connect().execute("INSERT INTO clips (id, user_id, original_name, run_dir, festival, context, created_at)"
+                             " VALUES (?, ?, 'a.mp4', 'r', 'beachplease', '{}', 't')", (f"solo_{k}", ana.user["id"]))
+    with pytest.raises(Exception, match="3 clips being edited"):
+        clips.check_room(ana.user["id"])
+    assert start(ana, other).status_code == 201     # 3 solo clips in progress: a crew edit still starts
+
+
+# --- the TikTok post of a crew edit ---------------------------------------------------------------------------------
+
+def test_any_current_member_links_the_crew_edits_post_and_first_post_counts_for_them(env, fan, monkeypatch, tiktok):
+    """Who posted the edit links it, so its views are followed and first_post counts for them; a member who left and
+    the staff member it is assigned to cannot (staff never act for a fan)."""
+    reviewer = staff("ioana")
+    ana, bogdan, cezar = fan("ana"), fan("bogdan"), fan("cezar")
+    group_id, run_id = made(env, monkeypatch, ana, bogdan, cezar)
+    assert clips.get(run_id)["assigned_to"] == reviewer.user["id"]
+    assert code(reviewer.post(f"/api/clips/{run_id}/posts", json={"url": CANONICAL})) == (404, "not_found")
+    assert cezar.delete(f"/api/groups/{group_id}/members/me").status_code == 204
+    assert code(cezar.post(f"/api/clips/{run_id}/posts", json={"url": CANONICAL})) == (404, "not_found")
+    r = bogdan.post(f"/api/clips/{run_id}/posts", json={"url": CANONICAL})        # not the starter
+    assert r.status_code == 201, r.text
+    (post,) = db.connect().execute("SELECT clip_id, user_id, checked FROM clip_posts").fetchall()
+    assert post == {"clip_id": run_id, "user_id": bogdan.user["id"], "checked": 1}
+    have = {row["user_id"]: row["perk_id"] for row in db.connect().execute(
+        "SELECT user_id, perk_id FROM user_perks WHERE perk_id = 'bp-badge'")}
+    assert have == {bogdan.user["id"]: "bp-badge"}
+    (edit,) = ana.get(f"/api/groups/{group_id}/timeline").json()["edits"]
+    assert [p["id"] for p in edit["posts"]] == [r.json()["id"]]
+
+
+# --- perks ----------------------------------------------------------------------------------------------------------
+
+def perk_holders(perk_id: str) -> set[str]:
+    return {row["user_id"] for row in db.connect().execute("SELECT user_id FROM user_perks WHERE perk_id = ?",
+                                                           (perk_id,))}
+
+
+def test_a_finished_crew_edit_unlocks_crew_edit_for_each_member_whose_video_is_in_it_and_no_night(env, fan,
+                                                                                                    monkeypatch):
+    """bp-crew for bogdan and cezar, whose videos it is made from; not for ana, who started it without a video of
+    hers, and no festival night for anyone (a night is the fan's own solo edit)."""
+    ana, bogdan, cezar = fan("ana"), fan("bogdan"), fan("cezar")
+    group_id = crew(ana, bogdan, cezar)
+    place(env, monkeypatch, group_id, [(bogdan, 10.0), (cezar, 10.5)])
+    run_id = start(ana, group_id).json()["id"]
+    assert make(monkeypatch, run_id)["ok"] is True
+    assert perk_holders("bp-crew") == {bogdan.user["id"], cezar.user["id"]}
+    conn = db.connect()
+    for member, crew_edits in ((ana, ()), (bogdan, (run_id,)), (cezar, (run_id,))):
+        facts = perks.read_facts(conn, member.user["id"], "beachplease")
+        assert (facts.crew_edits, facts.edits) == (crew_edits, ())
+
+
+def test_a_staff_pick_of_a_crew_edit_counts_for_each_member_whose_video_is_in_it(env, fan, monkeypatch):
+    reviewer = staff("ioana")
+    ana, bogdan, cezar = fan("ana"), fan("bogdan"), fan("cezar")
+    group_id = crew(ana, bogdan, cezar)
+    place(env, monkeypatch, group_id, [(bogdan, 10.0), (cezar, 10.5)])
+    run_id = start(ana, group_id).json()["id"]
+    make(monkeypatch, run_id)
+    assert perk_holders("bp-picked") == set()
+    r = reviewer.patch(f"/api/staff/clips/{run_id}", json={"review_status": "approved"})
+    assert r.status_code == 200, r.text
+    assert perk_holders("bp-picked") == {bogdan.user["id"], cezar.user["id"]}
 
 
 # --- the restart ----------------------------------------------------------------------------------------------------
@@ -488,14 +858,17 @@ def test_a_restart_queues_crew_edits_again_with_the_solo_clips(tmp_path, monkeyp
 
 @pytest.fixture
 def live(tmp_path, monkeypatch, stand_in):
-    """The API with a one-thread worker of this test's own (stopped afterwards): video SYNCs and the editing queue's
-    jobs, crew edits included, really run on it."""
+    """The API with real Workers of this test's own, stopped afterwards: the crew videos' SYNC worker
+    (group_clips_api.worker) and the editing worker (api.worker, glow/worker.py), whose job is api.run_job."""
     _env(tmp_path, monkeypatch, stand_in, record_jobs=False)
-    worker = ThreadPoolExecutor(max_workers=1)
-    monkeypatch.setattr(api, "worker", worker)
-    with TestClient(api.app) as client:
-        yield SimpleNamespace(client=client, tmp=tmp_path)
-    worker.shutdown(wait=True)
+    keep_metadata(monkeypatch, stand_in["metadata"])
+    editing = Worker(run=api.run_job, with_priority=lambda jobs: set())
+    monkeypatch.setattr(api, "worker", editing)
+    try:
+        with real_worker(monkeypatch), TestClient(api.app) as client:
+            yield SimpleNamespace(client=client, tmp=tmp_path, worker=editing)
+    finally:
+        editing.stop(timeout_s=600)
 
 
 def sync_by_name(offsets: dict[str, float]):
@@ -506,14 +879,14 @@ def sync_by_name(offsets: dict[str, float]):
 
 
 def test_a_crew_edit_streams_on_the_shared_worker(live, monkeypatch):
-    """Videos placed on the worker, the edit queued behind them; a friend follows the stream to the end and every
-    member downloads the same file."""
+    """Videos placed on their worker, the edit queued on the editing worker; a friend follows the stream to the end and
+    every member downloads the same file; the members' perks are evaluated by the job."""
     ana, bogdan = _signup("ana"), _signup("bogdan")
     group_id = crew(ana, bogdan)
     monkeypatch.setattr(SYNC, "run", sync_by_name({"a.mp4": 10.0, "b.mp4": 10.5}))
     monkeypatch.setattr(orchestrator, "run_crew", fake_run_crew())
     for browser, tone, name in ((ana, 440, "a.mp4"), (bogdan, 550, "b.mp4")):
-        assert drop(browser, group_id, video(live.tmp, tone, 4.0), name=name).status_code == 201
+        assert drop(browser, group_id, video(live.tmp, tone, 6.0), name=name).status_code == 201
     assert settle(ana, group_id)["can_combine"] is True
     run_id = start(ana, group_id).json()["id"]
     events = sse_events(bogdan.get(f"/api/runs/{run_id}/events").text)
@@ -521,6 +894,8 @@ def test_a_crew_edit_streams_on_the_shared_worker(live, monkeypatch):
     assert events[-1]["ok"] is True
     downloads = {b.get(f"/api/clips/{run_id}/download").content for b in (ana, bogdan)}
     assert downloads == {(api.RUNS_DIR / run_id / "final.mp4").read_bytes()}
+    assert live.worker.wait_idle(30)
+    assert perk_holders("bp-crew") == {ana.user["id"], bogdan.user["id"]}
 
 
 @pytest.mark.slow
@@ -549,4 +924,3 @@ def test_end_to_end_a_crew_edit_of_the_stand_in_phones(live, stand_in):
     assert set(reads(ana, run_id).values()) == {404}
     (edit,) = bogdan.get(f"/api/groups/{group_id}/timeline").json()["edits"]
     assert (edit["id"], edit["kind"], edit["ok"], edit["sync"]["status"]) == (run_id, "crew", True, "ok")
-
