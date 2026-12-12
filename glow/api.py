@@ -8,8 +8,9 @@
 
 Every endpoint needs sign-in (401 not_signed_in). A run is a clip owned by the fan who uploaded it (glow/clips.py):
 another user's run answers 404 not_found. A fan has at most 3 clips queued or processing (429 too_many_in_progress).
-Runs are processed one at a time, in the order they arrive; their events are stored, and a restarted server queues
-again the clips it had not finished. At startup the database is brought up to date (glow/db.py) and the terms are
+Runs are processed one at a time, in the order they arrive, except that fans with the priority lane go first (BE-09,
+glow/worker.py: at least every second run started is a normal one); their events are stored, and a restarted server
+queues again the clips it had not finished. At startup the database is brought up to date (glow/db.py) and the terms are
 loaded. A fan who has not accepted the current terms cannot upload: 403 terms_not_accepted (glow/terms_api.py).
 Errors answer {"detail": ..., "code": ...} (glow/errors.py).
 Run: docker compose up   ->   http://127.0.0.1:8000/health
@@ -19,7 +20,6 @@ import contextlib
 import json
 import logging
 import shutil
-from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -28,10 +28,11 @@ from uuid import uuid4
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import FileResponse, StreamingResponse
 
-from glow import (auth_api, clips, clips_api, db, doctor, errors, groups_api, orchestrator, password_reset_api,
-                  posts_api, stats, stats_api, terms, terms_api)
+from glow import (auth_api, clips, clips_api, db, doctor, errors, groups_api, orchestrator, password_reset_api, perks,
+                  perks_api, posts_api, stats, stats_api, terms, terms_api)
 from glow.errors import ApiError
 from glow.media import FFmpegError, probe, write_frame
+from glow.worker import Worker
 
 RUNS_DIR = orchestrator.ROOT / "runs" / "web"
 VIDEO_SUFFIXES = {".mp4", ".mov", ".m4v"}
@@ -83,7 +84,8 @@ app.include_router(clips_api.router)  # my clips: /api/clips[/{id}[/download|/or
 app.include_router(groups_api.router)  # crews: /api/groups/* (glow/groups_api.py)
 app.include_router(posts_api.router)   # TikTok posts: /api/clips/{id}/posts[/{post_id}] (glow/posts_api.py)
 app.include_router(stats_api.router)   # post stats: /api/clips/{id}/posts/{post_id}/stats|refresh, /api/me/stats
-worker = ThreadPoolExecutor(max_workers=1)
+app.include_router(perks_api.router)   # perks: /api/me/perks (glow/perks_api.py)
+worker = Worker(run=lambda clip_id: run_job(clip_id), with_priority=perks.with_priority)   # two lanes (BE-09)
 
 
 
@@ -161,13 +163,14 @@ def list_festivals() -> dict:
 
 
 def queue(clip_id: str) -> None:
-    """Hand the clip to the worker. A crash outside the agents (the database, say) is logged, not lost in the thread."""
-    worker.submit(process, clip_id).add_done_callback(log_crash)
+    """Hand the clip to the worker (glow/worker.py). A crash outside the agents (the database, say) is logged there."""
+    worker.submit(clip_id)
 
 
-def log_crash(job: Future) -> None:
-    if job.exception():
-        logger.error("the worker crashed", exc_info=job.exception())
+def run_job(clip_id: str) -> None:
+    """The worker's job: edit the clip, then its owner's perks see the finished edit (BE-09: nights; never raises)."""
+    process(clip_id)
+    perks.after_run(clip_id)
 
 
 def process(clip_id: str) -> None:
