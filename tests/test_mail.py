@@ -244,3 +244,34 @@ def test_the_log_gives_the_smtp_code_when_there_is_one(caplog):
 def test_the_console_provider_works_through_the_retry(capsys):
     assert mail.send_with_retry(mail.provider_from_env(), TO, SUBJECT, TEXT) is True
     assert MASKED in capsys.readouterr().out
+
+
+# --- the recipient is one plain address ----------------------------------------------------------------------------
+
+ELSEWHERE = ["x<victim@corp.ro>", "Ana <ana@gmail.com>", "ana@gmail.com, victim@corp.ro", "victim@corp.ro (x)", ""]
+
+
+@pytest.mark.parametrize("to", ELSEWHERE)
+def test_the_console_provider_refuses_an_address_delivered_elsewhere(capsys, to):
+    with pytest.raises(ValueError):
+        mail.ConsoleProvider().send(to, SUBJECT, TEXT)
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("to", ELSEWHERE)
+def test_smtp_refuses_an_address_delivered_elsewhere_before_connecting(smtp_env, servers, to):
+    with pytest.raises(ValueError) as error:
+        mail.SmtpProvider.from_env().send(to, SUBJECT, TEXT)
+    assert servers == []                                    # no connection, so nothing reached the server
+    assert "victim" not in str(error.value)
+
+
+def test_a_refused_recipient_is_logged_without_the_address(caplog):
+    assert mail.send_with_retry(mail.ConsoleProvider(), "x<victim@corp.ro>", SUBJECT, TEXT) is False
+    assert "ValueError" in caplog.text and "x•••@corp.ro>" in caplog.text and "victim" not in caplog.text
+
+
+def test_plain_addresses_still_go_out(smtp_env, servers):
+    for to in (TO, "ana+glow@sub.example.ro", "ștefan@exemplu.ro"):
+        mail.SmtpProvider.from_env().send(to, SUBJECT, TEXT)
+    assert [s.sent[0]["To"] for s in servers] == [TO, "ana+glow@sub.example.ro", "ștefan@exemplu.ro"]

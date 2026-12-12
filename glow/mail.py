@@ -41,11 +41,20 @@ class MailProvider(Protocol):
     def send(self, to: str, subject: str, text: str) -> None: ...
 
 
+def check_recipient(to: str) -> None:
+    """Raise ValueError unless `to` is one plain address, so the email goes exactly where it says. An address such as
+    "x<victim@corp.ro>" would be delivered to victim@corp.ro: many such accounts could flood one inbox (US-18 AC5).
+    The error names no address."""
+    if not isinstance(to, str) or "@" not in to or parseaddr(to)[1] != to:
+        raise ValueError("the recipient is not one plain email address")
+
+
 class ConsoleProvider:
     """Development, tests and the offline demo: prints the email to stdout instead of sending it. The recipient is
     masked; the text, with its link, is printed on purpose, so the developer can open the link."""
 
     def send(self, to: str, subject: str, text: str) -> None:
+        check_recipient(to)
         bar = "=" * 72
         print(f"\n{bar}\n"
               f"GLOW email · console provider, nothing was sent\n"
@@ -68,7 +77,7 @@ class SmtpProvider:
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> SmtpProvider:
         """The provider described by the GLOW_SMTP_* and GLOW_MAIL_FROM variables. Raises ValueError if they are
-        incomplete, so a wrong setup shows up when the server starts, not when a fan asks for a link."""
+        incomplete; the reset flow logs that and sends nothing."""
         env = os.environ if env is None else env
         host = env.get("GLOW_SMTP_HOST", "").strip()
         sender = env.get("GLOW_MAIL_FROM", "").strip()
@@ -98,6 +107,7 @@ class SmtpProvider:
         return msg
 
     def send(self, to: str, subject: str, text: str) -> None:
+        check_recipient(to)   # before connecting: nothing reaches the server
         msg = self.message(to, subject, text)
         context = ssl.create_default_context()
         if self.port == IMPLICIT_TLS_PORT:
