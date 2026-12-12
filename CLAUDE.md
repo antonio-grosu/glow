@@ -137,6 +137,8 @@ glow/
   groups_api.py     # /api/groups: create, list, detail, invite preview, join, leave (BE-10)
   perks.py          # perks (BE-09): catalogue data/perks.json, the trusted rules, evaluate() + hooks, codes, wallet
   perks_api.py      # GET /api/me/perks (unlocked + locked with progress); badges in GET /api/me
+  perk_codes.py     # perk code rules, no database: normalise a typed code, valid/used/demo, redeem once, 30 checks a minute
+  perk_codes_api.py # staff only: GET /api/staff/perks/{code}, POST .../redeem (BEGIN IMMEDIATE, 409 already_used) (BE-19)
   worker.py         # the editing worker: one clip at a time, priority lane first, every second start a normal clip
   echo_api.py       # GET /api/staff/insights/edits (staff only): ECHO's median views and shares per kind of edit
   posts.py          # TikTok link checks, no database: first URL, TikTok's hosts only, short links (3 redirects, 5 s), oEmbed, the video's page (checked)

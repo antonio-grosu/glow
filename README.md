@@ -261,6 +261,13 @@ Fans unlock perks for posting their GLOW clips (contract in `docs/planning/user-
 - **DEMO:** a festival perk is a placeholder until the festival approves it, and views count for real only on TikTok's
   own numbers for a verified post. Either way the perk shows `"demo": true` and its code is never given at the festival.
 - A perk unlocks once per fan and is never taken back. Festival perks get an 8-character code that staff redeem.
+- **Staff redeem codes** (`glow/perk_codes_api.py`, staff only: a fan gets `403`):
+  - `GET /api/staff/perks/{code}` answers `{"code", "perk": {"perk_id", "title", "festival"}, "status": "valid" |
+    "used" | "demo", "used_at", "used_by": {"display_name"} | null}`, or `404 invalid_code`.
+  - `POST /api/staff/perks/{code}/redeem` marks it used, once: `200` (same body, `"used"`), `409 already_used` (with
+    `used_at` and `used_by`), `409 demo_code` (a DEMO perk is never given), `404 invalid_code`.
+  - Codes are case-insensitive; spaces and dashes are ignored (`k7q2-9mzd`). Each staff member may make 30 checks a
+    minute (`429 too_many_checks`, `Retry-After`). The fan's `GET /api/me/perks` then shows the code's `used_at`.
 - **Priority lane:** a fan who unlocks it gets their clips edited first until the end of that event night (or the next
   06:00 in Romania when that end is unknown or past). At least every second clip the worker starts is a normal one.
 
