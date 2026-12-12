@@ -1515,23 +1515,26 @@ chorus, so that the festival's and the artist's accounts get a post that shows t
 - **Description:** members drop raw videos into a crew. Each is synced to the concert on arrival, and the crew gets a
   timeline showing where the clips overlap.
 - **Start from:** `glow/groups.py`, `glow/api.py` (`save_upload`, `check_video`, worker), `glow/agents/sync.py`, `glow/events.py`, `glow/migrations/008_group_clips.sql`, `tests/test_group_clips.py` (new)
-- **Migration `008_group_clips.sql`:** `group_clips(id, group_id FK, user_id FK, original_name, path, sha256, duration_s, recorded_at, status ('waiting' | 'syncing' | 'placed' | 'not_placed' | 'failed'), sync JSON, event_id, master_start_s, master_end_s, added_at, UNIQUE(group_id, sha256))`
+- **Migration `008_group_clips.sql`:** `group_clips(id, group_id FK, user_id FK, original_name, path, sha256, duration_s, recorded_at, recorded_at_source ('fan' | 'file'), status ('waiting' | 'syncing' | 'placed' | 'not_placed' | 'failed'), sync JSON, event_id, master_start_s, master_end_s, added_at, UNIQUE(group_id, sha256))`
+  - `recorded_at_source` says where `recorded_at` came from: the fan's `recorded_at` parameter (`fan`) or the file's own creation time (`file`). BE-03 treats them differently (a fan's time may refuse with `no_reference`, a file's never does), so SYNC resolves the events again with the same rule.
 - **Contract:**
 
   | Method · path | Request | Success | Errors |
   | --- | --- | --- | --- |
-  | `POST /api/groups/{id}/clips?name=<file>&recorded_at=<optional>` | video bytes | `201 GroupClip` | the upload errors from `/api/runs`, including `409 no_reference` (same rule as BE-03); `404`; `409 duplicate_clip`; `409 group_clip_limit` (20) |
-  | `GET /api/groups/{id}/timeline` | – | `200 {"clips": [GroupClip], "overlaps": [{"start_s","end_s","clip_ids"}], "can_combine": bool, "why_not": string \| null, "edits": []}` | `404` |
+  | `POST /api/groups/{id}/clips?name=<file>&recorded_at=<optional>` | video bytes | `201 GroupClip` | the upload errors from `/api/runs`, including `409 no_reference` (same rule as BE-03); `404`; `409 duplicate_clip`; `409 group_clip_limit` (20); `429 too_many_in_progress` (the fan already has 5 crew videos `waiting` or `syncing`, every crew counted) |
+  | `GET /api/groups/{id}/timeline` | – | `200 {"clips": [GroupClip], "overlaps": [{"start_s","end_s","clip_ids"}], "can_combine": bool, "why_not": string \| null, "why_not_code": string \| null, "edits": []}` | `404` |
   | `GET /api/groups/{id}/clips/{clip_id}/video` and `/poster.jpg` | – | video (Range) / JPEG | `404` |
   | `DELETE /api/groups/{id}/clips/{clip_id}` | – | `204` | `403 not_yours`; `404` |
 
   `GroupClip = {"id", "user": {"user_id","display_name"}, "original_name", "duration_s", "status", "sync": {"status","confidence","artist","song","section"} | null, "master_start_s", "master_end_s", "poster_url", "video_url", "added_at", "mine": bool}`.
-  `edits` is filled by BE-13.
+  `edits` is filled by BE-13. A `not_placed` clip's `sync` shows no artist, song or section (they are SYNC's guesses; `sync.json` keeps them).
+  `why_not_code` is the stable code (`need_two_videos`, `none_placed`, `one_placed`, `different_events`, `overlap_too_short`; null when `can_combine`); `why_not` says the same in English.
 - **Logic:**
   - The upload is saved with the same checks as `/api/runs`.
-  - SYNC is queued on the shared worker with BE-03's event resolution, using the crew's festival and `recorded_at`.
+  - SYNC is queued on the crew videos' own worker (one clip at a time, beside the solo edits' worker) with BE-03's event resolution, using the crew's festival and `recorded_at`. Every candidate event is tried, newest first; one whose SYNC raises is skipped. A fan has at most 5 crew videos `waiting` or `syncing` (`429 too_many_in_progress`), so one fan cannot fill the queue.
   - `sync.json` is written to `runs/web/groups/<group_id>/<clip_id>/`.
-  - An overlap is a stretch covered by 2 or more placed clips. `can_combine` is true when an overlap of at least 3 s exists.
+  - An overlap is a stretch covered by 2 or more placed clips.
+  - `can_combine` is true only when CREW will not refuse on the beat. CREW plays one clip's sound as the soundtrack, from a beat to a beat, where a friend records too, and needs 3 s of that. For every clip CREW might choose as the soundtrack (the longest stretch with a friend; ties all count), the window is worked out as CREW does (`crew.choose_window` on the beat grid of the reference over that clip, kept when SYNC places it), with the clip's length as CREW measures it (its picture). It must last at least 3 s. A clip whose grid is missing needs 3 s plus 2 beats of overlap, or 4 s when the tempo is unknown too. Two copies of one member's video (same start and length within a frame) count as one angle.
 - **Subtasks:**
   - [ ] Migration
   - [ ] Upload into a crew (duplicate check by sha256, limit of 20)
