@@ -41,8 +41,8 @@ def accept_terms(user: dict = Depends(auth_api.current_user), body: dict = Depen
 
 
 def require_terms(request: Request) -> None:
-    """Upload guard (US-17): 403 terms_not_accepted when a signed-in fan's newest accepted version is not the current
-    one. Staff are not asked: the team makes their accounts and they do not upload fan clips.
+    """Upload guard (US-17): 403 terms_not_accepted when a signed-in fan has not accepted the current version. Staff are
+    not asked: the team makes their accounts and they do not upload fan clips.
 
     Uploads without a valid session pass as before: until runs have owners (BE-03/BE-04), the demo upload works
     signed out. As a route dependency it runs before the endpoint reads the body."""
@@ -52,5 +52,5 @@ def require_terms(request: Request) -> None:
         user = auth_api.current_user(request)
     except ApiError:
         return                                      # expired or unknown session: treated as signed out
-    if user["role"] == "fan" and terms.accepted_version(user["id"]) != terms.current().version:
+    if user["role"] == "fan" and not terms.accepted_current(user["id"]):
         raise ApiError(403, "terms_not_accepted", "accept the current terms before uploading")

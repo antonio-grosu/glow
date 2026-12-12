@@ -13,7 +13,7 @@ the current version. Each file opens with simple `key: value` lines between two 
 
 - `summary`: the plain line shown next to the "Accept termenii" checkbox.
 - `usage_clause: true`: this version lets the festival use any video GLOW makes (team decision Q10). Only clips of fans
-  who accepted such a version are assigned to staff (BE-15).
+  whose newest accepted version has it are assigned to staff (BE-15, has_usage_clause).
 - `draft: true`: a placeholder until the festival's legal text arrives (Q19); the app shows it as a draft.
 
 Every file is checked when the texts are first read (at API startup), and a broken one raises TermsError naming the
@@ -106,10 +106,17 @@ def accept(user_id: str, version: str) -> None:
 
 
 def accepted_version(user_id: str) -> str | None:
-    """The newest version this user accepted, or None."""
-    row = db.connect().execute("SELECT MAX(version) AS version FROM terms_acceptances WHERE user_id = ?",
-                               (user_id,)).fetchone()
-    return row["version"]
+    """The newest version this user accepted that GLOW still has, or None. A version whose file was removed (a mistake
+    taken back) no longer counts."""
+    rows = db.connect().execute("SELECT version FROM terms_acceptances WHERE user_id = ? ORDER BY version DESC",
+                                (user_id,)).fetchall()
+    return next((row["version"] for row in rows if get(row["version"]) is not None), None)
+
+
+def accepted_current(user_id: str) -> bool:
+    """True if this user accepted the current version (what the upload guard asks)."""
+    return db.connect().execute("SELECT 1 FROM terms_acceptances WHERE user_id = ? AND version = ?",
+                                (user_id, current().version)).fetchone() is not None
 
 
 def user_terms(user_id: str) -> dict:
@@ -118,10 +125,12 @@ def user_terms(user_id: str) -> dict:
 
 
 def has_usage_clause(user_id: str) -> bool:
-    """True if the user accepted any version with the usage clause: the festival may use their GLOW clips, so BE-15
-    may assign them to staff."""
-    rows = db.connect().execute("SELECT version FROM terms_acceptances WHERE user_id = ?", (user_id,)).fetchall()
-    return any(version_has_usage_clause(row["version"]) for row in rows)
+    """True if the newest version this user accepted has the usage clause: the festival may use their GLOW clips, so
+    BE-15 may assign them to staff. Accepting a newer version without the clause takes that back.
+
+    A draft counts as consent until the festival's legal text arrives (Q19): otherwise no clip could go to staff
+    before then, and the demo needs it. The team decides this before real fans sign up (risk R2)."""
+    return version_has_usage_clause(accepted_version(user_id))
 
 
 # --- reading the files ---------------------------------------------------------------------------------------------

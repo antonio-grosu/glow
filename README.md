@@ -108,9 +108,12 @@ uploads get 403 `terms_not_accepted`; staff are not asked.
   `title`, `summary`, `usage_clause` (the festival may use any GLOW video) and `draft` between two `---` lines.
 - **To publish a new version:** add `data/terms/YYYY-MM-DD.md` (a later day than the current one) and restart the API.
   The newest file is the current version, so every fan is asked to accept it at their next visit.
-- Never edit, rename or delete a version fans have accepted: their acceptances refer to it by name.
+- Never edit, rename or delete a version fans have accepted: their acceptances refer to it by name. (A version removed
+  by mistake no longer counts: its fans are asked for the current one.)
 - A broken file (bad name, missing field, `usage_clause` / `draft` not `true` / `false`) stops the API at startup, with
   the file's name in the error.
+- Staff may repost a fan's clips (BE-15) when the newest version the fan accepted has `usage_clause: true`.
+  **The draft counts as consent until the legal text arrives; decide before real fans sign up** (Q19, risk R2).
 
 ### Good to know
 

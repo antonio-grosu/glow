@@ -23,17 +23,17 @@ def client():
 
 @pytest.fixture
 def publish(tmp_path, monkeypatch):
-    """A temporary terms folder holding FIRST (with the usage clause); publish(version, usage_clause) adds a version,
-    as if GLOW had restarted with a new file in data/terms/."""
+    """A temporary terms folder holding FIRST (with the usage clause); publish(version, usage_clause, draft) adds a
+    version, as if GLOW had restarted with a new file in data/terms/."""
     folder = tmp_path / "terms"
     folder.mkdir()
     monkeypatch.setattr(terms, "TERMS_DIR", folder)
 
-    def add(version: str, usage_clause: bool = True) -> None:
+    def add(version: str, usage_clause: bool = True, draft: bool = False) -> None:
         (folder / f"{version}.md").write_text(
             f"---\ntitle: Termenii GLOW {version}\nsummary: Rezumat {version}\n"
-            f"usage_clause: {str(usage_clause).lower()}\ndraft: false\n---\n\nTextul versiunii {version}.\n",
-            encoding="utf-8")
+            f"usage_clause: {str(usage_clause).lower()}\ndraft: {str(draft).lower()}\n---\n\n"
+            f"Textul versiunii {version}.\n", encoding="utf-8")
         terms.clear_cache()
 
     add(FIRST)
@@ -54,6 +54,12 @@ def runs_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(api, "RUNS_DIR", tmp_path / "runs")
     monkeypatch.setattr(api, "save_upload", save)
     return calls
+
+
+def unpublish(version: str) -> None:
+    """Remove a version's file (a mistake taken back) and restart, as far as the terms go."""
+    (terms.TERMS_DIR / f"{version}.md").unlink()
+    terms.clear_cache()
 
 
 def signup(client, email=EMAIL, version=MISSING):
@@ -194,6 +200,29 @@ def test_upload_refused_until_the_new_version_is_accepted(client, publish, runs_
     assert code(upload(client, "clip.txt")) == (400, "bad_type")      # past the guard again
 
 
+def test_a_removed_version_does_not_lock_the_fan_out(client, publish, runs_dir):
+    """A version published by mistake, accepted, then removed: the fan is asked for the current version and, once
+    they accept it, can upload again (it used to stay 403 for good)."""
+    publish("2099-01-01")
+    signup(client)                                                      # accepts 2099-01-01, current at that moment
+    unpublish("2099-01-01")
+    assert client.get("/api/me").json()["user"]["terms"] == {"current_version": FIRST, "accepted_version": None}
+    assert code(upload(client, "clip.mp4")) == (403, "terms_not_accepted")
+    assert accept(client, FIRST).status_code == 204
+    assert client.get("/api/me").json()["user"]["terms"] == {"current_version": FIRST, "accepted_version": FIRST}
+    assert code(upload(client, "clip.txt")) == (400, "bad_type")      # past the guard
+
+
+def test_a_removed_newer_version_does_not_hide_the_current_one(client, publish, runs_dir):
+    """Signed up with the current version, then accepted a newer one that was later removed: still allowed."""
+    signup(client)
+    publish("2099-01-01")
+    assert accept(client, "2099-01-01").status_code == 204
+    unpublish("2099-01-01")
+    assert client.get("/api/me").json()["user"]["terms"] == {"current_version": FIRST, "accepted_version": FIRST}
+    assert code(upload(client, "clip.txt")) == (400, "bad_type")
+
+
 def test_staff_are_not_asked_to_accept(client, publish, runs_dir):
     users.create_user(STAFF_EMAIL, PASSWORD, role="staff")
     user = client.post("/api/auth/login", json={"email": STAFF_EMAIL, "password": PASSWORD}).json()["user"]
@@ -225,6 +254,30 @@ def test_has_usage_clause_both_ways(db, publish):
     assert terms.has_usage_clause(fan) is True
     assert terms.has_usage_clause(other) is False
     assert terms.has_usage_clause("u_nobody") is False
+
+
+def test_has_usage_clause_follows_the_newest_accepted_version(db, publish):
+    """Accepting a newer version without the clause takes the consent back (it used to stay True for good)."""
+    fan = users.create_user(EMAIL, PASSWORD, terms_version=FIRST)["id"]
+    assert terms.has_usage_clause(fan) is True
+    publish(NEW, usage_clause=False)
+    assert terms.has_usage_clause(fan) is True                          # not accepted yet: FIRST still decides
+    terms.accept(fan, NEW)
+    assert terms.accepted_version(fan) == NEW and terms.has_usage_clause(fan) is False
+
+
+def test_a_draft_counts_as_consent(db, publish):
+    """Until the festival's legal text arrives (Q19), accepting the draft is enough for BE-15 (team to decide)."""
+    publish(NEW, usage_clause=True, draft=True)
+    fan = users.create_user(EMAIL, PASSWORD, terms_version=NEW)["id"]
+    assert terms.current().draft is True and terms.has_usage_clause(fan) is True
+
+
+def test_a_removed_version_gives_no_consent(db, publish):
+    publish("2099-01-01")
+    fan = users.create_user(EMAIL, PASSWORD, terms_version="2099-01-01")["id"]
+    unpublish("2099-01-01")
+    assert terms.accepted_version(fan) is None and terms.has_usage_clause(fan) is False
 
 
 def test_only_a_known_version_can_be_recorded(db, publish):
