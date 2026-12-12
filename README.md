@@ -187,6 +187,8 @@ GLOW never posts. The fan posts their clip on TikTok, then links the post to the
 - GLOW only ever fetches TikTok's own hosts, follows at most 3 redirects (each checked before it is followed), and
   gives TikTok 5 s.
 - `DELETE /api/clips/{id}/posts/{post_id}` unlinks (`204`). `GET /api/clips` and `GET /api/clips/{id}` carry `posts`.
+- Every Post carries `clip_id`, `origin` (`"glow"`, or `"external"` for a TikTok made without GLOW, below) and
+  `festival` (a GLOW post's is its clip's).
 - A link does not prove the fan owns the post: `verified` stays `false` until the fan connects TikTok (BE-08).
 - **The existence check is best effort.** TikTok's oEmbed answers a real video and a made-up id alike (checked live on
   2026-12-12), so GLOW also reads the video's own page: `statusCode` 0 links the post with `"checked": true` (author
@@ -215,6 +217,32 @@ GLOW follows the views, likes, comments and shares of a linked TikTok post (cont
 | `GLOW_STATS_REFRESH_S` | `900` | seconds between two refreshes of a post; e.g. `30` to watch the job work |
 
 `docker compose run --rm glow python -m glow.stats <video id>` prints a video's simulated numbers over 30 days.
+
+### TikToks made without GLOW, and the comparison
+
+Fans can also follow the festival TikToks they posted without GLOW, so staff can compare them with GLOW's posts
+(`glow/posts_api.py`, `glow/origin_insights_api.py`; contract in `docs/planning/user-stories-plan.md`, BE-16). These
+posts are for analysis only: they never count for perks (team decision Q15) and stay out of `/api/me/stats`.
+
+- `POST /api/posts` `{"url", "festival"}` follows one: `201` with the Post, `"origin": "external"`, `"clip_id": null`.
+  The same checks as a clip's link (`400 not_a_tiktok_video`, `422 tiktok_video_unavailable`, `504 tiktok_unreachable`,
+  `checked`), and the first stats snapshot at once. `400 unknown_festival` without a known festival;
+  `409 external_post_limit` past 50 per fan.
+- A video is followed once, whatever its origin: following a video already linked to a clip is `409 already_tracked`,
+  and linking a followed video to a clip is `409 already_linked`. To move it to a clip, stop following it first.
+- `GET /api/posts?origin=glow|external|all&limit=20&before=<cursor>` lists my followed posts, newest first, each with
+  its `latest` snapshot and `source`; `next` is the cursor of the next page.
+- `DELETE /api/posts/{post_id}` stops following a post made without GLOW (`204`, its snapshots go with it). A GLOW
+  post answers `409 use_clip_unlink`: unlink it from its clip.
+- `GET /api/posts/{post_id}/stats` and `POST /api/posts/{post_id}/refresh` serve every followed post, with the
+  bodies and errors of BE-07. The clip paths above are their aliases, for that clip's post.
+- The refresh job and the providers treat these posts exactly like GLOW posts: active, linked in the last 30 days,
+  every 15 minutes; simulated with `GLOW_STATS_SIMULATED=1`, TikTok's once the post is verified (BE-08).
+- Staff: `GET /api/staff/insights/origin?festival=<id>&source=real|simulated` gives, per origin, the number of posts
+  and the median views and shares of their latest snapshots, `low_sample` under 5 posts, and `vs_external` (GLOW's
+  median views over the others', null unless both groups have 5). `real` counts verified posts whose latest numbers
+  come from TikTok, so it stays empty until TikTok connect; `simulated` (the default) is labelled. Staff see only
+  these aggregates, never a fan's posts.
 
 ### Good to know
 
