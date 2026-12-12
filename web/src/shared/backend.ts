@@ -4,6 +4,7 @@
  * studio says so.
  */
 import { useEffect, useMemo, useState } from 'react';
+import { apiFetch, failure, getJson } from './api';
 import { mediaUrl, useClipData, type Edl, type SentData, type SentPeak } from './media';
 import { simulatedInput, type HookInfo, type RunInput, type SyncInfo } from './pipeline';
 
@@ -38,17 +39,6 @@ const CONNECTING: GlowRun = { mode: null, simulatedWhy: null, input: {}, finishe
 
 const runFile = (id: string, name: string) => `/api/runs/${id}/files/${name}`;
 
-async function failure(r: Response): Promise<Error> {
-  const body = await r.json().catch(() => null);
-  return new Error(typeof body?.detail === 'string' ? body.detail : `${r.url}: HTTP ${r.status}`);
-}
-
-async function getJson<T>(url: string): Promise<T> {
-  const r = await fetch(url);
-  if (!r.ok) throw await failure(r);
-  return r.json();
-}
-
 async function isBackendReady(): Promise<boolean> {
   const r = await fetch('/health').catch(() => null);
   if (!r?.ok) return false;
@@ -57,14 +47,13 @@ async function isBackendReady(): Promise<boolean> {
 }
 
 async function startRun(clip: Blob, name: string): Promise<string> {
-  const r = await fetch(`/api/runs?name=${encodeURIComponent(name)}`, { method: 'POST', body: clip, headers: { 'Content-Type': clip.type || 'application/octet-stream' } });
-  if (!r.ok) throw await failure(r);
+  const r = await apiFetch(`/api/runs?name=${encodeURIComponent(name)}`, { method: 'POST', body: clip, headers: { 'Content-Type': clip.type || 'application/octet-stream' } });
   return (await r.json()).id;
 }
 
 async function readClip(src: string): Promise<Blob> {
   const r = await fetch(src);
-  if (!r.ok) throw await failure(r);
+  if (!r.ok) throw await failure(r, src);
   return r.blob();
 }
 
