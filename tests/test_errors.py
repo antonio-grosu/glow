@@ -12,11 +12,13 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from glow import api
 from glow.errors import ApiError, install
+from tests.conftest import sign_up_fan
 
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    """The API, started as in production (migrations included), keeping its uploads in this test's folder."""
+    """The API, started as in production (migrations included), keeping its uploads in this test's folder, with a
+    signed-in fan."""
     monkeypatch.setattr(api, "RUNS_DIR", tmp_path / "web")
     # An upload is refused (409 no_reference) before its body is read unless its event has a ready reference, which
     # needs the test footage: give the test event one, so these tests reach the checks of the body (glow/festivals.py).
@@ -26,6 +28,7 @@ def client(tmp_path, monkeypatch):
     events_for = festivals.events_for
     monkeypatch.setattr(festivals, "events_for", lambda f: [replace(e, reference="ready") for e in events_for(f)])
     with TestClient(api.app) as c:
+        sign_up_fan(c)
         yield c
 
 
@@ -77,13 +80,16 @@ def test_not_found(client, tmp_path, monkeypatch):
     for url in ("/api/runs/nope/events", "/api/runs/nope/files/final.mp4"):
         r = client.get(url)
         assert r.status_code == 404
-        assert r.json() == {"detail": "no run 'nope' (runs are forgotten when the server restarts)",
-                            "code": "not_found"}
+        assert r.json() == {"detail": "no run 'nope'", "code": "not_found"}
 
-    monkeypatch.setitem(api.runs, "r1", api.Run(id="r1", dir=tmp_path, clip=tmp_path / "clip.mp4"))
-    r = client.get("/api/runs/r1/files/final.mp4")
+    monkeypatch.setattr(api, "queue", lambda clip_id: None)
+    clip = tmp_path / "clip.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=duration=1:size=64x64:rate=10",
+                    "-f", "lavfi", "-i", "sine=duration=1", "-pix_fmt", "yuv420p", "-shortest", str(clip)], check=True)
+    run_id = upload(client, "clip.mp4", clip.read_bytes()).json()["id"]
+    r = client.get(f"/api/runs/{run_id}/files/final.mp4")
     assert r.status_code == 404
-    assert r.json() == {"detail": "run 'r1' has no file 'final.mp4' (yet)", "code": "not_found"}
+    assert r.json() == {"detail": f"run '{run_id}' has no file 'final.mp4' (yet)", "code": "not_found"}
 
 
 @pytest.fixture
