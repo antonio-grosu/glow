@@ -1658,7 +1658,7 @@ chorus, so that the festival's and the artist's accounts get a post that shows t
   - `User` gains `"active": bool` for staff accounts (BE-02's contract), false once deactivated.
   - A fan who takes the usage clause back (a newer terms version without it) leaves every staff answer: queue, `open_count`, workload, files (404) and PATCH (404); their `new` clips are released at the next share-out.
   - Staff may read the files, download, original and poster of clips assigned to them.
-  - An approval calls `perks.evaluate(owner, "staff_pick")` (BE-09) once that exists.
+  - An approval calls `perks.hook(owner, "staff_pick")` (BE-09, never raises); `perks.read_facts` reads the fan's approved clips at the festival, first approved first. A later rejection does not take the perk back.
 
   CLI: `python -m glow.users deactivate --email …` and `activate --email …`; `add-staff` also shares out the waiting clips, and `list` shows `active` for staff.
 - **Subtasks:**
