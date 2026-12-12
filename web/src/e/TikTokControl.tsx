@@ -27,12 +27,13 @@ export function TikTokControl() {
   };
   return (
     <div className="tiktok-wrap">
-      <button className="tiktok-chip on" aria-expanded={open} onClick={() => { setOpen(!open); setLeaving('idle'); }}>
-        ♪ {connection.display_name}{connection.demo && <em>DEMO</em>}
+      <button className="tiktok-chip on" aria-expanded={open} title={`TikTok: ${connection.display_name ?? ''}`} aria-label={`TikTok conectat ca ${connection.display_name ?? ''}${connection.demo ? ', DEMO' : ''}`}
+        onClick={() => { setOpen(!open); setLeaving('idle'); }}>
+        ♪ TikTok{connection.demo && <em>DEMO</em>}
       </button>
       {open && (
         <div className="tiktok-menu" role="dialog" aria-label="Contul TikTok">
-          <p>TikTok conectat ca <b>{connection.display_name}</b>.{connection.demo && ' Conectare DEMO: postările nu se verifică și cifrele rămân simulate.'}</p>
+          <p>TikTok conectat ca <b>{connection.display_name}</b>.{connection.demo && ' Conectare DEMO: postările tale apar „verificat · DEMO”, dar nu sunt verificate cu adevărat, iar cifrele rămân simulate.'}</p>
           {leaving === 'idle' && <button className="btn-o" onClick={() => setLeaving('confirm')}>Deconectează TikTok</button>}
           {leaving !== 'idle' && (
             <>

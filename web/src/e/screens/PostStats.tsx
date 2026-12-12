@@ -6,7 +6,7 @@ import type { Post } from '../../shared/posts';
 import { useStore } from '../../shared/store';
 import { startConnect } from '../../shared/tiktok';
 import {
-  fetchPostStats, refreshPostStats, REFETCH_MS, shortTime, sourceLabel, trendPath, updatedAgo, type PostStats as Stats, type Snapshot,
+  fetchPostStats, panelSourceLabel, refreshPostStats, REFETCH_MS, shortTime, trendPath, updatedAgo, type PostStats as Stats, type Snapshot,
 } from '../../shared/stats';
 
 type Load = { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; stats: Stats; gone: boolean };
@@ -60,13 +60,13 @@ export function PostStats({ clipId, post, onLatest }: { clipId: string; post: Po
   if (load.kind === 'loading') return <p className="post-note" role="status">Se încarcă statisticile…</p>;
   if (load.kind === 'error') return <p className="post-note" role="alert">Nu am putut încărca statisticile. {load.message}</p>;
   const { stats, gone } = load;
-  const label = stats.source && sourceLabel(stats.source);
+  const label = panelSourceLabel(stats);
   const trend = trendPath(stats.history, TREND_W, TREND_H);
   return (
     <section className="post-stats" aria-label="Statisticile postării">
       <header>
         <span>Statistici</span>
-        {label && <em className={`stats-source ${stats.source}`}>{label}</em>}
+        {label && <em className={`stats-source ${stats.demo_tiktok ? 'simulated' : stats.source}`}>{label}</em>}
       </header>
       {!stats.latest && <p className="post-note">{gone ? 'Postarea nu mai există.' : 'Așteptăm primele cifre…'}</p>}
       {stats.latest && (
@@ -103,7 +103,7 @@ export function PostStats({ clipId, post, onLatest }: { clipId: string; post: Po
 function RealNumbersHint() {
   const connection = useStore((s) => s.user?.tiktok ?? null);
   if (!connection?.available) return null;
-  if (connection.connected && connection.demo) return <p className="post-note">TikTok conectat în modul DEMO: cifrele rămân simulate.</p>;
+  if (connection.connected && connection.demo) return <p className="post-note">TikTok conectat în modul DEMO: cifrele sunt simulate.</p>;
   if (connection.connected) return null;
   return <p className="post-note">Cifrele sunt simulate. <button className="lnk" onClick={startConnect}>Conectează TikTok</button> ca să vezi cifrele reale.</p>;
 }

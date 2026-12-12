@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { hashQuery, parse } from './router';
+import { panelSourceLabel } from './stats';
 import { returnNote, verification, type TikTokConnection } from './tiktok';
 
 const demo: TikTokConnection = { available: true, connected: true, display_name: 'GLOW demo (simulat)', status: 'ok', demo: true };
@@ -24,10 +25,20 @@ describe('coming back from "Conectează TikTok"', () => {
 
 describe('verification of a linked post', () => {
   it.each([
-    [true, real, 'verificat'],
-    [false, null, 'neverificat · conectează TikTok ca să-l verifici'],
-    [false, off, 'neverificat · conectează TikTok ca să-l verifici'],
-    [false, demo, 'neverificat · conectarea DEMO nu verifică postări'],
-    [false, real, 'neverificat · nu e pe contul tău TikTok conectat'],
-  ] as const)('verified=%s', (verified, connection, text) => expect(verification({ verified }, connection)).toBe(text));
+    [true, false, real, 'verificat'],
+    [false, true, demo, 'verificat · DEMO, nu e o verificare reală'],
+    [false, false, null, 'neverificat · conectează TikTok ca să-l verifici'],
+    [false, false, off, 'neverificat · conectează TikTok ca să-l verifici'],
+    [false, false, demo, 'neverificat · conectarea DEMO nu verifică postări'],
+    [false, false, real, 'neverificat · nu e pe contul tău TikTok conectat'],
+  ] as const)('verified=%s demo_verified=%s', (verified, demo_verified, connection, text) => expect(verification({ verified, demo_verified }, connection)).toBe(text));
+});
+
+describe('the stats panel source', () => {
+  it('says TikTok · DEMO for the demo connection, else the snapshot source', () => {
+    expect(panelSourceLabel({ source: 'simulated', demo_tiktok: true })).toBe('TikTok · DEMO');
+    expect(panelSourceLabel({ source: 'simulated', demo_tiktok: false })).toBe('simulat');
+    expect(panelSourceLabel({ source: 'tiktok', demo_tiktok: false })).toBe('TikTok');
+    expect(panelSourceLabel({ source: null, demo_tiktok: false })).toBeNull();
+  });
 });

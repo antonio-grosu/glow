@@ -80,7 +80,7 @@ describe('the mocks follow the BE-09 contract', () => {
   it('lights the first_post perks once a post is linked, the festival one as DEMO', async () => {
     const before = await mockedPerks();
     expect(before.unlocked.map((p) => p.perk_id)).toEqual(['bp-fastlane']);
-    findMockClip(CLIP)!.posts.push({ id: 'p_1', platform: 'tiktok', url: '', video_id: '1', author_name: null, title: null, thumbnail_url: null, verified: false, checked: true, status: 'active', linked_at: '2027-07-10T21:00:00Z' });
+    findMockClip(CLIP)!.posts.push({ id: 'p_1', platform: 'tiktok', url: '', video_id: '1', author_name: null, title: null, thumbnail_url: null, verified: false, demo_verified: false, checked: true, status: 'active', linked_at: '2027-07-10T21:00:00Z' });
     const after = await mockedPerks();
     expect(after.unlocked.map((p) => [p.perk_id, p.demo, p.from_clip_id])).toEqual([
       ['bp-badge', false, CLIP], ['bp-priority', false, CLIP], ['bp-charge', true, CLIP], ['bp-fastlane', false, CLIP],

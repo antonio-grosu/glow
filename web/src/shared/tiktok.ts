@@ -1,7 +1,8 @@
 /**
  * TikTok connect (BE-08, US-06). For now the server only has a labelled DEMO connection: "Conectează TikTok" links the
- * fan to a dummy account ("GLOW demo (simulat)"). A demo connection proves nothing, so no post becomes "verificat" and
- * the stats stay simulated; the app labels the connection DEMO.
+ * fan to a dummy account ("GLOW demo (simulat)"). While connected, the fan's posts come with `demo_verified` and their
+ * stats with `demo_tiktok`: shown as "verificat · DEMO" and "TikTok · DEMO", the numbers still simulated. Nothing of it
+ * is trusted (perks, staff, ECHO); the real connect will set `verified` and real "tiktok" numbers instead.
  */
 import { apiFetch } from './api';
 import type { Post } from './posts';
@@ -45,8 +46,9 @@ export function returnNote(query: URLSearchParams, connection: TikTokConnection 
 }
 
 /** "verificat" or why not, for a linked post. */
-export function verification(post: Pick<Post, 'verified'>, connection: TikTokConnection | null): string {
+export function verification(post: Pick<Post, 'verified' | 'demo_verified'>, connection: TikTokConnection | null): string {
   if (post.verified) return 'verificat';
+  if (post.demo_verified) return 'verificat · DEMO, nu e o verificare reală';
   if (!connection?.connected) return 'neverificat · conectează TikTok ca să-l verifici';
   if (connection.demo) return 'neverificat · conectarea DEMO nu verifică postări';
   return 'neverificat · nu e pe contul tău TikTok conectat';
