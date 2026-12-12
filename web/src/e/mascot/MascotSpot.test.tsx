@@ -38,6 +38,33 @@ afterEach(() => {
   localStorage.clear();
 });
 
+describe('MascotSpot: what Glow says', () => {
+  it('says a line added while it is here after the others, and tells the host every line once they are closed', async () => {
+    page();
+    const onSaid = vi.fn();
+    const { rerender } = render(<MascotSpot place="clips" lines={[LINES.tipClipsHere]} onSaid={onSaid} />);
+    await screen.findByText(LINES.tipClipsHere.text, {}, SLOW);
+    rerender(<MascotSpot place="clips" lines={[LINES.tipClipsHere, LINES.noClips]} onSaid={onSaid} />);   // the list came back empty
+    expect(screen.getByText('1 din 2')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Mai departe' }));
+    expect(screen.getByText(LINES.noClips.text)).toBeTruthy();
+    expect(onSaid).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Închide' }));
+    expect(onSaid).toHaveBeenCalledWith([LINES.tipClipsHere, LINES.noClips]);
+    rerender(<MascotSpot place="clips" lines={[LINES.noClips, LINES.noCrew]} onSaid={onSaid} />);
+    expect(screen.queryByText(LINES.noCrew.text)).toBeNull();             // closed: nothing more here
+  });
+
+  it('tells the host the lines when the fan hides Glow', async () => {
+    page();
+    const onSaid = vi.fn();
+    render(<MascotSpot place="perks" lines={[LINES.perksHello]} onSaid={onSaid} />);
+    await screen.findByText(LINES.perksHello.text, {}, SLOW);
+    fireEvent.click(screen.getByRole('button', { name: 'Ascunde-l pe Glow' }));
+    expect(onSaid).toHaveBeenCalledWith([LINES.perksHello]);
+  });
+});
+
 describe('MascotSpot: the bubble and the keyboard', () => {
   it('closes on Escape wherever the keyboard is, and the keyboard goes back where it came from', async () => {
     const { before } = page();

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { HIDDEN_KEY, isMascotHidden, markSeen, readFlag, seenKey, setMascotHidden, wasSeen, writeFlag } from './prefs';
+import { forgetMascotMemory, HIDDEN_KEY, isMascotHidden, markSaid, markSeen, readFlag, saidKey, seenKey, setMascotHidden, wasSaid, wasSeen, writeFlag } from './prefs';
 
 const memory = () => {
   const m = new Map<string, string>();
@@ -28,6 +28,27 @@ describe("Glow's flags in localStorage", () => {
     expect(writeFlag('glow.x', true, broken)).toBe(false);
     expect(readFlag('glow.x', null)).toBe(false);
     expect(writeFlag('glow.x', true, null)).toBe(false);
+  });
+});
+
+describe("lines the fan closed, for this tab's session", () => {
+  afterEach(() => forgetMascotMemory());
+
+  it('are stored under glow. keys in the store given (sessionStorage by default)', () => {
+    const s = memory();
+    expect(saidKey('perks-hello')).toBe('glow.mascot.said.perks-hello');
+    expect(wasSaid('perks-hello', s)).toBe(false);
+    markSaid('perks-hello', s);
+    expect(s.m.get('glow.mascot.said.perks-hello')).toBe('1');
+    expect(wasSaid('perks-hello', memory())).toBe(true);     // remembered in the page too, even with an empty store
+    expect(wasSaid('no-crew', s)).toBe(false);
+  });
+
+  it('are remembered for the open page when storage is blocked', () => {
+    markSaid('no-clips', broken);
+    expect(wasSaid('no-clips', broken)).toBe(true);
+    forgetMascotMemory();
+    expect(wasSaid('no-clips', broken)).toBe(false);
   });
 });
 

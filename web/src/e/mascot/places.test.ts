@@ -37,6 +37,11 @@ describe('what is on screen, read from the page', () => {
     expect(readPage(document).empty).toBe('clips');
     document.querySelector('.card.new span')!.textContent = 'Lansează-l pe orbită';
     expect(readPage(document).empty).toBe(null);
+    // another filter on ("Fără GLOW" shows the followed posts, no cards): the "Toate" filter still counts the clips
+    document.body.innerHTML = '<div class="e-root" data-screen="clips"><section class="clips-panel"><div class="filters"><button class="on">Toate<i>0</i></button><button>Fără GLOW<i>3</i></button></div></section></div>';
+    expect(readPage(document).empty).toBe('clips');
+    document.querySelector('.filters i')!.textContent = '2';
+    expect(readPage(document).empty).toBe(null);
 
     document.body.innerHTML = '<div class="e-root" data-screen="perks"><section class="perks-panel"><p class="clips-state" role="status">Se încarcă perks-urile…</p></section></div>';
     expect(readPage(document)).toMatchObject({ perksShown: false, empty: null });

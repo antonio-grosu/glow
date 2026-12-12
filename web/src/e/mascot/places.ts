@@ -36,8 +36,11 @@ export const NOTHING_ON_SCREEN: OnScreen = {
 
 /** Best effort, from the screens' own markup and words: if they change, Glow only misses an empty state. */
 function emptyOn(page: ParentNode): EmptyState | null {
-  // Clipurile mele: the "Clip nou" card says "Niciun clip încă" only while the fan has no clips
+  // Clipurile mele: the "Clip nou" card says "Niciun clip încă" only while the fan has no clips; with another filter
+  // on (e.g. "Fără GLOW", which hides the cards) the "Toate" filter still counts them
   if (/niciun clip/i.test(page.querySelector('.clips-panel .card.new')?.textContent ?? '')) return 'clips';
+  const all = page.querySelector('.clips-panel .filters button');
+  if (all && /^\s*toate/i.test(all.textContent ?? '') && all.querySelector('i')?.textContent?.trim() === '0') return 'clips';
   const perks = page.querySelector('.perks-panel .crew-empty');
   if (perks) return /în curând/i.test(perks.textContent ?? '') ? 'perks-soon' : 'perks';
   // Crew: "Încă nu ești în niciun crew" (the other .crew-empty there, "Nu ești în acest crew", is an alert)

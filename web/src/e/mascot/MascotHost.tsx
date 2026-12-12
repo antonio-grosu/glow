@@ -5,9 +5,17 @@ import { useStore } from '../../shared/store';
 import { useGlowLevel } from './level';
 import { MascotSpot, type Layout } from './MascotSpot';
 import { NOTHING_ON_SCREEN, placeFor, readPage, sameScreen, type EmptyState, type OnScreen } from './places';
-import { wasSeen } from './prefs';
+import { markSaid, markSeen, useMascotMemory, wasSaid, wasSeen } from './prefs';
 
 const CLIPS_TIPS = 'clips-tips';
+const TIP_IDS = new Set([...clipsScript(true), ...clipsScript(false)].map((l) => l.id));
+
+/** What the fan closed (or hid Glow on): the first-run tips for good on this device, any other line for this tab's
+ *  session (an empty state's hint, the Perks hello), so it does not come back on every visit. */
+function remember(lines: readonly MascotLine[]) {
+  for (const l of lines) if (TIP_IDS.has(l.id)) markSeen(CLIPS_TIPS); else markSaid(l.id);
+}
+const unsaid = (lines: readonly MascotLine[]) => lines.filter((l) => !wasSaid(l.id));
 
 /**
  * What the page shows, kept up to date: App.tsx's root attributes, and elements coming and going (the before/after
@@ -42,16 +50,22 @@ const CREW_AVOID = ['.crew-panel', '.orbit-note', '.crew-detail'];
 const perksLines = (empty: EmptyState | null): readonly MascotLine[] =>
   empty === 'perks' ? [LINES.noPerks] : empty === 'perks-soon' ? [LINES.perksSoon] : [LINES.perksHello];
 
+/** Clipurile mele: the first-run tips until this device has seen them, then, while the fan has no clips, what to do
+ *  first. One script, so the hint follows the tips in the same bubble. */
+const clipsLines = (page: OnScreen): readonly MascotLine[] =>
+  [...(wasSeen(CLIPS_TIPS) ? [] : clipsScript(page.clipsSimulated)), ...unsaid(page.empty === 'clips' ? [LINES.noClips] : [])];
+
 /**
  * Glow across the app, mounted once next to <App /> in main.tsx, so no screen file changes. From the screen App.tsx
  * shows and what is on the page it picks the place (places.ts) and what Glow says there. The crab's sea glow
  * shines as bright as the fan's glow level (FE-19) everywhere.
  *
  * - Clipurile mele: three first-run tips, the first time this browser opens it (the last one about the numbers
- *   there: simulated, or how to get them); after them, while the fan has no clips, what to do first. Standing on
+ *   there: simulated, or how to get them); after them, while the fan has no clips, what to do first (also while
+ *   another filter, e.g. "Fără GLOW", hides the cards: Glow stays put and its bubble too). Standing on
  *   the "Sonde active" panel; the bubble never covers the clips or the heading (narrower, slid left, where the window
  *   is small); while Glow is hidden, a small "Arată-l pe Glow" link in its place (only here, the fan's home).
- * - Perks: hello (its light is the glow level), or what lights the first star, or that perks come soon; in the
+ * - Perks: hello (its light shows the glow level), or what lights the first star, or that perks come soon; in the
  *   corner between the quests and the sky, never over them, the heading or a perk's details.
  * - Crew, while the fan has none: what to do first, in the corner under the heading.
  * - The result (before / after): a line about the edit, then that ECHO's numbers are simulated; the bubble beside
@@ -60,29 +74,33 @@ const perksLines = (empty: EmptyState | null): readonly MascotLine[] =>
  *   away: the videos come first.
  * - Nothing on login, the session check, upload, the studio's agents, a crew's own screen, staff or any other
  *   screen, nor while a dialog is open (e.g. FE-07's perks celebration, which has its own crab): it waits.
+ *
+ * One spot per place, with a key that stays while the fan stays (filters, loading), so the crab is never rebuilt
+ * under them. A line the fan closed is not said again: the tips on this device, the others in this tab (prefs.ts).
  */
 function Host() {
   const route = useRoute();
   const page = usePage();
   const place = placeFor(page);
   const userId = useStore((s) => s.user?.id ?? null);
-  const key = place === 'result' ? `result:${route.name}:${route.param ?? ''}` : `${place}:${page.empty ?? ''}`;
-  const glow = useGlowLevel(place ? userId : null, key);
+  useMascotMemory();                                   // what Glow remembers is read below: render again when it changes
+  const key = place === 'result' ? `result:${route.name}:${route.param ?? ''}` : place;
+  const glow = useGlowLevel(userId, key);
 
   if (place === 'clips') {
-    if (page.empty === 'clips' && wasSeen(CLIPS_TIPS)) {
-      return <MascotSpot key={key} place="clips" lines={[LINES.noClips]} standOn=".probes-legend" avoid={CLIPS_AVOID} offerShow glow={glow} />;
-    }
     return (
-      <MascotSpot key="clips" place="clips" lines={clipsScript(page.clipsSimulated)} tips once={CLIPS_TIPS} standOn=".probes-legend"
+      <MascotSpot key={key} place="clips" lines={clipsLines(page)} tips={!wasSeen(CLIPS_TIPS)} onSaid={remember} standOn=".probes-legend"
         avoid={CLIPS_AVOID} offerShow glow={glow} />
     );
   }
   if (place === 'perks') {
-    return <MascotSpot key={key} place="perks" lines={perksLines(page.empty)} beside layouts={PERKS_LAYOUTS} avoid={PERKS_AVOID} glow={glow} />;
+    return (
+      <MascotSpot key={key} place="perks" lines={unsaid(perksLines(page.empty))} onSaid={remember} beside layouts={PERKS_LAYOUTS}
+        avoid={PERKS_AVOID} glow={glow} />
+    );
   }
   if (place === 'crew') {
-    return <MascotSpot key={key} place="crew" lines={[LINES.noCrew]} avoid={CREW_AVOID} glow={glow} />;
+    return <MascotSpot key={key} place="crew" lines={unsaid([LINES.noCrew])} onSaid={remember} avoid={CREW_AVOID} glow={glow} />;
   }
   if (place === 'result') {
     return (

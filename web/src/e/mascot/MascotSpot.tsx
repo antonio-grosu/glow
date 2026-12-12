@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent } from 'r
 import { moodFor, moodWhileSpeaking, type CrabMood, type MascotLine } from '../../shared/mascot-copy';
 import { Mascot, stripHeight } from './Mascot';
 import { MascotSays } from './MascotSays';
-import { markSeen, setMascotHidden, useMascotHidden, wasSeen } from './prefs';
+import { setMascotHidden, useMascotHidden } from './prefs';
 import {
   BUBBLE_ABOVE_PX, BUBBLE_BESIDE_PX, bubbleAt, bubbleFromLeft, crabSize, fitBubble, laneWidth, overlaps,
   standOn as standOnBox, type Box, type BubblePlace,
@@ -29,12 +29,13 @@ const ONE_LAYOUT: readonly Layout[] = [{}];
 export interface MascotSpotProps {
   /** which screen: its fallback corner in mascot.css (`.glow-spot--<place>`) */
   place: string;
-  /** what Glow says here, one line after another; empty: Glow is just there */
+  /** what Glow says here, one line after another; empty: Glow is just there. It may change while Glow is here
+   *  (e.g. a hint added once the screen turns out empty): what the fan already moved past or closed stays so */
   lines: readonly MascotLine[];
   /** the lines are first-run tips: the × skips them ("Sari peste sfaturi") */
   tips?: boolean;
-  /** say the lines only the first time this browser opens the screen (flag `glow.mascot.seen.<once>`) */
-  once?: string;
+  /** the fan closed the lines or hid Glow: every line Glow had to say here, so the host can remember them */
+  onSaid?: (lines: readonly MascotLine[]) => void;
   /** a CSS selector: the crab stands on the top edge of this element (its right end); else the place's corner */
   standOn?: string;
   /** CSS selectors Glow must never cover (e.g. the before/after videos): where no layout keeps clear of them,
@@ -116,7 +117,10 @@ const dialogOpen = () =>
  * Glow in one place of the app: Pica's crab (Mascot) in a lane just wider than itself, with its speech bubble
  * above or beside it. MascotHost picks the place and the lines, e.g. on Clipurile mele:
  *
- *     <MascotSpot place="clips" lines={clipsScript(false)} tips once="clips-tips" standOn=".probes-legend" offerShow />
+ *     <MascotSpot place="clips" lines={clipsScript(false)} tips onSaid={remember} standOn=".probes-legend" offerShow />
+ *
+ * - The lines come one after another ("Mai departe"); × or Escape closes them all, and nothing more is said here
+ *   until Glow comes to the screen again. MascotHost leaves out what the fan has closed before.
  *
  * - While a line shows the crab stands (it may hop for a happy line); the lane is too narrow for it to walk away.
  * - The crab is decorative (aria-hidden); the bubble sits in an aria-live="polite" region, above the crab's tap area.
@@ -128,7 +132,7 @@ const dialogOpen = () =>
  * - Never on staff screens or over the studio's agents: MascotHost places it on fan screens only (places.ts),
  *   and `avoid` keeps it off the before/after videos.
  */
-export function MascotSpot({ place, lines, tips, once, standOn, avoid, layouts = ONE_LAYOUT, offerShow, beside, glow }: MascotSpotProps) {
+export function MascotSpot({ place, lines, tips, onSaid, standOn, avoid, layouts = ONE_LAYOUT, offerShow, beside, glow }: MascotSpotProps) {
   const hidden = useMascotHidden();
   const spot = useRef<HTMLDivElement>(null);
   const showLink = useRef<HTMLButtonElement>(null);
@@ -137,13 +141,14 @@ export function MascotSpot({ place, lines, tips, once, standOn, avoid, layouts =
   const [ready, setReady] = useState(false);
   const [, setMeasure] = useState(0);
   const [fit, setFit] = useState<Fit | null>(null);       // null: not measured yet, so no crab (and no WebGL) yet
-  const [open, setOpen] = useState(() => lines.length > 0 && !(once && wasSeen(once)));
-  const [step, setStep] = useState(0);
+  const [passed, setPassed] = useState<ReadonlySet<string>>(() => new Set());   // lines moved past with "Mai departe"
+  const [closed, setClosed] = useState(false);                                // × or Escape: nothing more here
   const [calm, setCalm] = useState(false);
 
   const size = fit !== null && fit !== 'away' ? fit.size : 0;   // 0: not measured yet, or Glow stays away
   const shown = size > 0;
-  const current = ready && open ? lines[Math.min(step, lines.length - 1)] : undefined;
+  const current = ready && !closed ? lines.find((l) => !passed.has(l.id)) : undefined;
+  const step = current ? lines.indexOf(current) : 0;
 
   // the crab's mood: what the line is about, standing while it talks; one hop for a happy line, then it stands
   const base: CrabMood = current ? moodWhileSpeaking(moodFor(current.event)) : 'walk';
@@ -198,14 +203,15 @@ export function MascotSpot({ place, lines, tips, once, standOn, avoid, layouts =
     if (from instanceof HTMLElement && !spot.current?.contains(from)) back.current = from;
   };
 
-  const close = () => { leaving(); setOpen(false); if (once) markSeen(once); };
+  const close = () => { leaving(); setClosed(true); onSaid?.(lines); };
   const hide = () => {
-    if (once) markSeen(once);
     if (offerShow) focusShow.current = !!spot.current?.contains(document.activeElement);   // then onto "Arată-l pe Glow"
     else leaving();
-    setOpen(false);
+    setClosed(true);
+    onSaid?.(lines);
     setMascotHidden(true);
   };
+  const next = () => { if (current) setPassed((p) => new Set(p).add(current.id)); };
   const show = () => { leaving(); setMascotHidden(false); };
 
   // after "Ascunde-l pe Glow", the keyboard lands on "Arată-l pe Glow" (where offered and Glow fits)
@@ -252,7 +258,7 @@ export function MascotSpot({ place, lines, tips, once, standOn, avoid, layouts =
       </div>
       <div className="glow-says-live" aria-live="polite">
         {current && (
-          <MascotSays line={current} step={step} total={lines.length} tips={tips} onNext={() => setStep((s) => s + 1)} onClose={close} onHide={hide} />
+          <MascotSays line={current} step={step} total={lines.length} tips={tips} onNext={next} onClose={close} onHide={hide} />
         )}
       </div>
     </div>
