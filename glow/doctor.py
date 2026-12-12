@@ -16,6 +16,7 @@ from glow import db, fonts
 
 ROOT = Path(__file__).resolve().parent.parent
 FFMPEG_NEEDS = {"encoders": ["libx264", "aac"], "filters": ["ebur128", "aeval", "ssim", "afade", "atrim", "overlay"]}
+BUSY_WAIT_MS = 100  # how long the database check waits for the write lock before it calls the database busy
 
 
 @dataclass
@@ -30,7 +31,10 @@ def _ffmpeg_list(kind: str) -> str:
     return subprocess.run(["ffmpeg", "-hide_banner", f"-{kind}"], capture_output=True, text=True).stdout
 
 
-def run_checks() -> list[Check]:
+def run_checks(strict: bool = False) -> list[Check]:
+    """Every check, in order. `strict` (the command line) makes migrations not applied yet an ERROR. /health, which
+    calls this without it, reports them as a WARN: the web app reads `ok: false` as "backend unreachable" and switches
+    to the simulated pipeline, although the server answers (it applies the migrations when it starts)."""
     out: list[Check] = []
 
     v = sys.version_info
@@ -80,20 +84,34 @@ def run_checks() -> list[Check]:
     except OSError as e:
         out.append(Check("runs/ writable", "ERROR", str(e), "Check the folder permissions of runs/"))
 
-    out.append(database_check())
+    out.append(database_check(pending="ERROR" if strict else "WARN"))
     return out
 
 
-def database_check() -> Check:
-    """The database takes a write and every migration is applied. The doctor never applies them itself."""
+def _try_a_write(conn: sqlite3.Connection) -> bool:
+    """A real write, undone right away. False if another connection is writing (waits BUSY_WAIT_MS at most, never the
+    usual 5 s); raises if the file or its folder is read-only."""
+    usual_wait = conn.execute("PRAGMA busy_timeout").fetchone()["timeout"]
+    conn.execute(f"PRAGMA busy_timeout = {BUSY_WAIT_MS}")
     try:
-        conn = db.connect()
         conn.execute("BEGIN IMMEDIATE")
-        try:
-            conn.execute("CREATE TABLE doctor_write_test (x)")  # a real write, undone right away
-        finally:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
+        conn.execute("CREATE TABLE doctor_write_test (x)")
+        return True
+    except sqlite3.OperationalError as e:
+        if e.sqlite_errorname == "SQLITE_BUSY":
+            return False
+        raise
+    finally:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        conn.execute(f"PRAGMA busy_timeout = {usual_wait}")
+
+
+def database_check(pending: str = "ERROR") -> Check:
+    """The database takes a write and every migration is applied; `pending` is the status for migrations not applied
+    yet. A database busy with another write is a WARN. The doctor never applies migrations itself."""
+    try:
+        busy = not _try_a_write(db.connect())
         waiting = db.pending()
         total = len(db.migration_files())
     except (sqlite3.Error, OSError) as e:
@@ -102,8 +120,11 @@ def database_check() -> Check:
     except ValueError as e:  # a badly named migration file
         return Check("database", "ERROR", str(e), "Rename it as glow/migrations/README.md says")
     if waiting:
-        return Check("database", "ERROR", f"{len(waiting)} migration(s) not applied: {', '.join(waiting)}",
+        return Check("database", pending, f"{len(waiting)} migration(s) not applied: {', '.join(waiting)}",
                      "Run: docker compose run --rm glow python -m glow.db migrate (the API also does it when it starts)")
+    if busy:
+        return Check("database", "WARN", f"{db.path()}: busy, another connection is writing; "
+                     f"{total} migration(s) applied", "Nothing to do if it passes a moment later")
     return Check("database", "OK", f"{db.path()}, writable, {total} migration(s) applied")
 
 
@@ -112,7 +133,7 @@ def as_dict(checks: list[Check]) -> dict:
 
 
 def main() -> None:
-    checks = run_checks()
+    checks = run_checks(strict=True)
     width = max(len(c.name) for c in checks)
     for c in checks:
         print(f"{c.status:<5}  {c.name:<{width}}  {c.detail}")

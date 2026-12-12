@@ -7,6 +7,7 @@ import os
 import re
 import sqlite3
 import threading
+import time
 from contextlib import closing
 
 import pytest
@@ -281,3 +282,41 @@ def test_doctor_reports_a_read_only_database_file():
     check = doctor.database_check()
     assert check.status == "ERROR"
     assert "attempt to write a readonly database" in check.detail
+
+
+def test_doctor_does_not_wait_for_a_busy_database():
+    """Someone else's write that lasts: the check answers at once with a WARN, from a new thread's new connection too."""
+    db.migrate()
+    with closing(sqlite3.connect(db.path(), isolation_level=None)) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        writer.execute("CREATE TABLE long_write (x)")
+        result = {}
+
+        def check():
+            start = time.monotonic()
+            result["check"] = doctor.database_check()
+            result["seconds"] = time.monotonic() - start
+            db.close()
+
+        thread = threading.Thread(target=check)
+        thread.start()
+        thread.join()
+        writer.execute("ROLLBACK")
+    assert result["seconds"] < 1
+    assert result["check"].status == "WARN" and "busy" in result["check"].detail
+    assert doctor.database_check().status == "OK"
+    assert db.connect().execute("PRAGMA busy_timeout").fetchone() == {"timeout": 5000}  # restored after the check
+
+
+def test_pending_migrations_are_an_error_on_the_command_line_and_a_warn_for_health(tmp_path, monkeypatch, capsys):
+    folder = write_migrations(tmp_path / "migrations", {"001_a.sql": "CREATE TABLE a (x);"})
+    monkeypatch.setattr(db, "MIGRATIONS", folder)
+    health = {c.name: c for c in doctor.run_checks()}  # what /health returns
+    assert health["database"].status == "WARN" and "001_a.sql" in health["database"].detail
+
+    monkeypatch.setattr("sys.argv", ["glow.doctor"])
+    with pytest.raises(SystemExit) as exit_code:
+        doctor.main()
+    assert exit_code.value.code == 1
+    assert "ERROR  database" in capsys.readouterr().out
+    assert db.pending() == ["001_a.sql"]
