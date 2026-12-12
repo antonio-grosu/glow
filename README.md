@@ -56,10 +56,11 @@ You only install Docker.
    ```
    The tests that measure the voice need the clean voice of the test footage once:
    `docker compose run --rm glow python scripts/sent_ground_truth.py`.
-9. **POW + the whole edit, automatic:** one command from the raw fan clip to the checked final clip:
+9. **POW, HOOK + the whole edit, automatic:** one command from the raw fan clip to the checked final clip:
    ```bash
-   docker compose run --rm glow python -m glow.run footage/fans/fan_01.mp4   # SYNC -> SENT -> POW -> render -> checks
+   docker compose run --rm glow python -m glow.run footage/fans/fan_01.mp4   # SYNC -> SENT -> POW -> HOOK -> render -> checks
    docker compose run --rm glow python -m glow.agents.pow footage/fans/fan_01.mp4   # only the cuts (no render)
+   docker compose run --rm glow python -m glow.agents.hook footage/fans/fan_01.mp4  # only the hook + caption (no render)
    docker compose run --rm glow python -m glow.look footage/fans/fan_01.mp4         # is the fan's picture usable?
    docker compose run --rm glow python -m glow.music footage/official/stage_cam.mp4 # beats and drops
    ```

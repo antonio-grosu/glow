@@ -32,3 +32,25 @@ def demo_render(tmp_path_factory):
     out = tmp_path_factory.mktemp("demo") / "final.mp4"
     report = render(edl, out)
     return edl, out, report
+
+
+FANS = [f"fan_0{i}" for i in range(1, 7)]
+
+
+@pytest.fixture(scope="session")
+def pow_runs(tmp_path_factory):
+    """SYNC + SENT + POW once per test phone (shared by test_pow and test_hook): {fan: (sync, sent, pow result)}."""
+    if not HAVE_FOOTAGE:
+        pytest.skip("no test footage")
+    from glow.agents import pow as POW
+    from glow.agents import sent as SENT
+    from glow.agents import sync as SYNC
+
+    out = {}
+    for fan in FANS:
+        d = tmp_path_factory.mktemp(fan)
+        clip = ROOT / "footage" / "fans" / f"{fan}.mp4"
+        sync = SYNC.run(clip, run_dir=d, plot=False)
+        sent = SENT.run(clip, sync=sync, run_dir=d, plot=False)
+        out[fan] = (sync, sent, POW.run(clip, sync=sync, sent=sent, run_dir=d, plot=False))
+    return out

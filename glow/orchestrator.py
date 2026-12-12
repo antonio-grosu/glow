@@ -1,7 +1,7 @@
 """GLOW orchestrator: runs the child agents on one fan clip, then validates, renders and checks the edit.
 
-Today the edit is made by rules only: SYNC -> SENT -> POW -> EDL. Milestone 6 adds the LLM planning step here
-(it will start from POW's EDL and the agents' JSON, and the validator keeps it inside the rules).
+Today the edit is made by rules only: SYNC -> SENT -> POW -> HOOK -> EDL. Milestone 6 adds the LLM planning step here
+(it will start from HOOK's EDL and the agents' JSON, and the validator keeps it inside the rules).
 """
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from glow import edl as E
+from glow.agents import hook as HOOK
 from glow.agents import pow as POW
 from glow.agents import sent as SENT
 from glow.agents import sync as SYNC
@@ -49,7 +50,11 @@ def run(fan_clip: str | Path, run_dir: str | Path | None = None, render: bool = 
     report["lines"].append(POW.summary(pow_))
     log(report["lines"][-1])
 
-    edl = pow_["_edl"]
+    hook = step("hook", lambda: HOOK.run(clip, sync=sync, sent=sent, pow_res=pow_, run_dir=run_dir))
+    report["lines"].append(HOOK.summary(hook))
+    log(report["lines"][-1])
+
+    edl = hook["_edl"]
     edl_path = run_dir / "edit.edl.json"
     edl["metrics"] = E.compute_metrics(E.parse(edl))
     edl_path.write_text(json.dumps(edl, indent=2, ensure_ascii=False) + "\n")
