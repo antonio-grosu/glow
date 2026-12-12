@@ -8,6 +8,8 @@ backend fits together, rules of the repo. Trying a model in SENT: [docs/sent-yam
 
 ## Backend: start here (Linux and Mac)
 
+Deploying or updating the server, and checking it with `scripts/smoke_test.sh`: [`docs/deploy.md`](docs/deploy.md).
+
 Everything Python runs inside Docker, so every laptop and the server use exactly the same Python, ffmpeg and fonts.
 You only install Docker.
 
