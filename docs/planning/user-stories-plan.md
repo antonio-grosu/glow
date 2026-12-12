@@ -1727,6 +1727,19 @@ chorus, so that the festival's and the artist's accounts get a post that shows t
 
   - `Event = {"id","festival","stage","night","starts_at","ends_at","sets": [...],"reference": Reference | null}`
   - `Reference = {"id","kind","duration_s","recording_started_at","status","error","processing_s","covers": {"from","to"}}`
+  - **Additions made while building it (additive only, PR #37):**
+    - `Event` also has `"simulated": bool` (`true` for the development seed), and so has the `event` of the upload answer (`POST /api/runs`).
+    - More errors:
+      - `400 bad_recording_started_at` (not ISO 8601 with a time zone, or outside 2020 to 5 years from now; event times outside that range are `400 bad_event`);
+      - `400 empty_upload` (a reference of 0 bytes);
+      - `400 invalid_request` (an event body that is not `Content-Type: application/json`);
+      - `413 too_large` (an event body over 1 MB, which still fits a set list of 500 songs).
+    - `festival` is optional on `GET /api/staff/events`: without it, every event is listed, in `starts_at` order.
+    - `PATCH` takes only the fields that change; `sets` is replaced only when it is sent.
+    - Ids look like `ev_3f9a1c2b` and `ref_8f3k2a9c`; the development seed's event keeps its own id.
+    - The table is `event_references`, not `references` (an SQL keyword). `event_sets` has a `position` column and both `events` and `event_sets` have an `extra` JSON column for what only the development seed has.
+    - `recording_started_at` left out at upload: the reference starts when the event does, and moves with a `PATCH` of the event.
+    - The event's `reference` is its newest upload. Fans keep using the newest `ready` one until a replacement is `ready` itself.
 - **Ingest job:** runs on the shared worker, ahead of fan jobs for the same event:
   1. probe the file and check it has sound;
   2. extract the 48 kHz audio;

@@ -295,13 +295,18 @@ upload clips of an event only once its reference is `ready`.
 
 - Uploads go to `runs/references/<event>/<reference>/`, at most 10 GB, streamed to disk. GLOW then processes the file
   once on its own thread: sound check, a normalised copy when the sound starts over 0.15 s after the picture, sha256 and
-  SYNC's fingerprint (cached in `runs/cache/ref/`). A new upload replaces the reference; the old file stays.
+  SYNC's fingerprint (cached in `runs/cache/ref/`). A new upload replaces the reference once it is `ready`: while it
+  uploads or is processed, and if it fails, fans keep the old one. The old file stays.
+- No `recording_started_at` at upload: the recording starts when the event does, and moves with a change of the event.
 - `GLOW_REF_WARM=audio48k,music` also fills those parts of the reference cache for the whole recording at upload.
   Off by default: it costs disk (measured on a 1-hour reference in BE-17's PR) and fan clips fill it anyway.
 - **Development seed:** unless `GLOW_ENV=production`, an empty database gets the SIMULATED test event of
   `footage/metadata.json` (Beach, Please! 2026, night 4, labelled "simulated"), with `footage/official/stage_cam.mp4` as
-  its reference as soon as that file is there (processed at startup). Set `GLOW_ENV=production` on a server whose
-  events are real.
+  its reference as soon as that file is there (processed at startup). Its recording starts at 00:40:59 on 10 July
+  (local time), so the web app's example clips (00:41 to 00:44) fall inside it.
+- **On the server:** put `GLOW_ENV=production` in the server's git-ignored env file, next to `GLOW_HTTPS=1` and the
+  `GLOW_SMTP_*` variables. Neither `docker-compose.yml` nor the `Dockerfile` sets it, and without it a server started
+  on an empty database shows fans the simulated test event.
 
 ### Good to know
 
