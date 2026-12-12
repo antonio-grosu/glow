@@ -137,6 +137,7 @@ glow/
   groups_api.py     # /api/groups: create, list, detail, invite preview, join, leave (BE-10)
   group_clips.py    # crew videos, no HTTP: add (20 max, no duplicate, BEGIN IMMEDIATE), SYNC job on the worker, overlaps
   group_clips_api.py  # /api/groups/{id}/clips: upload, video, poster, delete; /timeline (BE-11)
+  crew_runs.py      # crew edits, no HTTP (route: POST /api/groups/{id}/runs above): clips of kind crew, CREW job (BE-13)
   echo_api.py       # GET /api/staff/insights/edits (staff only): ECHO's median views and shares per kind of edit
   posts.py          # TikTok link checks, no database: first URL, TikTok's hosts only, short links (3 redirects, 5 s), oEmbed, the video's page (checked)
   posts_api.py      # /api/clips/{id}/posts: link (201 Post) and unlink a TikTok post; posts in the clip responses (BE-06)
