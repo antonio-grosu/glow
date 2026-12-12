@@ -91,7 +91,7 @@ function StudioRun({ clipId, startInResult, onResult, onCore, beforeSrc, clipNam
       {stage === 'dive' && <div className="warp-flash" key={run} />}
       {stage === 'core' && <CoreStudio key={run} clipId={clipId} beforeSrc={beforeSrc} glowRun={glowRun} script={script} onDone={toResult} onRetry={rerun} />}
       {stage === 'result' && glowRun.afterSrc && (
-        <Result clipId={clipId} beforeSrc={beforeSrc} afterSrc={glowRun.afterSrc} downloadSrc={glowRun.downloadSrc} results={script.results} isChoir={isChoir} simulated={glowRun.mode === 'simulated'} onRerun={rerun} />
+        <Result clipId={clipId} beforeSrc={beforeSrc} afterSrc={glowRun.afterSrc} downloadSrc={glowRun.downloadSrc} postClipId={glowRun.mode === 'live' && glowRun.finished ? glowRun.runId : null} results={script.results} isChoir={isChoir} simulated={glowRun.mode === 'simulated'} onRerun={rerun} />
       )}
     </>
   );

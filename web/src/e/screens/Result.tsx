@@ -5,15 +5,15 @@ import { MOMENT, type RunScript } from '../../shared/pipeline';
 import { analyserFor, levels } from '../../shared/audio';
 import { count, fmtT, fmtViews } from '../../shared/format';
 import { go } from '../../shared/router';
+import { PostLink } from './PostLink';
 
 const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
 
 /** Before / after with the festival planet behind (concept E). */
-export function Result({ clipId, beforeSrc, afterSrc, downloadSrc, results, isChoir, simulated, onRerun }: { clipId: string; beforeSrc: string; afterSrc: string; downloadSrc: string | null; results: RunScript['results']; isChoir: boolean; simulated: boolean; onRerun: () => void }) {
+export function Result({ clipId, beforeSrc, afterSrc, downloadSrc, postClipId, results, isChoir, simulated, onRerun }: { clipId: string; beforeSrc: string; afterSrc: string; downloadSrc: string | null; postClipId: string | null; results: RunScript['results']; isChoir: boolean; simulated: boolean; onRerun: () => void }) {
   const uni = useUniverse();
   const a = useRef<HTMLVideoElement>(null); const b = useRef<HTMLVideoElement>(null);
   const [sound, setSound] = useState<'after' | 'before'>('after');
-  const [posted, setPosted] = useState(false);
   const clip = CLIPS.find((c) => c.id === clipId);
   const views = clip?.views ?? 31200; const raw = isChoir ? 24600 : clip?.rawViewsEstimate ?? 9800;
   useEffect(() => {
@@ -56,7 +56,7 @@ export function Result({ clipId, beforeSrc, afterSrc, downloadSrc, results, isCh
           </div>
           <p>{isChoir ? 'Pentru contul festivalului și al artistului: același refren din 214 unghiuri.' : `Brut: cam ${fmtViews(raw)}. Cu hook pe țipăt și tăieturi pe beat: ${(views / raw).toFixed(1).replace('.', ',')}× mai mult.`}</p>
         </Hud>
-        <button className={`btn wide ${posted ? 'done' : ''}`} onClick={() => setPosted(true)}>{posted ? '✓ Postat pe Instagram' : 'Postează pe Instagram'}</button>
+        {postClipId && <PostLink clipId={postClipId} />}
         <div className="trio">
           <button className="btn-o" onClick={restart}>↻ Din nou</button>
           {downloadSrc ? <a className="btn-o" href={downloadSrc} download>Salvează</a> : <button className="btn-o">Salvează</button>}
