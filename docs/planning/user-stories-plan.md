@@ -1266,7 +1266,7 @@ chorus, so that the festival's and the artist's accounts get a post that shows t
 - **Start from:** `glow/api.py` (`Run`, `runs`, `process`, `find_run`, `run_events`, `run_file`), `glow/clips.py` (new), `glow/migrations/002_clips.sql`, `tests/test_api.py`
 - **Migration `002_clips.sql`:** `clips` with these columns, and an index on `(user_id, created_at DESC)`:
   - identity: `id` (the run id), `user_id`, `kind` (default `'solo'`), `original_name`, `run_dir`;
-  - context from BE-03: `festival`, `event_id`, `recorded_at`, `recorded_at_source`;
+  - context from BE-03: `festival`, `event_id`, `recorded_at`, `recorded_at_source`, and `context` JSON (the upload's answer without the id, so a restarted run and BE-05's `event` need no new lookup);
   - state: `status` (`queued` / `processing` / `finished` / `failed`), `ok`, `error`, `problems` JSON, `failed_checks` JSON, `events` JSON;
   - results: `duration_s`, `sync` JSON, `hook_caption`, `edit_features` JSON (filled by BE-14);
   - times: `created_at`, `started_at`, `finished_at`.
