@@ -31,3 +31,6 @@ models/**/*.tflite
 
 # Footage archives shared between teammates (docs/onboarding.md)
 *.tgz
+
+# TikTok test clips + manifest (real people, internal tests only)
+footage/tiktok/
