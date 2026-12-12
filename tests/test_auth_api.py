@@ -577,3 +577,36 @@ def test_old_attempts_are_deleted_at_startup_and_on_sign_up(db):
         signup(c)
         assert [r["email"] for r in rows("login_attempts")] == ["a@b.ro", "a@b.ro"]
         assert [r["at"] for r in rows("signup_taken")] == [recent, recent]
+
+
+# --- review of BE-21: a password change during a login, addresses a mailer reads differently --------------------
+
+def test_a_password_change_between_the_check_and_the_session_leaves_no_session(client, monkeypatch):
+    """The login has checked the old password; before it writes its session, staff (or a reset) set a new one and sign
+    every session out. The login must not then add a session made with the old password."""
+    signup(client)
+    client.cookies.clear()
+    real_verify = auth.verify_password
+
+    def verify_then_password_changes(password, stored):
+        ok = real_verify(password, stored)
+        if ok:
+            users.set_password(EMAIL, OTHER_PASSWORD)   # runs exactly between the check and the session insert
+        return ok
+
+    monkeypatch.setattr(auth, "verify_password", verify_then_password_changes)
+    r = login(client)
+    assert r.status_code == 401
+    assert r.json() == {"detail": "wrong email or password", "code": "bad_credentials"}
+    assert "set-cookie" not in r.headers and rows("sessions") == []
+    assert failures(EMAIL) == 0                         # the password change also ended the email's lockout count
+    monkeypatch.setattr(auth, "verify_password", real_verify)
+    assert login(client).status_code == 401             # the old password is gone
+    assert login(client, password=OTHER_PASSWORD).status_code == 200
+
+
+@pytest.mark.parametrize("email", ["x<victim@corp.ro>", "Ana <victim@corp.ro>", '"victim"@corp.ro', "a,b@corp.ro"])
+def test_sign_up_refuses_addresses_a_mailer_reads_differently(client, email):
+    r = signup(client, email=email)
+    assert (r.status_code, r.json()["code"]) == (400, "invalid_email")
+    assert rows("users") == []

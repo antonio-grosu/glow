@@ -121,16 +121,25 @@ def _too_many_attempts(wait: int) -> ApiError:
 
 # --- sessions ------------------------------------------------------------------------------------------------------
 
-def _start_session(response: Response, user_id: str) -> None:
-    """Sign this browser in: a new session row (only the token's hash) and the cookie holding the token."""
+def _start_session(response: Response, user_id: str, *, password_hash: str | None = None) -> bool:
+    """Sign this browser in: a new session row (only the token's hash) and the cookie holding the token.
+
+    After a password check, pass the hash that was checked: the row is then written only if the account still has that
+    password, in the same statement. A password changed in between (set-password, a reset), which signs every session
+    out, then leaves no session made with the old password. Returns False, with no cookie, when it had changed."""
     now = auth.utc_now()
     token, token_hash = auth.new_session_token()
     conn = db.connect()
     conn.execute("DELETE FROM sessions WHERE user_id = ? AND expires_at <= ?", (user_id, auth.iso(now)))
-    conn.execute("INSERT INTO sessions (token_hash, user_id, created_at, expires_at, last_seen_at)"
-                 " VALUES (?, ?, ?, ?, ?)",
-                 (token_hash, user_id, auth.iso(now), auth.iso(auth.session_expires_at(now)), auth.iso(now)))
+    created = conn.execute(
+        "INSERT INTO sessions (token_hash, user_id, created_at, expires_at, last_seen_at)"
+        " SELECT ?, id, ?, ?, ? FROM users WHERE id = ? AND password_hash = coalesce(?, password_hash)",
+        (token_hash, auth.iso(now), auth.iso(auth.session_expires_at(now)), auth.iso(now), user_id, password_hash),
+    ).rowcount
+    if not created:
+        return False
     response.set_cookie(**auth.session_cookie(token))
+    return True
 
 
 def current_user(request: Request) -> dict:
@@ -190,7 +199,7 @@ def signup(request: Request, response: Response, body: dict = Depends(json_objec
         db.connect().execute("INSERT INTO signup_taken (ip, at) VALUES (?, ?)", (ip, auth.iso(now)))
         logger.info("signup refused: %s already has an account (from %s)", error, ip)
         raise ApiError(409, "email_taken", "there is already an account with this email") from None
-    _start_session(response, user["id"])
+    _start_session(response, user["id"])   # a new account: no password was checked, so there is none to compare
     logger.info("signup %s %s (%s)", user["id"], auth.mask_email(user["email"]), user["role"])
     return {"user": auth.public_user(user)}
 
@@ -229,8 +238,11 @@ def login(request: Request, response: Response, body: dict = Depends(json_object
         logger.info("login failed for %s from %s", who, ip)
         raise _bad_credentials()
 
+    if not _start_session(response, user["id"], password_hash=user["password_hash"]):
+        logger.info("login failed for %s from %s: the password changed during the check", who, ip)
+        raise _bad_credentials()   # as for a wrong password; this attempt stays counted
     db.connect().execute("DELETE FROM login_attempts WHERE email = ?", (email,))   # this email starts again; the IP's
-    _start_session(response, user["id"])                                           # other attempts still count
+                                                                                   # other attempts still count
     logger.info("login %s %s from %s", user["id"], who, ip)
     return {"user": auth.public_user(user)}
 
