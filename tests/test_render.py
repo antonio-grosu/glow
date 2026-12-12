@@ -1,0 +1,94 @@
+"""The renderer, checked by glow.verify against the source files; and the checks themselves, proven to catch errors."""
+import copy
+
+import pytest
+
+from glow import edl as E
+from glow.media import decode_frames
+from glow.render import InvalidEDL, render
+from glow.verify import verify
+from tests.conftest import needs_footage
+
+
+def failed(report: dict) -> list[str]:
+    return [f"{c['name']}: {c['detail']}" for c in report["checks"] if not c["ok"]]
+
+
+@needs_footage
+def test_demo_render_passes_every_check(demo_render):
+    edl, video, report = demo_render
+    assert report["metrics"]["duration_s"] == 17.4
+    result = verify(edl, video)
+    assert failed(result) == []
+    assert (video.parent / "contact_sheet.jpg").exists()
+    assert (video.parent / "render.json").exists()
+
+
+@needs_footage
+def test_layouts_slow_motion_and_gain(tmp_path):
+    """fill + letterbox + slow motion + a -6 dB segment (e.g. nearby chatter turned down) in one small edit."""
+    fan = {"path": "footage/fans/fan_01.mp4", "kind": "fan", "master_offset_s": 1.0}
+    drone = {"path": "footage/official/drone.mp4", "kind": "official", "master_offset_s": 0.0}
+    edl = {
+        "version": 1,
+        "sources": {"fan:fan_01.mp4": fan, "official:drone.mp4": drone},
+        "audio": {"source": "fan:fan_01.mp4"},
+        "segments": [
+            {"source": "fan:fan_01.mp4", "in_s": 2.0, "out_s": 3.5, "reason": "fan, full screen"},
+            {"source": "official:drone.mp4", "in_s": 4.0, "out_s": 5.0, "layout": "letterbox", "reason": "drone, POV letterbox"},
+            {"source": "fan:fan_01.mp4", "in_s": 10.0, "out_s": 11.0, "speed": 0.5, "reason": "slow motion at the drop",
+             "audio": {"gain_db": -6}},
+        ],
+        "overlays": [{"type": "text", "text": "Test: lower caption, ăâîșț", "start_s": 0, "end_s": 1.5, "position": "lower"}],
+    }
+    assert E.validate(edl) == []
+    out = tmp_path / "final.mp4"
+    report = render(edl, out)
+    assert report["metrics"] == {"duration_s": 4.5, "fan_pov_ratio": 0.778, "fan_s": 3.5, "official_s": 1.0, "cuts": 2}
+    result = verify(edl, out)
+    assert failed(result) == []
+    # the -6 dB segment really is 6 dB quieter than the others, relative to the source
+    levels = {r["segment"]: r["level_db"] for r in result["sound"]}
+    assert abs((levels[1] - levels[3]) - 6.0) <= 1.0
+    # letterbox: black bands above and below the 16:9 drone picture, picture in the middle
+    frame = decode_frames(out, "scale=108:192", 108, 192, start=2.0, dur=1 / 30)[0]
+    assert frame[:30].mean() < 3 and frame[-30:].mean() < 3 and frame[80:110].mean() > 10
+
+
+def test_render_refuses_an_invalid_edl(demo_edl, tmp_path):
+    demo_edl["audio"]["source"] = "official:drone.mp4"
+    with pytest.raises(InvalidEDL) as e:
+        render(demo_edl, tmp_path / "x.mp4")
+    assert any("soundtrack must be the fan" in p for p in e.value.problems)
+    assert not (tmp_path / "x.mp4").exists()
+
+
+# ---------------------------------------------------------------- the checks must catch real mistakes
+@needs_footage
+def test_verify_catches_a_cut_one_frame_off(demo_render):
+    edl, video, _ = demo_render
+    wrong = copy.deepcopy(edl)
+    s = wrong["segments"][3]  # pretend the EDL asked for one frame later than what was rendered
+    s["in_s"] = round(s["in_s"] + 1 / 30, 4)
+    s["out_s"] = round(s["out_s"] + 1 / 30, 4)
+    result = verify(wrong, video)
+    # the picture is one frame early, and so is the fan sound under it (33 ms): both must be flagged
+    assert sorted(c["name"] for c in result["checks"] if not c["ok"]) == ["picture in place", "sound in place"]
+    rows = [r for r in result["picture"] if r["segment"] == 4]
+    assert rows and all(r["best_offset"] == -1 and not r["ok"] for r in rows)
+    assert all(r["ok"] for r in result["picture"] if r["segment"] != 4)
+    lag = next(r["lag_ms"] for r in result["sound"] if r["segment"] == 4)
+    assert abs(abs(lag) - 1000 / 30) < 1
+
+
+@needs_footage
+def test_verify_catches_sound_50ms_off(demo_render):
+    edl, video, _ = demo_render
+    wrong = copy.deepcopy(edl)
+    wrong["sources"]["fan:fan_01.mp4"]["master_offset_s"] += 0.05  # a SYNC error of 50 ms
+    result = verify(wrong, video)
+    sound = next(c for c in result["checks"] if c["name"] == "sound in place")
+    assert not sound["ok"]
+    lags = {r["segment"]: r["lag_ms"] for r in result["sound"]}
+    official = [i + 1 for i, s in enumerate(edl["segments"]) if s["source"].startswith("official")]
+    assert all(abs(abs(lags[i]) - 50) < 1 for i in official)

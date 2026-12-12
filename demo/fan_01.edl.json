@@ -1,0 +1,173 @@
+{
+  "version": 1,
+  "output": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "max_duration_s": 30
+  },
+  "sources": {
+    "fan:fan_01.mp4": {
+      "path": "footage/fans/fan_01.mp4",
+      "kind": "fan",
+      "master_offset_s": 1.0
+    },
+    "official:stage_cam.mp4": {
+      "path": "footage/official/stage_cam.mp4",
+      "kind": "official",
+      "master_offset_s": 0.0
+    },
+    "official:drone.mp4": {
+      "path": "footage/official/drone.mp4",
+      "kind": "official",
+      "master_offset_s": 0.0
+    },
+    "official:behind.mp4": {
+      "path": "footage/official/behind.mp4",
+      "kind": "official",
+      "master_offset_s": 0.0
+    }
+  },
+  "audio": {
+    "source": "fan:fan_01.mp4",
+    "loudness_lufs": -15
+  },
+  "segments": [
+    {
+      "source": "fan:fan_01.mp4",
+      "in_s": 19.4,
+      "out_s": 21.0,
+      "speed": 1.0,
+      "layout": "fill",
+      "reason": "HOOK: strongest scream peak, second drop",
+      "audio": {
+        "gain_db": 0.0
+      }
+    },
+    {
+      "source": "fan:fan_01.mp4",
+      "in_s": 7.2,
+      "out_s": 9.0,
+      "speed": 1.0,
+      "layout": "fill",
+      "reason": "build-up, the riser",
+      "audio": {
+        "gain_db": 0.0
+      }
+    },
+    {
+      "source": "official:drone.mp4",
+      "in_s": 10.0,
+      "out_s": 10.8,
+      "speed": 1.0,
+      "layout": "fill",
+      "reason": "scale shot at the drop",
+      "audio": {
+        "gain_db": 0.0
+      }
+    },
+    {
+      "source": "fan:fan_01.mp4",
+      "in_s": 9.8,
+      "out_s": 12.2,
+      "speed": 1.0,
+      "layout": "fill",
+      "reason": "fan reaction, crowd jumping",
+      "audio": {
+        "gain_db": 0.0
+      }
+    },
+    {
+      "source": "official:behind.mp4",
+      "in_s": 13.2,
+      "out_s": 14.0,
+      "speed": 1.0,
+      "layout": "fill",
+      "reason": "artist POV: the sea of phones",
+      "audio": {
+        "gain_db": 0.0
+      }
+    },
+    {
+      "source": "fan:fan_01.mp4",
+      "in_s": 13.0,
+      "out_s": 14.2,
+      "speed": 1.0,
+      "layout": "fill",
+      "reason": "fan sings the chorus",
+      "audio": {
+        "gain_db": 0.0
+      }
+    },
+    {
+      "source": "official:stage_cam.mp4",
+      "in_s": 15.2,
+      "out_s": 16.1,
+      "speed": 1.0,
+      "layout": "fill",
+      "reason": "fan footage blocked -> stage cam",
+      "audio": {
+        "gain_db": 0.0
+      }
+    },
+    {
+      "source": "fan:fan_01.mp4",
+      "in_s": 15.1,
+      "out_s": 18.6,
+      "speed": 1.0,
+      "layout": "fill",
+      "reason": "chorus with the whole crowd",
+      "audio": {
+        "gain_db": 0.0
+      }
+    },
+    {
+      "source": "fan:fan_01.mp4",
+      "in_s": 18.6,
+      "out_s": 19.4,
+      "speed": 1.0,
+      "layout": "fill",
+      "reason": "break: lights out",
+      "audio": {
+        "gain_db": 0.0
+      }
+    },
+    {
+      "source": "official:drone.mp4",
+      "in_s": 20.4,
+      "out_s": 21.2,
+      "speed": 1.0,
+      "layout": "fill",
+      "reason": "scale shot at the second drop",
+      "audio": {
+        "gain_db": 0.0
+      }
+    },
+    {
+      "source": "fan:fan_01.mp4",
+      "in_s": 20.2,
+      "out_s": 23.0,
+      "speed": 1.0,
+      "layout": "fill",
+      "reason": "lands on the fan",
+      "audio": {
+        "gain_db": 0.0
+      }
+    }
+  ],
+  "overlays": [
+    {
+      "type": "text",
+      "text": "POV: drop-ul la Yeat și tot Costineștiul sare",
+      "start_s": 0,
+      "end_s": 1.9,
+      "position": "top"
+    },
+    {
+      "type": "logo",
+      "festival": "beachplease",
+      "start_s": 0,
+      "end_s": 17.4
+    }
+  ]
+}

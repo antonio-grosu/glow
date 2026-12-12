@@ -1,0 +1,235 @@
+"""Check a rendered clip against its EDL: python -m glow.verify <edl.json> <final.mp4>
+
+Not "does it look fine" but "is every frame and every sample where the EDL says":
+  file      resolution, fps, exact frame count, sound as long as the picture
+  picture   3 frames per segment are compared (SSIM) with the source frames around where they should come from,
+            decoded from the very start of the source (no seeking, so it does not share the renderer's mechanics);
+            the best match must be exactly the expected source frame (catches a cut that is off by one frame)
+  sound     every segment's sound is cross-correlated with the fan recording: offset must be <= 1 ms,
+            and its level must follow the EDL gain (relative to the other segments)
+  clicks    no sample jump at a cut bigger than the music around it
+  loudness  integrated loudness within 1 LU of the target
+  clipping  true peak of the decoded clip <= -0.5 dBTP (the master itself is limited to ~-2 dBTP before AAC)
+Writes verify.json and contact_sheet.jpg next to the clip. Exit code 1 if anything fails.
+"""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+from scipy.ndimage import binary_dilation, uniform_filter
+from scipy.signal import correlate
+
+from glow import edl as E
+from glow import fonts
+from glow.media import decode_audio, decode_frames, pick_frames, probe, run, show_path
+from glow.overlays import overlay_path
+from glow.render import AUDIO_SR, _fit
+
+TW, TH = 180, 320            # size at which frames are compared (small enough to ignore grain and codec noise)
+SEARCH = 5                   # source frames searched on each side of the expected one
+MIN_SSIM = 0.85
+TIE = 0.002                  # SSIM difference treated as a tie (static shots)
+MAX_AUDIO_LAG_MS = 1.0
+GAIN_TOLERANCE_DB = 1.5     # the limiter may shave a little off the loudest moments
+LOUDNESS_TOLERANCE = 1.0
+MAX_DECODED_TP_DB = -0.5    # after AAC: no clipping on any player, with a margin
+
+
+def _ssim(a: np.ndarray, b: np.ndarray, mask: np.ndarray) -> float:
+    a, b = a.astype(np.float64), b.astype(np.float64)
+    c1, c2 = (0.01 * 255) ** 2, (0.03 * 255) ** 2
+    ma, mb = uniform_filter(a, 7), uniform_filter(b, 7)
+    saa = uniform_filter(a * a, 7) - ma * ma
+    sbb = uniform_filter(b * b, 7) - mb * mb
+    sab = uniform_filter(a * b, 7) - ma * mb
+    m = ((2 * ma * mb + c1) * (2 * sab + c2)) / ((ma * ma + mb * mb + c1) * (saa + sbb + c2))
+    return float(m[~mask].mean())
+
+
+def _overlay_masks(edl: E.EDL, folder: Path) -> list[tuple[float, float, np.ndarray]]:
+    """(start, end, mask) for every overlay PNG written by the renderer: pixels we must not compare."""
+    out = []
+    for i, o in enumerate(edl.overlays, 1):
+        p = overlay_path(folder, i, o.type)
+        alpha = np.asarray(Image.open(p).getchannel("A").resize((TW, TH), Image.BILINEAR)) > 6
+        out.append((o.start_s, o.end_s, binary_dilation(alpha, iterations=3)))
+    return out
+
+
+def _check(name: str, ok: bool, detail: str) -> dict:
+    return {"name": name, "ok": bool(ok), "detail": detail}
+
+
+def _loudness(path: Path) -> tuple[float, float]:
+    log = run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"])
+    summary = log[log.rfind("Summary:"):]
+    i = float(re.search(r"I:\s+(-?[\d.]+) LUFS", summary).group(1))
+    tp = float(re.search(r"Peak:\s+(-?[\d.]+|-inf) dBFS", summary).group(1))
+    return i, tp
+
+
+def _contact_sheet(edl: E.EDL, out_frames_rgb: list[tuple[str, Image.Image]], path: Path) -> None:
+    cols, tw, th, pad = 6, 216, 384, 8
+    rows = (len(out_frames_rgb) + cols - 1) // cols
+    sheet = Image.new("RGB", (cols * (tw + pad) + pad, rows * (th + 34 + pad) + pad), (16, 16, 20))
+    d = ImageDraw.Draw(sheet)
+    font = ImageFont.truetype(str(fonts.semibold()), 15)
+    for k, (label, im) in enumerate(out_frames_rgb):
+        x, y = pad + (k % cols) * (tw + pad), pad + (k // cols) * (th + 34 + pad)
+        sheet.paste(im.resize((tw, th)), (x, y))
+        d.text((x + 2, y + th + 6), label, font=font, fill=(230, 230, 230))
+    sheet.save(path, quality=88)
+
+
+def verify(data: dict | E.EDL, video: str | Path, root: Path = E.ROOT) -> dict:
+    edl = E.parse(data)
+    video = Path(video)
+    fps, w, h = edl.output.fps, edl.output.width, edl.output.height
+    starts = E.segment_starts(edl)
+    frames = [E.segment_frames(s, fps) for s in edl.segments]
+    total = sum(frames)
+    checks: list[dict] = []
+
+    # ---------------------------------------------------------------- file
+    info = probe(str(video))
+    v, a = info["video"], info["audio"]
+    checks.append(_check("resolution", v and (v["width"], v["height"]) == (w, h), f"{v and v['width']}x{v and v['height']} (expected {w}x{h})"))
+    checks.append(_check("fps", v and abs(v["fps"] - fps) < 1e-3, f"{v and v['fps']} (expected {fps})"))
+    out = decode_frames(video, f"scale={TW}:{TH}", TW, TH)
+    checks.append(_check("frame count", len(out) == total, f"{len(out)} frames (expected {total} = {total / fps:.3f} s)"))
+    checks.append(_check("sound track", a is not None, "present" if a else "missing"))
+    if a:
+        diff = abs(a["duration"] - len(out) / fps)
+        checks.append(_check("sound length", diff <= 0.04, f"{a['duration']:.3f} s vs picture {len(out) / fps:.3f} s (diff {diff * 1000:.0f} ms)"))
+
+    # ---------------------------------------------------------------- picture
+    # which source frames each sampled output frame should show (+- SEARCH around it, to find the best match)
+    masks = _overlay_masks(edl, video.parent)
+    samples = []  # (segment index, output frame, expected source frame)
+    wanted: dict[tuple[str, str], set[int]] = {}
+    for i, s in enumerate(edl.segments):
+        src_fps = probe(str(E.resolve(edl.sources[s.source].path, root)))["video"]["fps"]
+        for k in sorted({2, frames[i] // 2, frames[i] - 3}):
+            n = starts[i] + k
+            if not 0 <= k < frames[i] or n >= len(out):
+                continue
+            expected = round(s.in_s * src_fps) + int(np.floor(k * s.speed * src_fps / fps + 1e-6))
+            samples.append((i, n, expected))
+            wanted.setdefault((s.source, s.layout), set()).update(range(max(0, expected - SEARCH), expected + SEARCH + 1))
+    truth = {key: pick_frames(E.resolve(edl.sources[key[0]].path, root), f"{_fit(key[1], w, h)},scale={TW}:{TH}", TW, TH, idx)
+             for key, idx in wanted.items()}
+
+    picture_rows = []
+    for i, n, expected in samples:
+        s = edl.segments[i]
+        t = n / fps
+        mask = np.zeros((TH, TW), bool)
+        for a0, a1, m in masks:
+            if a0 <= t < a1:
+                mask |= m
+        frames_src = truth[(s.source, s.layout)]
+        scores = {j: _ssim(out[n], frames_src[j], mask) for j in range(expected - SEARCH, expected + SEARCH + 1) if j in frames_src}
+        best = max(scores, key=scores.get) if scores else None
+        here = scores.get(expected)
+        ok = here is not None and here >= MIN_SSIM and here >= scores[best] - TIE
+        others = [v for j, v in scores.items() if j != expected]
+        picture_rows.append({"segment": i + 1, "out_frame": n, "expected_src_frame": expected,
+                             "best_offset": (best - expected) if best is not None else None,
+                             "ssim": round(here, 4) if here is not None else None,
+                             "margin": round(here - max(others), 4) if here is not None and others else None, "ok": bool(ok)})
+
+    sheet: list[tuple[str, Image.Image]] = []
+    for i, s in enumerate(edl.segments):
+        mid = starts[i] + frames[i] // 2
+        rgb = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{mid / fps:.4f}", "-i", str(video), "-frames:v", "1",
+                              "-vf", "scale=216:384", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
+        if len(rgb) == 216 * 384 * 3:
+            sheet.append((f"#{i + 1} {s.source.split(':')[1].removesuffix('.mp4')} {s.in_s}-{s.out_s}", Image.frombytes("RGB", (216, 384), rgb)))
+    bad = [r for r in picture_rows if not r["ok"]]
+    worst = min((r["ssim"] or 0) for r in picture_rows) if picture_rows else 0
+    margins = [r["margin"] for r in picture_rows if r["margin"] is not None]
+    checks.append(_check("picture in place", not bad and picture_rows,
+                         f"{len(picture_rows) - len(bad)}/{len(picture_rows)} sampled frames match their exact source frame "
+                         f"(lowest SSIM {worst:.3f}; closest neighbour frame scores {min(margins) if margins else 0:.3f} lower)"
+                         + (f"; wrong: {bad}" if bad else "")))
+
+    # ---------------------------------------------------------------- sound
+    audio_rows = []
+    if a:
+        song = decode_audio(video, AUDIO_SR)
+        fan_path = E.resolve(edl.sources[edl.audio.source].path, root)
+        fan = decode_audio(fan_path, AUDIO_SR)
+        guard, search = int(0.05 * AUDIO_SR), int(0.2 * AUDIO_SR)
+        for i, s in enumerate(edl.segments):
+            o0 = starts[i] * AUDIO_SR // fps + guard
+            o1 = (starts[i] + frames[i]) * AUDIO_SR // fps - guard
+            if o1 - o0 < int(0.1 * AUDIO_SR) or o1 > len(song):
+                continue
+            seg = song[o0:o1]
+            f0 = round(E.fan_audio_start(edl, s) * AUDIO_SR) + guard
+            lo = max(0, f0 - search)
+            ref = fan[lo:f0 + (o1 - o0) + search]
+            c = correlate(ref, seg, mode="valid", method="fft")
+            lag = int(np.argmax(c)) - (f0 - lo)
+            matched = fan[f0 + lag:f0 + lag + len(seg)]
+            level = 20 * np.log10((np.sqrt(np.mean(seg ** 2)) + 1e-9) / (np.sqrt(np.mean(matched ** 2)) + 1e-9))
+            audio_rows.append({"segment": i + 1, "lag_ms": round(lag / AUDIO_SR * 1000, 3), "level_db": round(float(level), 2),
+                               "gain_db": s.audio.gain_db})
+        lags = [abs(r["lag_ms"]) for r in audio_rows]
+        checks.append(_check("sound in place", audio_rows and max(lags) <= MAX_AUDIO_LAG_MS,
+                             f"{len(audio_rows)} segments, largest offset {max(lags) if lags else '?'} ms (max {MAX_AUDIO_LAG_MS} ms), "
+                             f"incl. {sum(edl.sources[s.source].kind == 'official' for s in edl.segments)} segments where the picture is an official camera"))
+        # level per segment relative to the median: must follow the EDL gains (limiter may shave a little off peaks)
+        rel = [r["level_db"] - r["gain_db"] for r in audio_rows]
+        med = float(np.median(rel)) if rel else 0.0
+        off = [round(x - med, 2) for x in rel]
+        checks.append(_check("segment gains", rel and max(abs(x) for x in off) <= GAIN_TOLERANCE_DB,
+                             f"level minus EDL gain is within {max(abs(x) for x in off) if off else '?'} dB across segments (max {GAIN_TOLERANCE_DB} dB)"))
+        # clicks: the biggest sample jump at a cut must not exceed what the music itself does nearby
+        diff = np.abs(np.diff(song))
+        worst_click = 0.0
+        for st in starts[1:]:
+            b = st * AUDIO_SR // fps
+            near = diff[max(0, b - 48):b + 48]
+            around = np.concatenate([diff[max(0, b - 9600):max(0, b - 480)], diff[b + 480:b + 9600]])
+            if len(near) and len(around):
+                worst_click = max(worst_click, float(near.max() / (around.max() + 1e-9)))
+        checks.append(_check("no clicks at cuts", worst_click <= 1.0, f"largest jump at a cut is {worst_click:.2f}x the largest jump in the music around it"))
+        i_lufs, tp = _loudness(video)
+        checks.append(_check("loudness", abs(i_lufs - edl.audio.loudness_lufs) <= LOUDNESS_TOLERANCE,
+                             f"{i_lufs} LUFS (target {edl.audio.loudness_lufs} +-{LOUDNESS_TOLERANCE})"))
+        checks.append(_check("no clipping", tp <= MAX_DECODED_TP_DB,
+                             f"true peak of the decoded clip {tp} dBTP (max {MAX_DECODED_TP_DB})"))
+
+    sheet_path = video.parent / "contact_sheet.jpg"
+    if sheet:
+        _contact_sheet(edl, sheet, sheet_path)
+    report = {"ok": all(c["ok"] for c in checks), "video": str(video), "checks": checks,
+              "picture": picture_rows, "sound": audio_rows, "contact_sheet": str(sheet_path)}
+    (video.parent / "verify.json").write_text(json.dumps(report, indent=2) + "\n")
+    return report
+
+
+def main() -> None:
+    if len(sys.argv) != 3:
+        sys.exit("usage: python -m glow.verify <edl.json> <final.mp4>")
+    edl_path, video = Path(sys.argv[1]), Path(sys.argv[2])
+    for p, what in ((edl_path, "EDL"), (video, "video")):
+        if not p.is_file():
+            sys.exit(f"{what} not found: {p}")
+    report = verify(E.load(edl_path), video)
+    for c in report["checks"]:
+        print(f"{'PASS' if c['ok'] else 'FAIL'}  {c['name']:<18} {c['detail']}")
+    print(f"\n{'ALL CHECKS PASSED' if report['ok'] else 'SOME CHECKS FAILED'}  "
+          f"(details: {show_path(video.parent / 'verify.json')}, frames: {show_path(report['contact_sheet'])})")
+    sys.exit(0 if report["ok"] else 1)
+
+
+if __name__ == "__main__":
+    main()

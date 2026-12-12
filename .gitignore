@@ -20,3 +20,6 @@ dist/
 # Generated placeholder media (regenerate with: cd web && npm run media)
 web/public/media/
 web/tools/footage/out/
+
+# Python tests
+.pytest_cache/

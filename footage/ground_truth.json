@@ -1,0 +1,35 @@
+{
+  "_note": "SIMULATED: synthetic concert rendered by web/tools/footage; placeholder until we film our mini-event. Ground truth for checks and tests only. Agents must never read this file.",
+  "fans": {
+    "fan_01": {
+      "file": "footage/fans/fan_01.mp4",
+      "master_offset_s": 1.0,
+      "master_end_s": 25.0
+    },
+    "fan_02": {
+      "file": "footage/fans/fan_02.mp4",
+      "master_offset_s": 3.0,
+      "master_end_s": 23.0
+    },
+    "fan_03": {
+      "file": "footage/fans/fan_03.mp4",
+      "master_offset_s": 12.0,
+      "master_end_s": 22.4
+    },
+    "fan_04": {
+      "file": "footage/fans/fan_04.mp4",
+      "master_offset_s": 12.0,
+      "master_end_s": 22.4
+    },
+    "fan_05": {
+      "file": "footage/fans/fan_05.mp4",
+      "master_offset_s": 12.0,
+      "master_end_s": 22.4
+    },
+    "fan_06": {
+      "file": "footage/fans/fan_06.mp4",
+      "master_offset_s": 12.0,
+      "master_end_s": 22.4
+    }
+  }
+}

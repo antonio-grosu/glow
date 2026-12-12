@@ -1,0 +1,19 @@
+# Development setup. Commands (run them from the repo folder):
+#   docker compose build                               # build the image (again only when requirements.txt changes)
+#   docker compose run --rm glow python -m glow.doctor  # check that everything GLOW needs is there
+#   docker compose run --rm glow pytest                 # run the tests
+#   docker compose up                                   # start the API on http://127.0.0.1:8000
+services:
+  glow:
+    build: .
+    image: glow-backend
+    # The whole repo is shared with the container: code edits, footage and runs/ are the same files as on your laptop.
+    volumes:
+      - .:/app
+    working_dir: /app
+    # Files the container writes (runs/, renders) belong to you, not to root. UID/GID default to 1000.
+    user: "${UID:-1000}:${GID:-1000}"
+    # Only reachable from this laptop.
+    ports:
+      - "127.0.0.1:8000:8000"
+    command: uvicorn glow.api:app --host 0.0.0.0 --port 8000 --reload --reload-dir glow
