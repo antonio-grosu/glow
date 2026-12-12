@@ -9,11 +9,21 @@ const COPY: Record<string, string> = {
   bad_type: 'Tipul fișierului nu e acceptat.',
   needs_audio: 'Fișierul nu are sunet. GLOW sincronizează clipurile după sunet.',
   too_large: 'Fișierul e prea mare.',
+  invalid_email: 'Adresa de email nu e validă.',
+  'weak_password.too_short': 'Parola trebuie să aibă cel puțin 8 caractere.',
+  'weak_password.too_long': 'Parola poate avea cel mult 128 de caractere.',
+  'weak_password.too_common': 'Parola asta e printre cele mai folosite. Alege alta.',
+  weak_password: 'Parola nu e destul de sigură.',
+  email_taken: 'Există deja un cont cu acest email.',
+  bad_credentials: 'Email sau parolă greșită.',
+  too_many_attempts: 'Prea multe încercări.',
 };
 const FALLBACK = 'Ceva n-a mers. Încearcă din nou.';
 
 export const codeCopy = (code: string | null): string | null => (code && COPY[code]) || null;
 
 export function errorCopy(error: unknown): string {
-  return (error instanceof ApiError && codeCopy(error.code)) || FALLBACK;
+  if (!(error instanceof ApiError)) return FALLBACK;
+  const reason = typeof error.extra.reason === 'string' ? `${error.code}.${error.extra.reason}` : null;
+  return codeCopy(reason) ?? codeCopy(error.code) ?? FALLBACK;
 }
