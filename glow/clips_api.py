@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import FileResponse
 
-from glow import auth_api, clips, festivals
+from glow import auth_api, clips, festivals, posts_api
 from glow.errors import ApiError
 
 POSTER = "poster.jpg"
@@ -55,7 +55,7 @@ def summary(clip: dict) -> dict:
         "before_url": f"/api/clips/{clip_id}/original",
         "after_url": f"/api/runs/{clip_id}/files/{EDIT}" if has_edit else None,
         "download_url": f"/api/clips/{clip_id}/download" if has_edit else None,
-        "posts": [],
+        "posts": posts_api.clip_posts_of(clip_id),
     }
 
 

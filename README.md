@@ -172,6 +172,28 @@ Fans make a crew with their friends, share its invite code, and join with it (`/
   the last member to leave deletes the crew.
 - Members without a display name show as `Fan #<last 4 of their id>`, never with their email.
 
+### TikTok posts
+
+GLOW never posts. The fan posts their clip on TikTok, then links the post to the clip (`glow/posts_api.py`, checks in
+`glow/posts.py`; contract in `docs/planning/user-stories-plan.md`, BE-06).
+
+- `POST /api/clips/{id}/posts` `{"url": "<the link, or TikTok's whole share text>"}` links a finished clip's post:
+  `201` with the Post. The link is stored in canonical form, `https://www.tiktok.com/@<user>/video/<id>`;
+  `vm.`/`vt.tiktok.com` short links are resolved first.
+- Errors: `400 not_a_tiktok_video` (no TikTok video link: another site, a lookalike host, a profile, a photo post);
+  `404 not_found`; `409 clip_not_finished`; `409 already_linked` (the clip already has a post, or the video is linked
+  to a clip already); `422 tiktok_video_unavailable` (TikTok refuses, or the video's page says it does not exist);
+  `504 tiktok_unreachable` (TikTok does not answer within 5 s).
+- GLOW only ever fetches TikTok's own hosts, follows at most 3 redirects (each checked before it is followed), and
+  gives TikTok 5 s.
+- `DELETE /api/clips/{id}/posts/{post_id}` unlinks (`204`). `GET /api/clips` and `GET /api/clips/{id}` carry `posts`.
+- A link does not prove the fan owns the post: `verified` stays `false` until the fan connects TikTok (BE-08).
+- **The existence check is best effort.** TikTok's oEmbed answers a real video and a made-up id alike (checked live on
+  2026-12-12), so GLOW also reads the video's own page: `statusCode` 0 links the post with `"checked": true` (author
+  and caption from the page when oEmbed has none), any other code is 422, and a page GLOW cannot read (a captcha, a
+  changed page, a timeout) still links the post, with `"checked": false`. Perks count only checked or verified posts
+  (BE-09 enforces that).
+
 ### Good to know
 
 - `docker compose run --rm glow <command>` runs one command in a fresh container and removes it afterwards.
