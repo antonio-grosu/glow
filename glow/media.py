@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from datetime import datetime, timezone
 from functools import cache
 from pathlib import Path
 
@@ -45,6 +46,21 @@ def probe(path: str) -> dict:
         res["audio"] = {"sample_rate": int(audio["sample_rate"]), "channels": int(audio["channels"]),
                         "duration": float(audio.get("duration", res["duration"]))}
     return res
+
+
+def creation_time(path: str | Path) -> datetime | None:
+    """When the file says it was recorded: the container's `creation_time` tag (UTC unless it carries an offset), or
+    None when it has none or ffprobe cannot read it. Only this tag is read: location tags are never looked at."""
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format_tags=creation_time", "-of", "json",
+                          str(path)], capture_output=True, text=True)
+    if out.returncode != 0:
+        return None
+    text = json.loads(out.stdout).get("format", {}).get("tags", {}).get("creation_time")
+    try:
+        t = datetime.fromisoformat(text)
+    except (TypeError, ValueError):
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
 
 
 def with_constant_frame_rate(path: Path, out_dir: Path) -> Path:

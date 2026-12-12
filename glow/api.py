@@ -63,6 +63,8 @@ class Run:
     dir: Path
     clip: Path
     events: list[dict] = field(default_factory=list)
+    context: dict = field(default_factory=dict)  # festival, event, recorded_at (+ source), candidates; in glow.json
+    event_step: dict | None = None               # the first live step: which event (festival · stage · night)
 
 
 runs: dict[str, Run] = {}
@@ -77,9 +79,20 @@ def health() -> dict:
 @app.post("/api/runs", status_code=201, dependencies=[Depends(terms_api.require_terms)])
 async def create_run(request: Request, name: str) -> dict:
     """Store the uploaded clip and queue it for the agents."""
+    from glow import festivals, media
+
     clip_name = Path(name).name
     if Path(clip_name).suffix.lower() not in VIDEO_SUFFIXES or clip_name.startswith("."):
         raise ApiError(400, "bad_type", f"GLOW takes {', '.join(sorted(VIDEO_SUFFIXES))} videos, not '{name}'")
+    # ?festival= and ?recorded_at= are read here rather than as parameters, so the route's signature stays as it is.
+    # Both are checked, and the event found, before the body is stored: a refused upload writes nothing.
+    festival_id = request.query_params.get("festival")
+    if not festival_id:
+        logger.warning("upload without a festival: using beachplease until the web app sends one (FE-02)")
+        festival_id = "beachplease"
+    festival = festivals.get(festival_id)                                               # 400 unknown_festival
+    fan_time = festivals.parse_recorded_at(request.query_params.get("recorded_at"))    # 400 bad_recorded_at
+    resolution = festivals.resolve(festival.id, fan_time)                               # 409 no_reference
     run_id = f"{Path(clip_name).stem}_{datetime.now():%Y%m%d-%H%M%S}_{uuid4().hex[:6]}"
     run_dir = RUNS_DIR / run_id
     clip = run_dir / "upload" / clip_name
@@ -87,13 +100,16 @@ async def create_run(request: Request, name: str) -> dict:
     try:
         await save_upload(request, clip)
         await asyncio.to_thread(check_video, clip)
+        if fan_time is None:     # the file's own recording time may name the event; it never refuses (festivals.py)
+            file_time = await asyncio.to_thread(media.creation_time, clip)
+            resolution = festivals.resolve(festival.id, file_time=file_time)
     except Exception:
         shutil.rmtree(run_dir)
         raise
-    run = Run(id=run_id, dir=run_dir, clip=clip)
+    run = Run(id=run_id, dir=run_dir, clip=clip, context=resolution.public(), event_step=resolution.step())
     runs[run_id] = run
     worker.submit(process, run)
-    return {"id": run_id}
+    return {"id": run_id, **run.context}
 
 
 async def save_upload(request: Request, path: Path) -> None:
@@ -118,10 +134,23 @@ def check_video(path: Path) -> None:
                        "the clip needs both picture and sound: SYNC finds the moment from the sound")
 
 
+@app.get("/api/festivals")
+def list_festivals() -> dict:
+    """Every festival with its events and each event's reference status: fans can upload only where it is ready."""
+    from glow import festivals
+
+    return {"festivals": festivals.catalogue()}
+
+
 def process(run: Run) -> None:
     """Runs in the worker thread: the whole chain, every step reported as an event."""
+    if run.event_step:
+        run.events.append(run.event_step)    # first: the event the clip is from (glow/festivals.py)
+        if run.context.get("candidates", 1) > 1:
+            logger.info("run %s: %s", run.id, run.event_step["line"])
     try:
-        report = orchestrator.run(run.clip, run_dir=run.dir, log=logger.info, on_step=run.events.append)
+        report = orchestrator.run(run.clip, run_dir=run.dir, log=logger.info, on_step=run.events.append,
+                                  context=run.context or None)
     except Exception as e:
         logger.exception("run %s failed", run.id)
         run.events.append({"state": "failed", "error": f"{type(e).__name__}: {e}"})

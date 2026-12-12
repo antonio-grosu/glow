@@ -290,7 +290,8 @@ def build_edl(clip: Path, sync: dict, sent: dict, metadata: dict, window: tuple[
     edl = {"version": 1, "output": dict(OUTPUT), "sources": sources,
            "audio": {"source": fan_key, "loudness_lufs": LOUDNESS_LUFS}, "segments": segments, "overlays": []}
     duration = E.compute_metrics(E.parse(edl))["duration_s"]
-    festival = "nibiru" if "nibiru" in metadata.get("event", "").lower() else "beachplease"
+    from glow.festivals import logo     # the festival's family (Beach, Please! or NIBIRU), not a guess from the name
+    festival = logo(metadata.get("festival_id"), metadata.get("event", ""))
     edl["overlays"] = [{"type": "logo", "festival": festival, "start_s": 0, "end_s": duration}]
     if sent.get("near_stem") and sent.get("mix_plan"):
         edl = E.apply_mix_plan(edl, sent)

@@ -18,6 +18,13 @@ from glow.errors import ApiError, install
 def client(tmp_path, monkeypatch):
     """The API, started as in production (migrations included), keeping its uploads in this test's folder."""
     monkeypatch.setattr(api, "RUNS_DIR", tmp_path / "web")
+    # An upload is refused (409 no_reference) before its body is read unless its event has a ready reference, which
+    # needs the test footage: give the test event one, so these tests reach the checks of the body (glow/festivals.py).
+    from dataclasses import replace
+
+    from glow import festivals
+    events_for = festivals.events_for
+    monkeypatch.setattr(festivals, "events_for", lambda f: [replace(e, reference="ready") for e in events_for(f)])
     with TestClient(api.app) as c:
         yield c
 
