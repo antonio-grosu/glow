@@ -43,9 +43,10 @@ def add_clip(conn, user_id: str, clip_id: str, festival: str = "beachplease", ni
 def add_post(conn, user_id: str, clip_id: str, post_id: str = "p_1", video_id: str = "7312345678901234567",
              checked: int = 1, verified: int = 0, linked_at: datetime = T0) -> str:
     conn.execute("INSERT INTO clip_posts (id, clip_id, user_id, url, video_id, author_name, title, checked, verified, "
-                 "linked_at) VALUES (?, ?, ?, ?, ?, 'ana', '', ?, ?, ?)",
+                 "linked_at, festival) VALUES (?, ?, ?, ?, ?, 'ana', '', ?, ?, ?, "
+                 "(SELECT festival FROM clips WHERE id = ?))",   # BE-16: a GLOW post has its clip's festival
                  (post_id, clip_id, user_id, f"https://www.tiktok.com/@ana/video/{video_id}", video_id, checked,
-                  verified, auth.iso(linked_at)))
+                  verified, auth.iso(linked_at), clip_id))
     return post_id
 
 

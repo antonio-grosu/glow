@@ -38,7 +38,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Response
 
-from glow import  auth, auth_api, clips, db, festivals, perks, posts, stats
+from glow import auth, auth_api, clips, db, festivals, perks, posts, stats
 from glow.errors import ApiError
 
 router = APIRouter()
