@@ -121,10 +121,12 @@ uploads get 403 `terms_not_accepted`; staff are not asked.
 A fan who forgot their password asks for a link (`POST /api/auth/password-reset`), gets it by email, and sets a new
 password with it (`POST /api/auth/password-reset/confirm`; contract in `docs/planning/user-stories-plan.md`, BE-21).
 
-- The answer is always `202 {"sent": true}`, whether or not the account exists. The email goes out after the answer.
+- The answer is always `202 {"sent": true}`, whether or not the account exists. Before answering, GLOW only checks
+  the email's format. Finding the account, the hourly limit, the link and the email all happen after the answer, so
+  its timing does not reveal the account either.
 - At most 3 links go to one email per hour; further requests send nothing and get the same answer.
-- A link works once, for 30 minutes, and a newer link voids the older ones. An unknown, used or expired link gets
-  `410 reset_link_expired`.
+- A link works once, for 30 minutes, and a newer link voids the older ones once its email has gone out. An unknown,
+  used or expired link gets `410 reset_link_expired`.
 - A new password signs the account out everywhere and signs in the browser that set it.
 - The database keeps only the SHA-256 of the link's token; logs show emails masked and never the link.
 
@@ -142,8 +144,18 @@ password with it (`POST /api/auth/password-reset/confirm`; contract in `docs/pla
 | `GLOW_MAIL_FROM` | required with `GLOW_SMTP_HOST` | the sender, e.g. `GLOW <noreply@example.com>` |
 | `GLOW_PUBLIC_URL` | `http://127.0.0.1:5173` | the web app's address, used in the link: `<GLOW_PUBLIC_URL>/#/reset/<token>` |
 
-If sending fails, GLOW tries once more and logs the failure (masked email, error type); the fan's answer does not
-change. A missing `GLOW_MAIL_FROM` or a bad port is logged at the first request.
+- **If sending fails,** GLOW tries once more and logs the failure (masked email, error type).
+  - The link that was not sent is deleted. It does not count towards the 3 per hour, and the link already in the
+    fan's inbox keeps working.
+  - The fan's answer does not change.
+- **An HTTPS server (`GLOW_HTTPS=1`) sends no reset email** until both `GLOW_SMTP_HOST` and an `https://`
+  `GLOW_PUBLIC_URL` are set. Until then it logs `password reset needs GLOW_SMTP_HOST on an HTTPS server` (or the same
+  for `GLOW_PUBLIC_URL`). This keeps working links out of the server's log and away from the development address.
+- **A broken SMTP setup** (missing `GLOW_MAIL_FROM`, a bad port) is logged at the first reset request, not when the
+  server starts.
+- **Every email goes to exactly the address it names.** An address such as `x<victim@corp.ro>` is refused before
+  anything is sent.
+- **Non-ASCII addresses** (`ștefan@exemplu.ro`) need a provider with SMTPUTF8 support: a follow-up for Q16.
 
 ### Good to know
 
