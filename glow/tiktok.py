@@ -11,7 +11,9 @@ yet, so the real flow (OAuth, encrypted tokens, the Display API stats provider) 
 
 A demo connection proves nothing, so it changes nothing GLOW trusts (CLAUDE.md §4.5): no post becomes verified, no
 snapshot says "tiktok", the stats stay simulated and labelled, and perks count exactly as before. glow/stats.py does
-not read it (its connected_owners() still answers nobody).
+not read it (its connected_owners() still answers nobody). It only changes what the fan is shown, through two flags
+computed at answer time and never stored (demo_connected): a linked post's `demo_verified` ("verificat · DEMO") and
+its stats' `demo_tiktok` ("TikTok · DEMO", the same simulated numbers). Both disappear on disconnect or a restart.
 
 GET /api/me shows me_block(): {"available", "connected", "display_name", "status", "demo"}.
 """
@@ -93,6 +95,14 @@ def forget_all() -> None:
     """Forget every demo connection, as a restart does (tests use it)."""
     with _lock:
         _demo_connections.clear()
+
+
+def demo_connected(user_id: str) -> bool:
+    """The fan is connected to the demo account (and demo mode is on): what is shown as DEMO TikTok data."""
+    if not demo_enabled():
+        return False
+    with _lock:
+        return user_id in _demo_connections
 
 
 def me_block(user_id: str) -> dict:

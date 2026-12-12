@@ -7,6 +7,7 @@
  */
 import { tiktokLinkIn, type Post } from '../posts';
 import { findMockClip, mockClips } from './clips';
+import { mockTikTok } from './tiktok';
 import type { MockAnswer, MockRoute } from '.';
 
 const error = (status: number, code: string, detail: string): MockAnswer => ({ status, body: { detail, code } });
@@ -27,8 +28,8 @@ function link(clipId: string, body: unknown): MockAnswer {
   if (id.endsWith('504')) return error(504, 'tiktok_unreachable', 'TikTok did not answer, try again');
   if (clip.posts.length || mockClips.some((c) => c.posts.some((p) => p.video_id === id))) return error(409, 'already_linked', 'this TikTok video is already linked to a clip');
   const post: Post = {
-    id: `p_${id.slice(-6)}`, platform: 'tiktok', url: `https://www.tiktok.com/@${user}/video/${id}`, video_id: id, author_name: user,
-    title: 'POV: ai țipat când a venit drop-ul la Yeat #beachplease', thumbnail_url: `https://p16-sign.tiktokcdn.com/mock/${id}.jpeg`, verified: false, checked: true,
+    id: `p_${id.slice(-6)}`, clip_id: clip.id, origin: 'glow', festival: clip.festival as Post['festival'], platform: 'tiktok', url: `https://www.tiktok.com/@${user}/video/${id}`, video_id: id, author_name: user,
+    title: 'POV: ai țipat când a venit drop-ul la Yeat #beachplease', thumbnail_url: `https://p16-sign.tiktokcdn.com/mock/${id}.jpeg`, verified: false, demo_verified: mockTikTok().connected, checked: true,
     status: 'active', linked_at: new Date().toISOString(),
   };
   clip.posts.push(post);

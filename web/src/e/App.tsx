@@ -17,9 +17,11 @@ import { Crew } from './screens/Crew';
 import { Join } from './screens/Join';
 import { Perks } from './screens/Perks';
 import { CelebrationHost } from './Celebration';
+import { TikTokControl, TikTokReturn } from './TikTokControl';
 import { Insights } from './screens/staff/Insights';
 import { Events } from './screens/staff/Events';
 import { Queue } from './screens/staff/Queue';
+import { Redeem } from './screens/staff/Redeem';
 
 const Ctx = createContext<Universe | null>(null);
 export const useUniverse = () => useContext(Ctx);
@@ -93,7 +95,9 @@ export function App() {
           {screen === 'staff' && route.param === 'insights' && <Insights />}
           {screen === 'staff' && route.param === 'events' && <Events />}
           {screen === 'staff' && route.param === 'clips' && <Queue />}
+          {screen === 'staff' && route.param === 'redeem' && <Redeem />}
         </main>
+        <TikTokReturn />
         <CelebrationHost userId={user?.role === 'fan' && CELEBRATE_ON.has(screen) ? user.id : null} />
       </CoreCtx.Provider></Ctx.Provider>
     </div>
@@ -116,7 +120,7 @@ export function SkinSwitch() {
   );
 }
 
-const STAFF_NAV = [['clips', 'De revizuit'], ['insights', 'Ce funcționează'], ['events', 'Evenimente']] as const;
+const STAFF_NAV = [['clips', 'De revizuit'], ['redeem', 'Validează perk'], ['insights', 'Ce funcționează'], ['events', 'Evenimente']] as const;
 
 function TopBar({ screen, page }: { screen: string; page?: string }) {
   const festival = useStore((s) => s.festival);
@@ -140,6 +144,7 @@ function TopBar({ screen, page }: { screen: string; page?: string }) {
       <div className="bar-right">
         <SkinSwitch />
         {demo && <span className="demo-tag">mod demo · simulat</span>}
+        <TikTokControl />
         {!!user?.badges?.length && (
           <button className="badge-chip" title={user.badges.map((b) => b.title).join(', ')} aria-label={`Insignele tale: ${user.badges.map((b) => b.title).join(', ')}`} onClick={() => go('/perks')}>★ {user.badges.length}</button>
         )}

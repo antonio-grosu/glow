@@ -301,3 +301,36 @@ def test_a_demo_connection_does_not_change_the_perks(owned, demo, monkeypatch, t
     assert me_tiktok(owned) == DEMO
     assert perks_summary(owned) == connected
     assert connected["unlocked"]                                    # the link did unlock something to compare
+
+
+# --- what a demo connection shows: DEMO flags only, computed at answer time --------------------------------------------
+
+def test_a_demo_connection_shows_posts_as_demo_verified_and_stats_as_demo_tiktok(owned, demo, monkeypatch, tiktok_site):
+    monkeypatch.setenv("GLOW_STATS_SIMULATED", "1")
+    clip_id, post = link_and_refresh(owned, monkeypatch)
+    stats_url = f"/api/clips/{clip_id}/posts/{post['id']}/stats"
+    assert post["demo_verified"] is False and owned.get(stats_url).json()["demo_tiktok"] is False   # not connected yet
+
+    connect(owned)
+    shown = owned.get(f"/api/clips/{clip_id}").json()["posts"][0]
+    body = owned.get(stats_url).json()
+    assert (shown["verified"], shown["demo_verified"]) == (False, True)
+    assert (body["demo_tiktok"], body["source"]) == (True, "simulated")
+    assert owned.get("/api/posts").json()["posts"][0]["demo_verified"] is True
+    row = db.connect().execute("SELECT verified FROM clip_posts WHERE id = ?", (post["id"],)).fetchone()
+    assert row["verified"] == 0                                       # nothing stored
+
+    assert owned.delete("/api/tiktok").status_code == 204
+    assert owned.get(f"/api/clips/{clip_id}").json()["posts"][0]["demo_verified"] is False
+    assert owned.get(stats_url).json()["demo_tiktok"] is False
+
+
+def test_the_demo_flags_are_the_fans_own_and_off_without_demo_mode(owned, demo, monkeypatch, tiktok_site):
+    monkeypatch.setenv("GLOW_STATS_SIMULATED", "1")
+    connect(owned)
+    clip_id, post = link_and_refresh(owned, monkeypatch)
+    user_id = owned.get("/api/me").json()["user"]["id"]
+    assert tiktok.demo_connected(user_id) is True and tiktok.demo_connected("u_someoneelse") is False
+    monkeypatch.setenv("GLOW_TIKTOK_DEMO", "0")
+    assert owned.get(f"/api/clips/{clip_id}").json()["posts"][0]["demo_verified"] is False
+    assert tiktok.demo_connected(user_id) is False

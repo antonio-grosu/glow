@@ -2,34 +2,38 @@
 crew (every refusal stores nothing), SYNC on the worker (placed / not_placed / failed), the timeline's overlaps and
 can_combine, the video and poster, removing, leaving, restarting, and the migration.
 
-Most tests record the SYNC jobs instead of running them. The end-to-end test runs the real SYNC on the shared worker
-over STAND-IN phones (tests/group_clips_cases.py: the synthetic concert's sound, test-pattern pictures, the places of
+Most tests record the SYNC jobs instead of running them. The end-to-end test runs the real SYNC on the crew videos'
+real worker over STAND-IN phones (tests/group_clips_cases.py: the synthetic concert's sound, test-pattern pictures, the places of
 fan_01 ... fan_04); the same check on the test footage itself needs footage/."""
 from __future__ import annotations
 
 import json
 import shutil
+import sqlite3
 import subprocess
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
 from glow import api, db, festivals, group_clips, group_clips_api, groups, terms
+from glow.agents import crew as CREW
 from glow.agents import sync as SYNC
-from glow.media import probe
 from tests import group_clips_cases as G
 from tests.conftest import ROOT, needs_footage
+from tests.test_crew import META, phone
 
 PASSWORD = "Costinesti-2026 drop"
 CLIP_KEYS = {"id", "user", "original_name", "duration_s", "status", "sync", "master_start_s", "master_end_s",
              "poster_url", "video_url", "added_at", "mine"}
-TIMELINE_KEYS = {"clips", "overlaps", "can_combine", "why_not", "edits"}
+TIMELINE_KEYS = {"clips", "overlaps", "can_combine", "why_not", "why_not_code", "edits"}
 EVENT_ID = "beachplease-2026-n4-main"
 # The test event (night 4 of Beach, Please! 2026, like festivals.py's SIMULATED_EVENT), its reference ready. Only the
 # fields every version of festivals.Event has, so the tests hold whether events come from footage/metadata.json or
@@ -73,16 +77,24 @@ def env(tmp_path, monkeypatch, stand_in):
         yield SimpleNamespace(client=client, queued=queued, tmp=tmp_path)
 
 
-@pytest.fixture
-def live(tmp_path, monkeypatch, stand_in):
-    """Like env, but SYNC really runs on the worker: a one-thread worker of this test's own, stopped afterwards, so no
-    thread is left running into later tests (a test that forks processes warns about it)."""
-    _env(tmp_path, monkeypatch, stand_in, record_jobs=False)
+@contextmanager
+def real_worker(monkeypatch):
+    """The crew videos' real Worker (group_clips_api.new_worker), a fresh one for this test, stopped afterwards so no
+    thread is left running into later tests."""
     worker = group_clips_api.new_worker()
     monkeypatch.setattr(group_clips_api, "worker", worker)
-    with TestClient(api.app) as client:
-        yield SimpleNamespace(client=client, tmp=tmp_path)
-    worker.stop(timeout_s=60)
+    try:
+        yield worker
+    finally:
+        worker.stop(timeout_s=60)
+
+
+@pytest.fixture
+def live(tmp_path, monkeypatch, stand_in):
+    """Like env, but SYNC really runs: the real queue() on the crew videos' real Worker."""
+    _env(tmp_path, monkeypatch, stand_in, record_jobs=False)
+    with real_worker(monkeypatch) as worker, TestClient(api.app) as client:
+        yield SimpleNamespace(client=client, tmp=tmp_path, worker=worker)
 
 
 def _signup(name: str, display_name: str | None = None) -> TestClient:
@@ -356,10 +368,10 @@ def test_the_same_video_twice_is_409_duplicate_clip_with_the_crews_copy(env, fan
     assert drop(ana, crew(ana), body).status_code == 201                              # another crew may have it too
 
 
-def insert_clips(group_id: str, user_id: str, n: int, folder: Path, **values) -> list[str]:
-    """n videos straight into the table (no files needed), one second apart."""
+def insert_clips(group_id: str, user_id: str, n: int, folder: Path, start: int = 0, **values) -> list[str]:
+    """n videos straight into the table (no files needed), one second apart; ids from gc_fill<start>."""
     ids = []
-    for i in range(n):
+    for i in range(start, start + n):
         clip_id = f"gc_fill{i:04d}"
         row = {"id": clip_id, "group_id": group_id, "user_id": user_id, "original_name": f"{i}.mp4",
                "path": str(folder / clip_id / f"{i}.mp4"), "sha256": f"fill{i}-{group_id}", "duration_s": 10.0,
@@ -373,7 +385,7 @@ def insert_clips(group_id: str, user_id: str, n: int, folder: Path, **values) ->
 def test_the_21st_video_is_409_group_clip_limit_before_it_is_stored(env, fan):
     ana = fan("ana")
     group_id = crew(ana)
-    insert_clips(group_id, ana.user["id"], 20, env.tmp)
+    insert_clips(group_id, ana.user["id"], 20, env.tmp, status="placed")
     r = drop(ana, group_id, video(env.tmp))
     assert r.json() == {"detail": "the crew already has 20 videos", "code": "group_clip_limit"}
     assert r.status_code == 409 and len(rows()) == 20 and stored_files() == []
@@ -385,12 +397,12 @@ def test_two_uploads_racing_for_the_20th_place_only_one_gets_in(env, fan, monkey
     second waits for the first, counts 20 and gets group_clip_limit; its file is removed."""
     ana, bogdan = fan("ana"), fan("bogdan")
     group_id = crew(ana, bogdan)
-    insert_clips(group_id, ana.user["id"], 19, env.tmp)
+    insert_clips(group_id, ana.user["id"], 19, env.tmp, status="placed")     # not waiting: under the 5 in progress
     barrier = threading.Barrier(2, timeout=10)
     real_check, real_count = group_clips.check_room, group_clips._count
 
-    def check_then_wait(gid):
-        real_check(gid)
+    def check_then_wait(gid, uid):
+        real_check(gid, uid)
         barrier.wait()
 
     def count_slowly(conn, gid):
@@ -428,6 +440,80 @@ def test_a_member_who_left_during_the_upload_gets_404_and_nothing_is_kept(env, f
     assert rows() == [] and stored_files() == [] and env.queued == []
 
 
+def test_a_sixth_video_waiting_for_sync_is_429_too_many_in_progress(env, fan):
+    """At most 5 of a fan's crew videos waiting or syncing, every crew counted; another fan's are not."""
+    ana, bogdan = fan("ana"), fan("bogdan")
+    first, second = crew(ana, bogdan), crew(ana)
+    insert_clips(first, ana.user["id"], 3, env.tmp)
+    insert_clips(second, ana.user["id"], 2, env.tmp, start=3, status="syncing")
+    insert_clips(second, ana.user["id"], 2, env.tmp, start=5, status="placed")            # done: not counted
+    r = drop(ana, first, video(env.tmp))
+    assert r.json() == {"detail": "you already have 5 crew videos waiting for SYNC: wait until one is placed",
+                        "code": "too_many_in_progress"}
+    assert r.status_code == 429 and len(rows()) == 7 and stored_files() == [] and env.queued == []
+    assert drop(bogdan, first, video(env.tmp, 660)).status_code == 201
+    db.connect().execute("UPDATE group_clips SET status = 'not_placed' WHERE id = 'gc_fill0000'")
+    assert drop(ana, first, video(env.tmp, 880)).status_code == 201                       # one is done: room again
+
+
+def test_the_in_progress_limit_holds_under_the_write_lock(env, fan, monkeypatch):
+    """Past the early check (two uploads at once), add() counts again inside BEGIN IMMEDIATE; the refused upload's
+    folder and its crew's emptied folder go."""
+    ana = fan("ana")
+    group_id = crew(ana)
+    monkeypatch.setattr(group_clips, "check_room", lambda gid, uid: None)
+    insert_clips(group_id, ana.user["id"], 5, env.tmp)
+    assert code(drop(ana, group_id, video(env.tmp))) == (429, "too_many_in_progress")
+    assert len(rows()) == 5 and stored_files() == [] and env.queued == []
+    assert not (api.RUNS_DIR / "groups" / group_id).exists()
+
+
+def test_no_empty_crew_folder_is_left(env, fan):
+    """Not after a refused upload, not after the crew's last video is removed."""
+    ana = fan("ana")
+    group_id = crew(ana)
+    folder = api.RUNS_DIR / "groups" / group_id
+    assert code(drop(ana, group_id, b"this is not a video")) == (400, "unreadable_video")
+    assert not folder.exists()
+    assert code(drop(ana, group_id, b"")) == (400, "empty_upload")
+    assert not folder.exists()
+    clip_id = drop(ana, group_id, video(env.tmp)).json()["id"]
+    assert (folder / clip_id).is_dir()
+    assert ana.delete(f"/api/groups/{group_id}/clips/{clip_id}").status_code == 204
+    assert not folder.exists()
+
+
+def test_an_upload_that_breaks_after_its_row_is_saved_keeps_its_files(env, fan, monkeypatch):
+    """The folder of a refused or cut-off upload is removed only when its row was not saved: never a row without
+    files. (The save and the queueing run in one worker thread, so a cancelled request cannot split them.)"""
+    ana = fan("ana")
+    group_id = crew(ana)
+    real_add = group_clips.add
+
+    def add_then_break(*args):
+        real_add(*args)
+        raise RuntimeError("broke right after the save")
+
+    monkeypatch.setattr(group_clips, "add", add_then_break)
+    with pytest.raises(RuntimeError):
+        drop(ana, group_id, video(env.tmp))
+    [row] = rows()
+    assert Path(row["path"]).exists() and (Path(row["path"]).parent / "poster.jpg").exists()
+
+
+def test_discard_upload_removes_only_a_folder_without_a_row(env, fan):
+    ana = fan("ana")
+    group_id = crew(ana)
+    kept = drop(ana, group_id, video(env.tmp)).json()["id"]
+    folder = api.RUNS_DIR / "groups" / group_id
+    group_clips.discard_upload(kept, folder / kept)
+    assert (folder / kept / "clip.mp4").exists()
+    (folder / "gc_cutoff1").mkdir()
+    (folder / "gc_cutoff1" / "half.mp4").write_bytes(b"half")
+    group_clips.discard_upload("gc_cutoff1", folder / "gc_cutoff1")
+    assert not (folder / "gc_cutoff1").exists() and folder.exists()
+
+
 # --- SYNC on the worker ---------------------------------------------------------------------------------------------
 
 def dropped(env, fan, **params) -> tuple[TestClient, str, str]:
@@ -451,7 +537,7 @@ def test_sync_ok_places_the_video(env, fan, monkeypatch, stand_in):
     assert (row["status"], row["event_id"], row["master_start_s"]) == ("placed", EVENT_ID, 12.5)
     assert row["master_end_s"] == pytest.approx(12.5 + row["duration_s"], abs=1e-6)
     assert json.loads(row["sync"]) == {"status": "ok", "confidence": 0.97, "artist": "Yeat", "song": "Talk",
-                                       "section": "chorus", "reason": None}
+                                       "section": "chorus", "reason": None, "picture_s": 1.0}   # 10 frames at 10 fps
     assert [(c["clip"], c["metadata_path"], c["plot"]) for c in calls] == \
         [(Path(row["path"]), stand_in["metadata"], False)]
     written = json.loads((Path(row["path"]).parent / "sync.json").read_text())
@@ -463,14 +549,20 @@ def test_sync_ok_places_the_video(env, fan, monkeypatch, stand_in):
 
 @pytest.mark.parametrize("status", ["unsure", "not_found"])
 def test_sync_unsure_or_not_found_is_not_placed_with_the_reason(env, fan, monkeypatch, status):
+    """SYNC's guesses (artist, song, section) are not shown for a video it did not place; sync.json keeps them."""
     monkeypatch.setattr(SYNC, "run", fake_sync(status, 7.0 if status == "unsure" else None, reason="another place"))
     ana, group_id, clip_id = dropped(env, fan)
+    assert rows()[0]["event_id"] == EVENT_ID                          # the event the upload's time names
     group_clips.sync_clip(clip_id)
     row = rows()[0]
-    assert (row["status"], row["master_start_s"], row["master_end_s"]) == ("not_placed", None, None)
-    assert json.loads(row["sync"])["reason"] == "another place"
+    assert (row["status"], row["master_start_s"], row["master_end_s"], row["event_id"]) == \
+        ("not_placed", None, None, None)
+    assert json.loads(row["sync"]) == {"status": status, "confidence": 0.2, "reason": "another place"}
     [clip] = ana.get(f"/api/groups/{group_id}/timeline").json()["clips"]
-    assert (clip["status"], clip["sync"]["status"], clip["master_start_s"]) == ("not_placed", status, None)
+    assert (clip["status"], clip["master_start_s"]) == ("not_placed", None)
+    assert clip["sync"] == {"status": status, "confidence": 0.2, "artist": None, "song": None, "section": None}
+    written = json.loads((Path(row["path"]).parent / "sync.json").read_text())
+    assert (written["status"], written["artist"], written["song"]) == (status, "Yeat", "Talk")
 
 
 def test_a_crash_in_sync_fails_the_video_and_is_logged(env, fan, monkeypatch, caplog):
@@ -479,8 +571,9 @@ def test_a_crash_in_sync_fails_the_video_and_is_logged(env, fan, monkeypatch, ca
     with caplog.at_level("ERROR"):
         group_clips.sync_clip(clip_id)
     row = rows()[0]
-    assert (row["status"], json.loads(row["sync"])) == ("failed", {"error": "RuntimeError: no sound"})
-    assert f"SYNC failed on video {clip_id}" in caplog.text and "no sound" in caplog.text
+    assert (row["status"], json.loads(row["sync"])) == ("failed", {"error": f"{EVENT_ID}: RuntimeError: no sound"})
+    assert row["event_id"] is None
+    assert f"SYNC failed on video {clip_id} against event {EVENT_ID}" in caplog.text and "no sound" in caplog.text
     [clip] = ana.get(f"/api/groups/{group_id}/timeline").json()["clips"]
     assert (clip["status"], clip["sync"]) == ("failed", None)
 
@@ -493,11 +586,17 @@ def test_a_reference_gone_before_sync_is_not_placed(env, fan, monkeypatch):
     assert row["status"] == "not_placed" and "no event with an official recording" in json.loads(row["sync"])["reason"]
 
 
-def test_sync_searches_the_candidate_events_newest_first_until_one_places_it(env, fan, monkeypatch, tmp_path):
-    """Two events (stages) are candidates: the newest's reference does not have the video, the other's does."""
+def two_stages(monkeypatch, tmp_path) -> tuple[Path, Path]:
+    """Two candidate events: a small stage that started later (the newest, tried first) and the main stage."""
     small_meta, main_meta = tmp_path / "small.json", tmp_path / "main.json"
     small = replace(TEST_EVENT, id="small-stage", stage="Small Stage", starts_at=TEST_EVENT.starts_at.replace(hour=21))
     with_events(monkeypatch, [TEST_EVENT, small], {"small-stage": small_meta, EVENT_ID: main_meta})
+    return small_meta, main_meta
+
+
+def test_sync_searches_the_candidate_events_newest_first_until_one_places_it(env, fan, monkeypatch, tmp_path):
+    """Two events (stages) are candidates: the newest's reference does not have the video, the other's does."""
+    small_meta, main_meta = two_stages(monkeypatch, tmp_path)
     calls = []
     monkeypatch.setattr(SYNC, "run", fake_sync(calls=calls, by_metadata={small_meta: ("not_found", None, "nowhere"),
                                                                          main_meta: ("ok", 3.25, None)}))
@@ -507,6 +606,105 @@ def test_sync_searches_the_candidate_events_newest_first_until_one_places_it(env
     assert [c["metadata_path"] for c in calls] == [small_meta, main_meta]
     row = rows()[0]
     assert (row["status"], row["event_id"], row["master_start_s"]) == ("placed", EVENT_ID, 3.25)
+
+
+def raising_on(metadata: dict[Path, Exception], calls: list, **results):
+    """fake_sync, except that SYNC raises against the given metadata files."""
+    ok = fake_sync(calls=calls, **results)
+
+    def run(clip, metadata_path=None, run_dir=None, plot=True):
+        if Path(metadata_path) in metadata:
+            calls.append({"clip": Path(clip), "metadata_path": Path(metadata_path), "plot": plot})
+            raise metadata[Path(metadata_path)]
+        return ok(clip, metadata_path, run_dir, plot)
+    return run
+
+
+@pytest.mark.parametrize("main, expected", [(("ok", 3.25, None), ("placed", EVENT_ID, 3.25)),
+                                            (("not_found", None, "nowhere"), ("not_placed", None, None))])
+def test_a_candidate_whose_sync_raises_is_logged_and_the_next_one_tried(env, fan, monkeypatch, tmp_path, caplog, main,
+                                                                        expected):
+    """The newest candidate's reference is broken: its error is logged and the main stage still decides."""
+    small_meta, main_meta = two_stages(monkeypatch, tmp_path)
+    calls = []
+    monkeypatch.setattr(SYNC, "run", raising_on({small_meta: OSError("broken reference")}, calls,
+                                                by_metadata={main_meta: main}))
+    ana, group_id, clip_id = dropped(env, fan)
+    with caplog.at_level("ERROR"):
+        group_clips.sync_clip(clip_id)
+    assert [c["metadata_path"] for c in calls] == [small_meta, main_meta]
+    row = rows()[0]
+    assert (row["status"], row["event_id"], row["master_start_s"]) == expected
+    assert f"SYNC failed on video {clip_id} against event small-stage" in caplog.text and "broken reference" in caplog.text
+
+
+def test_every_candidate_raising_fails_the_video_with_each_error(env, fan, monkeypatch, tmp_path):
+    small_meta, main_meta = two_stages(monkeypatch, tmp_path)
+    calls = []
+    monkeypatch.setattr(SYNC, "run", raising_on({small_meta: OSError("broken"), main_meta: RuntimeError("no sound")},
+                                                calls))
+    ana, group_id, clip_id = dropped(env, fan)
+    group_clips.sync_clip(clip_id)
+    row = rows()[0]
+    assert (row["status"], row["event_id"], len(calls)) == ("failed", None, 2)
+    assert json.loads(row["sync"]) == {"error": f"small-stage: OSError: broken; {EVENT_ID}: RuntimeError: no sound"}
+
+
+@pytest.mark.parametrize("source", ["fan", "file"])
+def test_sync_names_the_event_with_the_time_where_it_came_from(env, fan, monkeypatch, source):
+    """A fan's time and a file's own time follow different rules (BE-03): SYNC resolves again with the same one."""
+    monkeypatch.setattr(SYNC, "run", fake_sync())
+    ana, group_id, clip_id = dropped(env, fan, recorded_at=FAN_01_TIME)
+    db.connect().execute("UPDATE group_clips SET recorded_at_source = ?", (source,))
+    seen, real = [], festivals.resolve
+    monkeypatch.setattr(festivals, "resolve", lambda festival, fan_time=None, file_time=None:
+                        seen.append((fan_time, file_time)) or real(festival, fan_time, file_time))
+    group_clips.sync_clip(clip_id)
+    when = datetime.fromisoformat("2026-07-09T21:41:00+00:00")
+    assert seen == ([(when, None)] if source == "fan" else [(None, when)])
+    assert rows()[0]["status"] == "placed"
+
+
+@pytest.mark.parametrize("failures, status", [(1, "placed"), (2, "failed"), (3, "syncing")])
+def test_a_database_error_saving_syncs_result_is_retried_once_then_stored_as_failed(env, fan, monkeypatch, caplog,
+                                                                                    failures, status):
+    """1 error: the second try saves it. 2: stored as failed. 3: not even that is saved; it stays syncing (the next
+    start queues it again). The files are kept in every case: the row is still there."""
+    monkeypatch.setattr(SYNC, "run", fake_sync("ok", 12.5))
+    ana, group_id, clip_id = dropped(env, fan)
+    real_save, calls = group_clips._save, []
+
+    def flaky(clip_id, status, *rest):
+        calls.append(status)
+        if len(calls) <= failures:
+            raise sqlite3.OperationalError("database is locked")
+        return real_save(clip_id, status, *rest)
+
+    monkeypatch.setattr(group_clips, "_save", flaky)
+    with caplog.at_level("ERROR"):
+        group_clips.sync_clip(clip_id)
+    row = rows()[0]
+    assert row["status"] == status
+    assert calls == ["placed", "placed", "failed"][:failures + 1]
+    if status == "failed":
+        assert json.loads(row["sync"]) == {"error": "SYNC's result could not be saved"}
+    assert Path(row["path"]).exists() and "database is locked" in caplog.text
+
+
+def test_a_member_who_leaves_while_sync_runs_leaves_no_row_and_no_files(env, fan, monkeypatch):
+    ana, bogdan = fan("ana"), fan("bogdan")
+    group_id = crew(ana, bogdan)
+    clip_id = drop(bogdan, group_id, video(env.tmp)).json()["id"]
+
+    def leave_meanwhile(clip, metadata_path=None, run_dir=None, plot=True):
+        groups.leave(group_id, bogdan.user["id"])
+        return fake_sync()(clip, metadata_path, run_dir, plot)              # writes sync.json: the folder is back
+
+    monkeypatch.setattr(SYNC, "run", leave_meanwhile)
+    group_clips.sync_clip(clip_id)
+    assert rows() == []
+    wait_until(lambda: not (api.RUNS_DIR / "groups" / group_id).exists())
+    assert stored_files() == []
 
 
 def test_a_video_removed_while_sync_runs_leaves_no_files(env, fan, monkeypatch):
@@ -534,6 +732,58 @@ def test_a_restart_queues_waiting_and_syncing_videos_again_first_added_first(tmp
         pass
     assert queued == [ids[1], ids[3]]
     assert [r["status"] for r in rows()] == ["placed", "waiting", "failed", "waiting", "not_placed"]
+
+
+def test_a_restart_places_a_waiting_video_on_the_real_worker_and_sweeps_upload_leftovers(tmp_path, monkeypatch,
+                                                                                        stand_in, db):
+    """The server stopped with a video waiting and an upload cut off: at the next start the real queue() hands the
+    video to the real crew Worker and it is placed; the cut-off upload's folder (no row) and an emptied crew folder
+    go. A folder of a crew this database does not know is kept (it may belong to another database)."""
+    _env(tmp_path, monkeypatch, stand_in, record_jobs=False)
+    monkeypatch.setattr(SYNC, "run", fake_sync("ok", 12.5))
+    db.execute("INSERT INTO users (id, email, password_hash, created_at, password_changed_at)"
+               " VALUES ('u_1', 'a@example.com', 'x', 't', 't')")
+    db.execute("INSERT INTO groups VALUES ('g_1', 'Gașca', 'beachplease', 'u_1', 'K7Q29MZD', 't')")
+    db.execute("INSERT INTO groups VALUES ('g_2', 'Gașca 2', 'beachplease', 'u_1', 'K7Q29MZE', 't')")
+    root = api.RUNS_DIR / "groups"
+    [clip_id] = insert_clips("g_1", "u_1", 1, root / "g_1", recorded_at="2026-07-09T21:41:00Z",
+                             recorded_at_source="fan")
+    path = Path(rows()[0]["path"])
+    path.parent.mkdir(parents=True)
+    path.write_bytes(video(tmp_path))
+    cut_off, unknown, emptied = root / "g_1" / "gc_cutoff1", root / "g_nope00" / "gc_other01", root / "g_2"
+    for folder in (cut_off, unknown, emptied):
+        folder.mkdir(parents=True)
+    (cut_off / "half.mp4").write_bytes(b"half a video")
+    with real_worker(monkeypatch) as worker, TestClient(api.app):
+        assert worker.wait_idle(30)
+    row = rows()[0]
+    assert (row["id"], row["status"], row["master_start_s"], row["event_id"]) == (clip_id, "placed", 12.5, EVENT_ID)
+    assert path.exists() and not cut_off.exists() and not emptied.exists() and unknown.exists()
+
+
+def test_a_queue_failure_after_the_save_is_logged_and_the_next_start_places_the_video(tmp_path, monkeypatch, stand_in,
+                                                                                     caplog):
+    """The worker cannot take the job (e.g. no thread can start): the upload still answers 201, the video stays
+    waiting, the error is logged, and the next start places it."""
+    _env(tmp_path, monkeypatch, stand_in, record_jobs=False)
+    monkeypatch.setattr(SYNC, "run", fake_sync("ok", 12.5))
+
+    def no_thread(job):
+        raise RuntimeError("can't start new thread")
+
+    broken = group_clips_api.new_worker()
+    monkeypatch.setattr(broken, "submit", no_thread)
+    monkeypatch.setattr(group_clips_api, "worker", broken)
+    with TestClient(api.app):
+        ana = _signup("ana")
+        with caplog.at_level("ERROR"):
+            r = drop(ana, crew(ana), video(tmp_path), recorded_at=FAN_01_TIME)
+    assert r.status_code == 201 and rows()[0]["status"] == "waiting"
+    assert f"video {r.json()['id']} was not queued for SYNC" in caplog.text and "can't start new thread" in caplog.text
+    with real_worker(monkeypatch) as worker, TestClient(api.app):
+        assert worker.wait_idle(30)
+    assert rows()[0]["status"] == "placed"
 
 
 def test_the_restart_requeue_skips_a_database_without_the_table(temp_database):
@@ -596,26 +846,104 @@ def test_longest_shared_is_one_videos_stretch_with_a_friend():
     assert group_clips.longest_shared(chain) == 2.0
 
 
-def placed(*spans, status: str = "placed", event: str = EVENT_ID) -> list[dict]:
-    return [{**clip(f"c{i}", a, b, event), "status": status} for i, (a, b) in enumerate(spans)]
+def grid(bpm: float, phase: float = 0.0, until: float = 60.0) -> dict:
+    """A stored beat grid (what crew_beats keeps): a beat every 60/bpm s from `phase`, master seconds."""
+    period = 60 / bpm
+    return {"bpm": bpm, "beats": [round(phase + i * period, 4) for i in range(int((until - phase) / period) + 1)]}
 
 
-@pytest.mark.parametrize("clips,reason", [
-    ([], "Drop at least 2 videos filmed at the same moment"),
-    (placed((0, 10)), "Drop at least 2 videos filmed at the same moment"),
-    (placed((0, 10), (0, 10), status="waiting"), "No video is placed on the concert yet"),
-    (placed((0, 10)) + placed((0, 10), status="not_placed"), "Only one video is placed"),
-    (placed((0, 10), event="n3") + [{**placed((0, 10), event="n4")[0], "id": "x"}],
-     "Your placed videos are from different events"),
-    (placed((0, 10), (8, 20)), "Your videos do not overlap for 3 s"),
-    (placed((0, 10), (7.001, 20)), "Your videos do not overlap for 3 s"),
-    (placed((0, 2), (1, 3), (2, 4), (3, 5)), "Your videos do not overlap for 3 s"),
-    (placed((0, 10), (7, 20)), None),                                     # exactly 3 s
-    (placed((0, 10), (0, 10)) + placed((0, 10), status="syncing"), None),
-])
-def test_can_combine_and_why_not(clips, reason):
+def placed(*spans, status: str = "placed", event: str = EVENT_ID, sync: dict | None = None,
+           user: str | None = None) -> list[dict]:
+    """Videos as crew_clips gives them: by default each from another member, without a stored beat grid."""
+    return [{**clip(f"c{i}", a, b, event), "status": status, "user_id": user or f"u_{i}", "sync": sync}
+            for i, (a, b) in enumerate(spans)]
+
+
+def why(clips: list[dict]) -> tuple[str | None, str | None]:
     pieces_ = group_clips.overlaps([c for c in clips if c["status"] == "placed"])
-    assert group_clips.why_not(clips, pieces_) == reason
+    return group_clips.why_not_code(clips, pieces_), group_clips.why_not(clips, pieces_)
+
+
+@pytest.mark.parametrize("clips,code_", [
+    ([], "need_two_videos"),
+    (placed((0, 10)), "need_two_videos"),
+    (placed((0, 10), (0, 10), status="waiting"), "none_placed"),
+    (placed((0, 10)) + placed((0, 10), status="not_placed"), "one_placed"),
+    (placed((0, 10), (0, 10.02), user="u_ana"), "one_placed"),                 # one member's copy is not an angle
+    (placed((0, 10), event="n3") + [{**placed((0, 10), event="n4")[0], "id": "x", "user_id": "u_x"}],
+     "different_events"),
+    (placed((0, 10), (8, 20)), "overlap_too_short"),
+    (placed((0, 10), (7.001, 20)), "overlap_too_short"),
+    (placed((0, 2), (1, 3), (2, 4), (3, 5)), "overlap_too_short"),
+    (placed((0, 10), (7, 20)), "overlap_too_short"),        # exactly 3 s, no beat grid kept: 4 s are needed
+    (placed((0, 10), (6.1, 20)), "overlap_too_short"),
+    (placed((0, 10), (6, 20)), None),                       # 4 s always hold 3 s on the beat
+    (placed((0, 10), (0, 10)) + placed((0, 10), status="syncing"), None),
+    (placed((0, 10), (0, 10), (0, 10.1), user="u_ana"), None),   # 10.1 s is not a copy of 10 s (3 frames longer)
+])
+def test_can_combine_why_not_and_its_code(clips, code_):
+    assert why(clips) == (code_, group_clips.WHY_NOT.get(code_))
+
+
+@pytest.mark.parametrize("overlap_s, bpm, combines", [
+    (3.0, 150, False),     # the review's case: CREW's window is 2.4 s on the beat (7 beats of 0.4 s fit, 6 gaps)
+    (3.2, 128, False),     # 2.81 s on the beat
+    (3.5, 120, True),      # 3.5 s: both ends on a beat
+    (4.0, 100, True),      # 3.6 s
+    (3.3, 150, False),     # CREW takes 6.8 ... 10.0 s (3.2 s), but that last beat is in a video's last frame,
+])                         # which counts a frame earlier here: on this side, a no where CREW says yes is allowed
+def test_can_combine_follows_crews_beat_grid(overlap_s, bpm, combines):
+    clips = placed((0, 10), (10 - overlap_s, 20), sync=grid(bpm))
+    assert why(clips)[0] == (None if combines else "overlap_too_short")
+
+
+def test_a_video_ends_where_crews_picture_length_says():
+    """A phone video's picture can be shorter than its stream says (variable frame rate): CREW cuts it there."""
+    a, b = placed((0, 10), (6, 20))
+    assert why([a, b])[0] is None                                       # 4 s
+    a["sync"] = {"picture_s": 9.0}
+    assert why([a, b])[0] == "overlap_too_short"                        # 3 s for CREW, no grid kept: 4 s needed
+
+
+def test_without_a_beat_grid_but_with_the_tempo_3_s_plus_2_beats_are_needed():
+    """A placed video whose reference could not be heard keeps no grid; another video's tempo still helps."""
+    for overlap_s, combines in ((3.7, False), (3.9, True)):            # 3 s + 2 beats at 150 BPM = 3.8 s
+        a, b = placed((0, 10), (10 - overlap_s, 20))
+        b["sync"] = {"bpm": 150.0}
+        assert why([a, b])[0] == (None if combines else "overlap_too_short"), overlap_s
+
+
+def crew_refuses_on_the_beat(spans: list[tuple[float, float]], music: dict) -> bool:
+    """CREW.plan itself on made-up phones at these master spans (no emotion, every frame usable): does it refuse
+    because the overlap is under 3 s on the beat?"""
+    rows_ = [phone(f"fan_{i}", a, b - a, [], []) for i, (a, b) in enumerate(spans)]
+    clips, syncs, sents, looks = (list(x) for x in zip(*rows_, strict=True))
+    try:
+        CREW.plan(clips, syncs, sents, looks, {**music, "drops": []}, META)
+    except CREW.CrewError as err:
+        return "on the beat" in str(err) or "overlap for only" in str(err)
+    return False
+
+
+def test_can_combine_is_never_true_where_crews_own_plan_refuses():
+    """Against crew.plan itself (not this module's copy of its rules): 2 and 3 phones, overlaps of 2.5 to 4.6 s,
+    4 tempos, 3 beat phases. can_combine true => CREW finds 3 s on the beat. It may say no a little more often (a
+    frame of margin at each end); never when the overlap gives 3 s plus 2 beats."""
+    disagree = []
+    for bpm in (100, 120, 128, 150):
+        for phase in (0.0, 0.13, 0.29):
+            music = grid(bpm, phase, until=40.0)
+            for overlap_s in np.arange(2.5, 4.61, 0.1):
+                for spans in ([(1.0, 11.0), (11.0 - overlap_s, 21.0)],
+                              [(1.0, 11.0), (11.0 - overlap_s, 21.0), (15.0, 25.0)]):
+                    clips = placed(*spans, sync=music)
+                    ours = why(clips)[0] is None
+                    refuses = crew_refuses_on_the_beat(spans, music)
+                    assert not (ours and refuses), (bpm, phase, overlap_s, spans)
+                    if not ours and not refuses:
+                        disagree.append((bpm, phase, round(float(overlap_s), 2)))
+                        assert overlap_s < 3 + 2 * 60 / bpm, (bpm, phase, overlap_s, spans)
+    assert len(disagree) <= 0.1 * 4 * 3 * 22 * 2, disagree
 
 
 def test_the_timeline_shows_every_members_videos_without_emails(env, fan, monkeypatch):
@@ -653,6 +981,8 @@ def test_every_member_can_play_a_video_with_range(env, fan):
     r = bogdan.get(clip["video_url"], headers={"Range": "bytes=10-109"})
     assert r.status_code == 206 and r.content == body[10:110]
     assert r.headers["content-range"] == f"bytes 10-109/{len(body)}"
+    r = bogdan.get(clip["video_url"], headers={"Range": f"bytes={len(body)}-"})
+    assert r.status_code == 416 and r.headers["content-range"] == f"bytes */{len(body)}"
     r = bogdan.get(clip["poster_url"])
     assert (r.status_code, r.headers["content-type"], r.content[:2]) == (200, "image/jpeg", b"\xff\xd8")
 
@@ -707,7 +1037,7 @@ def test_a_rolled_back_leave_keeps_the_files(env, fan):
             groups.remove_clips(group_id, ana.user["id"])
             assert rows() == []
             raise RuntimeError("the leave failed after the clips")
-    time.sleep(0.5)                                         # the helper thread has had its turn
+    wait_until(lambda: not any(t.name == f"remove-crew-videos-{group_id}" for t in threading.enumerate()))
     assert [row["id"] for row in rows()] == [clip_id]
     assert (api.RUNS_DIR / "groups" / group_id / clip_id / "clip.mp4").exists()
 
@@ -781,24 +1111,26 @@ def test_end_to_end_the_stand_in_phones_land_where_they_were_filmed(live, stand_
     for row in rows():
         folder = Path(row["path"]).parent
         written = json.loads((folder / "sync.json").read_text())
-        assert written["status"] == ("not_found" if row["id"] == body["_ids"]["unrelated"] else "ok")
-        assert row["event_id"] == EVENT_ID
+        unrelated = row["id"] == body["_ids"]["unrelated"]
+        assert written["status"] == ("not_found" if unrelated else "ok")
+        assert row["event_id"] == (None if unrelated else EVENT_ID)
+        if not unrelated:     # what can_combine used: CREW's length and the 150 BPM grid heard over the video
+            kept = json.loads(row["sync"])
+            assert kept["picture_s"] == pytest.approx(row["master_end_s"] - row["master_start_s"], abs=1 / 30)
+            assert kept["bpm"] == pytest.approx(150, abs=0.5)
+            beats = np.array(kept["beats"])
+            assert np.abs(beats - np.round(beats / 0.4) * 0.4).max() < 0.01          # on the concert's beats
+            assert beats[0] <= row["master_start_s"] + 0.4 and np.abs(np.diff(beats) - 0.4).max() < 0.01   # no gap
 
 
 @needs_footage
 def test_end_to_end_fan_01_to_fan_04_overlap_as_in_the_ground_truth(tmp_path, monkeypatch):
-    """BE-11's done-when: dropping fan_01 ... fan_04 gives the overlaps of footage/ground_truth.json within 1 ms."""
+    """BE-11's done-when: dropping fan_01 ... fan_04 gives the places and overlaps of footage/ground_truth.json (start
+    and end of every phone) within 1 ms, through the real queue() and the crew videos' real Worker."""
     monkeypatch.setattr(api, "RUNS_DIR", tmp_path / "web")
     with_events(monkeypatch, [TEST_EVENT], ROOT / "footage" / "metadata.json")
-    worker = group_clips_api.new_worker()
-    monkeypatch.setattr(group_clips_api, "worker", worker)
     truth = json.loads((ROOT / "footage" / "ground_truth.json").read_text())["fans"]
     files = {f"fan_0{i}": ROOT / "footage" / "fans" / f"fan_0{i}.mp4" for i in range(1, 5)}
-    spans = {}
-    for name, path in files.items():
-        info = probe(str(path))
-        start = truth[name]["master_offset_s"]
-        spans[name] = (start, start + min(info["video"]["duration"], info["audio"]["duration"]))
-    with TestClient(api.app):
+    spans = {name: (truth[name]["master_offset_s"], truth[name]["master_end_s"]) for name in files}
+    with real_worker(monkeypatch), TestClient(api.app):
         crew_drop_and_check([_signup("ana"), _signup("bogdan")], files, spans)
-    worker.stop(timeout_s=60)

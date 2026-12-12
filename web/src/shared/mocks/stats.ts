@@ -7,6 +7,7 @@
 import type { Post } from '../posts';
 import type { PostStats, Snapshot, StatsSource } from '../stats';
 import { mockClips } from './clips';
+import { mockTikTok } from './tiktok';
 import type { MockAnswer, MockRoute } from '.';
 
 const STEP_MS = 15 * 60_000;
@@ -17,27 +18,28 @@ const refreshedAt = new Map<string, number>();
 const findPost = (clipId: string, postId: string): Post | undefined => mockClips.find((c) => c.id === clipId)?.posts.find((p) => p.id === postId);
 const sourceOf = (post: Post): StatsSource => (post.video_id.endsWith('777') ? 'tiktok' : 'simulated');
 
-function snapshot(post: Post, at: number): Snapshot {
+export function snapshot(post: Post, at: number): Snapshot {
   const seed = Number(post.video_id.slice(-3)) || 1;
   const views = Math.round(1200 + seed * 7 + ((at - Date.parse(post.linked_at)) / STEP_MS + POINTS) ** 1.6 * 90);
   return { fetched_at: new Date(at).toISOString(), views, likes: Math.round(views * 0.11), comments: Math.round(views * 0.006), shares: Math.round(views * 0.03), source: sourceOf(post) };
 }
 
-function stats(post: Post): PostStats {
+export function stats(post: Post): PostStats {
   const now = Date.now();
   const history = Array.from({ length: POINTS }, (_, i) => snapshot(post, now - (POINTS - 1 - i) * STEP_MS));
   const body: PostStats = {
     source: sourceOf(post), latest: history[history.length - 1], history,
     last_error: post.video_id.endsWith('500') ? 'TikTok did not answer' : null,
     next_refresh_at: post.status === 'gone' ? null : new Date(now + STEP_MS).toISOString(),
+    demo_tiktok: mockTikTok().connected,
   };
   if (post.video_id.endsWith('410')) post.status = 'gone';
   return body;
 }
 
-const notFound: MockAnswer = { status: 404, body: { detail: 'no such post', code: 'not_found' } };
+export const notFound: MockAnswer = { status: 404, body: { detail: 'no such post', code: 'not_found' } };
 
-function refresh(post: Post): MockAnswer {
+export function refresh(post: Post): MockAnswer {
   const wait = REFRESH_EVERY_MS - (Date.now() - (refreshedAt.get(post.id) ?? 0));
   if (wait > 0) {
     const retryAfterS = Math.ceil(wait / 1000);
