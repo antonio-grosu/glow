@@ -16,7 +16,7 @@
     POST   /api/groups/{id}/runs                  -> 201 {"id"}: a crew edit (BE-13, glow/crew_runs.py), queued and
              followed like a solo clip (/api/runs/{id}/events, /files/{name}, /api/clips/{id}/download).
              403 terms_not_accepted; 409 crew_run_in_progress (+ id, the edit to follow); 409 cannot_combine
-             (+ why_not). POST /api/runs/{id}/retry: any current member, the same 409 crew_run_in_progress.
+             (+ why_not, why_not_code). POST /api/runs/{id}/retry: any current member, the same 409 crew_run_in_progress.
 
     GroupClip = {"id", "user": {"user_id", "display_name"}, "original_name", "duration_s", "status",
                  "sync": {"status", "confidence", "artist", "song", "section"} | null, "master_start_s",

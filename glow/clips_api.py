@@ -42,7 +42,7 @@ def _find_clip(clip_id: str, user: dict) -> dict:
 def _summary_for(clip: dict, user: dict) -> dict:
     """The owner's ClipSummary; for the staff member the clip is assigned to, the StaffClip (BE-15), which carries
     nothing that names the fan: no file name, no TikTok author name, title or @handle."""
-    if clip.get("assigned_to") != user["id"]:   # BE-13: crew members other than the starter get the ClipSummary too
+    if clip["user_id"] == user["id"] or clip.get("assigned_to") != user["id"]:   # BE-13: and every crew member
         return summary(clip, user["id"])
     from glow import staff_api   # here, not at the top: staff_api builds on this module's summary()
     return staff_api.staff_clip(clip)
