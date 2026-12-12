@@ -1,12 +1,15 @@
-/** Tiny hash router: #/login, #/clips, #/upload, #/studio/<clipId>, #/result/<clipId>, #/crew[/<id>], #/join/<code>, #/perks[/<perk id>], #/staff/<page>. Deep links make the screens easy to verify. */
+/** Tiny hash router: #/login, #/reset/<token>, #/clips, #/upload, #/studio/<clipId>, #/result/<clipId>, #/crew[/<id>], #/join/<code>, #/perks[/<perk id>], #/staff/<page>. Deep links make the screens easy to verify. */
 import { useEffect, useState } from 'react';
 
-export type Route = { name: 'login' | 'clips' | 'upload' | 'studio' | 'result' | 'crew' | 'join' | 'perks' | 'staff'; param?: string };
+export type Route = { name: 'login' | 'reset' | 'clips' | 'upload' | 'studio' | 'result' | 'crew' | 'join' | 'perks' | 'staff'; param?: string };
 export function parse(hash: string): Route {
   const [, name, param] = hash.replace(/^#/, '').split('/');
-  if (name === 'clips' || name === 'upload' || name === 'studio' || name === 'result' || name === 'crew' || name === 'join' || name === 'perks' || name === 'staff') return { name, param };
+  if (name === 'reset' || name === 'clips' || name === 'upload' || name === 'studio' || name === 'result' || name === 'crew' || name === 'join' || name === 'perks' || name === 'staff') return { name, param };
   return { name: 'login' };
 }
+/** The routes a signed-out visitor may open; any other route sends them to sign in. */
+export const PUBLIC_ROUTES: readonly Route['name'][] = ['login', 'reset'];
+export const isPublic = (route: Route) => PUBLIC_ROUTES.includes(route.name);
 export const go = (path: string) => { if (location.hash !== `#${path}`) location.hash = path; };
 export function useRoute() {
   const [r, setR] = useState(() => parse(location.hash));

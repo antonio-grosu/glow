@@ -19,6 +19,8 @@ const DEMO_USER: User = { id: 'demo', role: 'fan', display_name: USER.name, emai
 const FAN_HOME = '/clips';
 const STAFF_HOME = '/staff/insights';
 const STAFF_PAGES = ['insights', 'events', 'clips'];
+/** Screens only for the signed-out: a signed-in visitor goes on to their landing page, also right after a reset. */
+const SIGNED_OUT_ONLY: Route['name'][] = ['login', 'reset'];
 
 const postJson = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
 
@@ -74,7 +76,7 @@ export function initialsOf(user: User): string {
   return initials.toUpperCase();
 }
 
-export const canOpen = (role: User['role'], route: Route) => (role === 'staff' ? route.name === 'staff' && STAFF_PAGES.includes(route.param ?? '') : route.name !== 'staff' && route.name !== 'login');
+export const canOpen = (role: User['role'], route: Route) => (role === 'staff' ? route.name === 'staff' && STAFF_PAGES.includes(route.param ?? '') : route.name !== 'staff' && !SIGNED_OUT_ONLY.includes(route.name));
 
 const homeOf = (role: User['role']) => (role === 'staff' ? STAFF_HOME : FAN_HOME);
 
@@ -86,7 +88,7 @@ function takeLandingPath(role: User['role']): string {
 
 export function redirectFor(user: User, route: Route): string | null {
   if (canOpen(user.role, route)) return null;
-  return route.name === 'login' ? takeLandingPath(user.role) : homeOf(user.role);
+  return SIGNED_OUT_ONLY.includes(route.name) ? takeLandingPath(user.role) : homeOf(user.role);
 }
 
 export const minutesToWait = (retryAfterS: number) => Math.max(1, Math.ceil(retryAfterS / 60));
