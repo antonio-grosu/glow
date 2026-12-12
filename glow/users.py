@@ -1,6 +1,6 @@
 """GLOW's accounts in the database (the `users` table), and the command the team uses to manage them.
 
-    python -m glow.users add-staff --email ana@example.com [--name "Ana"] [--random-password]
+    python -m glow.users add-staff --email ana@example.com [--name "Ana"] [--random-password]   (then a share-out)
     python -m glow.users list
     python -m glow.users set-password --email ana@example.com [--random-password]   (also ends a login lockout)
     python -m glow.users deactivate --email ana@example.com   (no more clips; their open ones are shared out, BE-15)
@@ -67,9 +67,9 @@ def find_user(email: str) -> dict | None:
 
 
 def list_users() -> list[dict]:
-    """Every account, oldest first, without password hashes."""
+    """Every account, oldest first, without password hashes; `active` says whether a staff member gets clips."""
     return db.connect().execute(
-        "SELECT id, email, role, display_name, created_at FROM users ORDER BY created_at, id").fetchall()
+        "SELECT id, email, role, active, display_name, created_at FROM users ORDER BY created_at, id").fetchall()
 
 
 def set_password(email: str, password: str) -> int:
@@ -119,13 +119,17 @@ def _add_staff(args) -> None:
     print(f"staff account {user['id']} created for {auth.mask_email(user['email'])}")
     if generated:
         _show_password_once(password)
+    from glow import assign   # here, not at the top: only the staff commands need it
+    made, waiting = assign.assign_waiting()   # BE-15: a new staff member gets the clips that wait for someone
+    _print_share_out(assign.shares_of(made), waiting)
 
 
 def _list(args) -> None:
     rows = list_users()
-    print(f"{'id':<10} {'role':<6} {'email':<32} {'display name':<20} created")
+    print(f"{'id':<10} {'role':<6} {'active':<6} {'email':<32} {'display name':<20} created")
     for row in rows:
-        print(f"{row['id']:<10} {row['role']:<6} {auth.mask_email(row['email']):<32} "
+        active = ("yes" if row["active"] else "no") if row["role"] == "staff" else "-"
+        print(f"{row['id']:<10} {row['role']:<6} {active:<6} {auth.mask_email(row['email']):<32} "
               f"{row['display_name'] or '-':<20} {row['created_at']}")
     print(f"{len(rows)} account(s)")
 
@@ -157,11 +161,15 @@ def _set_active(args) -> None:
     if user["role"] != "staff":
         sys.exit(f"not changed: {who} is not a staff account")
     result = (assign.activate if args.active else assign.deactivate)(user["id"])
-    shares = ", ".join(f"{staff_id} +{n}" for staff_id, n in sorted(result["assigned"].items())) or "none"
     print(f"staff account {user['id']} ({who}) {'activated' if args.active else 'deactivated'}")
     if not args.active:
         print(f"{result['released']} open clip(s) released to be shared out again")
-    print(f"clips assigned: {shares}; {result['waiting']} waiting for an active staff member")
+    _print_share_out(result["assigned"], result["waiting"])
+
+
+def _print_share_out(assigned: dict[str, int], waiting: int) -> None:
+    shares = ", ".join(f"{staff_id} +{n}" for staff_id, n in sorted(assigned.items())) or "none"
+    print(f"clips assigned: {shares}; {waiting} waiting for an active staff member")
 
 
 def main(argv: list[str] | None = None) -> None:
