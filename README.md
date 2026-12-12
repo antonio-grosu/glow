@@ -244,6 +244,26 @@ posts are for analysis only: they never count for perks (team decision Q15) and 
   come from TikTok, so it stays empty until TikTok connect; `simulated` (the default) is labelled. Staff see only
   these aggregates, never a fan's posts.
 
+### Perks
+
+Fans unlock perks for posting their GLOW clips (contract in `docs/planning/user-stories-plan.md`, BE-09; catalogue in
+`data/perks.json`; code in `glow/perks.py` and `glow/perks_api.py`).
+
+- `GET /api/me/perks[?festival=<id>]` lists the fan's `unlocked` perks (title, description, the `code` of a festival
+  perk, `demo`, the clip that unlocked it) and the `locked` ones with their rule and `progress`
+  (`{"current": 2, "target": 3, "unit": "nights" | "views"}`). Without `festival`, every festival's perks;
+  `400 unknown_festival` for an unknown id.
+- `GET /api/me` adds `"badges": [{"perk_id", "title"}]`.
+- Perks unlock on rules GLOW can trust, checked after a link, after each stats refresh and at the end of each run:
+  the first linked post of a festival, a number of different nights with a finished edit, a views threshold. A post
+  counts only if it is checked or verified; posts made without GLOW never count. Staff picks and crew edits come
+  with BE-15 and BE-13.
+- **DEMO:** a festival perk is a placeholder until the festival approves it, and views count for real only on TikTok's
+  own numbers for a verified post. Either way the perk shows `"demo": true` and its code is never given at the festival.
+- A perk unlocks once per fan and is never taken back. Festival perks get an 8-character code that staff redeem.
+- **Priority lane:** a fan who unlocks it gets their clips edited first until the end of that event night (or the next
+  06:00 in Romania when that end is unknown or past). At least every second clip the worker starts is a normal one.
+
 ### Good to know
 
 - `docker compose run --rm glow <command>` runs one command in a fresh container and removes it afterwards.

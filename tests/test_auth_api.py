@@ -84,7 +84,7 @@ def test_signup_201_signs_in_and_returns_the_user(client):
     assert user["id"].startswith("u_")
     [row] = rows("users")
     assert row["email"] == EMAIL and row["password_hash"].startswith("scrypt$")
-    assert client.get("/api/me").json() == {"user": user}
+    assert client.get("/api/me").json() == {"user": user, "badges": []}     # badges: BE-09
 
 
 def test_cookie_flags_without_https(client):

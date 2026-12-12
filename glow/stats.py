@@ -36,7 +36,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal, Protocol, runtime_checkable
 
-from glow import db
+from glow import db, perks
 from glow.auth import env_limit, iso, parse_iso, utc_now
 
 Source = Literal["tiktok", "simulated"]
@@ -302,6 +302,7 @@ def save(results: Mapping[PostId, Result], now: datetime) -> None:
             else:
                 conn.execute("UPDATE clip_posts SET last_refresh_at = ?, last_error = ? WHERE id = ?",
                              (iso(now), result.detail, post_id))
+    perks.after_refresh([post_id for post_id, result in results.items() if isinstance(result, Snapshot)])  # BE-09
 
 
 def get_post(clip_id: str | None, post_id: str, user_id: str) -> dict | None:

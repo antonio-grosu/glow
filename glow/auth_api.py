@@ -2,7 +2,7 @@
 
     POST /api/auth/signup  {"email", "password", "display_name"?, "terms_version"}  -> 201 {"user": User} + cookie
     POST /api/auth/login   {"email", "password"}                                    -> 200 {"user": User} + cookie
-    GET  /api/me                                                                    -> 200 {"user": User}
+    GET  /api/me                                              -> 200 {"user": User, "badges": [{"perk_id", "title"}]}
     POST /api/auth/logout                                                           -> 204, cookie cleared
 
     User = {"id": "u_8f3k2a", "role": "fan" | "staff", "display_name": str | None, "email_masked": "a•••@gmail.com",
@@ -27,7 +27,7 @@ from datetime import timedelta
 
 from fastapi import APIRouter, Depends, Request, Response
 
-from glow import auth, db, terms, users
+from glow import auth, db, perks, terms, users
 from glow.errors import ApiError
 
 MAX_BODY_BYTES = 16 * 1024   # an email, a password and a name fit many times over
@@ -268,8 +268,8 @@ def login(request: Request, response: Response, body: dict = Depends(json_object
 
 @router.get("/api/me")
 def me(user: dict = Depends(current_user)) -> dict:
-    """Who is signed in."""
-    return {"user": public_user(user)}
+    """Who is signed in, and their badges (BE-09: [{"perk_id", "title"}], first unlocked first)."""
+    return {"user": public_user(user), "badges": perks.badges(user["id"])}
 
 
 @router.post("/api/auth/logout", status_code=204)

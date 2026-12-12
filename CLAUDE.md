@@ -135,6 +135,9 @@ glow/
   password_reset_api.py  # POST /api/auth/password-reset (always 202) and /confirm (410 reset_link_expired)
   groups.py         # crews, no HTTP: create, 8-character invite codes, join (8 members max, BEGIN IMMEDIATE), leave
   groups_api.py     # /api/groups: create, list, detail, invite preview, join, leave (BE-10)
+  perks.py          # perks (BE-09): catalogue data/perks.json, the trusted rules, evaluate() + hooks, codes, wallet
+  perks_api.py      # GET /api/me/perks (unlocked + locked with progress); badges in GET /api/me
+  worker.py         # the editing worker: one clip at a time, priority lane first, every second start a normal clip
   echo_api.py       # GET /api/staff/insights/edits (staff only): ECHO's median views and shares per kind of edit
   posts.py          # TikTok link checks, no database: first URL, TikTok's hosts only, short links (3 redirects, 5 s), oEmbed, the video's page (checked)
   posts_api.py      # /api/clips/{id}/posts: link (201 Post) and unlink a TikTok post; posts in the clip responses (BE-06);
