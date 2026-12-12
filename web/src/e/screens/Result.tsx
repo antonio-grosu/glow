@@ -1,20 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { useUniverse, Hud } from '../App';
 import { AGENT, CLIPS, type AgentId } from '../../shared/data';
-import { mediaUrl, type Edl, type SentData } from '../../shared/media';
+import { MOMENT, type RunScript } from '../../shared/pipeline';
 import { analyserFor, levels } from '../../shared/audio';
-import { fmtT, fmtViews } from '../../shared/format';
+import { count, fmtT, fmtViews } from '../../shared/format';
 import { go } from '../../shared/router';
 
 /** Before / after with the festival planet behind (concept E). */
-export function Result({ clipId, beforeSrc, afterName, data, isChoir, onRerun }: { clipId: string; beforeSrc: string; afterName: string; data: { sent: SentData; edl: Edl }; isChoir: boolean; onRerun: () => void }) {
+export function Result({ clipId, beforeSrc, afterSrc, results, isChoir, simulated, onRerun }: { clipId: string; beforeSrc: string; afterSrc: string; results: RunScript['results']; isChoir: boolean; simulated: boolean; onRerun: () => void }) {
   const uni = useUniverse();
   const a = useRef<HTMLVideoElement>(null); const b = useRef<HTMLVideoElement>(null);
   const [sound, setSound] = useState<'after' | 'before'>('after');
   const [posted, setPosted] = useState(false);
   const clip = CLIPS.find((c) => c.id === clipId);
   const views = clip?.views ?? 31200; const raw = isChoir ? 24600 : clip?.rawViewsEstimate ?? 9800;
-  const edl = data.edl;
   useEffect(() => {
     const A = a.current!, B = b.current!; A.currentTime = 0; B.currentTime = 0;
     const an = analyserFor(A); if (uni) uni.levelSource = () => levels(an).rms;
@@ -25,14 +24,11 @@ export function Result({ clipId, beforeSrc, afterName, data, isChoir, onRerun }:
   const restart = () => { if (a.current && b.current) { a.current.currentTime = 0; b.current.currentTime = 0; void a.current.play(); void b.current.play(); } };
   const did = isChoir
     ? [['choir', 'CHOIR', '214 telefoane, același refren', 'montaj pe beat · mozaic la drop'], ['sync', 'SYNC', 'Fiecare telefon aliniat la ±40 ms', 'pe ceasul scenei'], ['echo', 'ECHO', 'Pentru contul festivalului și al artistului', 'date simulate']]
-    : [['hook', 'HOOK', 'Începe cu țipătul tău de la drop', `${fmtT(data.sent.peaks.find((p) => p.type === 'scream' && p.strength > 0.9)?.t ?? 19.4)} → 0:00`],
-       ['pow', 'POW', `${edl.metrics.cuts} tăieturi pe beat · tu în ${Math.round(edl.metrics.fan_pov_ratio * 100)}%`, 'Dronă ×2 · Scenă · Din spatele artistului'],
-       ['sent', 'SENT', 'Vocea ta mai sus la țipete, vorba −9 dB', 'niciun sunet adăugat'],
-       ['sync', 'SYNC', 'Yeat · «Talk» · 00:26:07 în set', 'potrivit cu camerele oficiale']];
+    : whatTheAgentsDid(results);
   return (
     <div className="result">
       <div className="r-left">
-        <span className="kicker">{isChoir ? 'CHOIR · un clip din 214 telefoane' : 'Misiune încheiată'}</span>
+        <span className="kicker">{isChoir ? 'CHOIR · un clip din 214 telefoane' : 'Misiune încheiată'}{simulated && ' · simulat'}</span>
         <h2 className="title-m">{isChoir ? 'Refrenul, cântat de toată plaja.' : 'Arată ca de festival. Sună ca tine.'}</h2>
         <ul className="did">
           {did.map(([k, n, b2, s]) => <li key={n} style={{ ['--c' as string]: AGENT[k as AgentId].color }}><span>{n}</span><b>{b2}</b><small>{s}</small></li>)}
@@ -46,7 +42,7 @@ export function Result({ clipId, beforeSrc, afterName, data, isChoir, onRerun }:
         </figure>
         <figure className={`aft ${sound === 'after' ? 'snd' : ''}`} onClick={() => setSound('after')}>
           <figcaption>{isChoir ? 'CHOIR · 214 telefoane' : 'După GLOW'}</figcaption>
-          <div className="ph glow"><video ref={a} src={mediaUrl(afterName)} playsInline loop /></div>
+          <div className="ph glow"><video ref={a} src={afterSrc} playsInline loop /></div>
           <span className="spk">{sound === 'after' ? '● sunet' : 'apasă pentru sunet'}</span>
         </figure>
       </div>
@@ -68,4 +64,16 @@ export function Result({ clipId, beforeSrc, afterName, data, isChoir, onRerun }:
       </div>
     </div>
   );
+}
+
+function whatTheAgentsDid({ sync, sent, pow, hook }: RunScript['results']): string[][] {
+  const screams = sent?.peaks.filter((p) => p.type === 'scream').length ?? 0;
+  return [
+    hook ? ['hook', 'HOOK', `Începe cu ${MOMENT[hook.kind] ?? hook.kind}`, `${fmtT(hook.from)} → 0:00`] : ['hook', 'HOOK', 'Clipul rămâne în ordinea lui', 'niciun moment nu l-a putut deschide'],
+    ['pow', 'POW', `${count(pow?.cuts ?? 0, 'tăietură', 'tăieturi')} pe beat · tu în ${Math.round((pow?.fanPov ?? 1) * 100)}%`, pow?.officials.join(' · ') || 'doar unghiul tău'],
+    ['sent', 'SENT', [screams ? 'Vocea ta mai sus la țipete' : 'Sunetul tău, cum a fost', sent?.ducked ? 'vorba din jur mai încet' : ''].filter(Boolean).join(', '), 'niciun sunet adăugat'],
+    sync?.status === 'ok'
+      ? ['sync', 'SYNC', `${sync.artist} · «${sync.song}» · ${sync.setTime} în set`, 'potrivit cu sunetul camerei de scenă']
+      : ['sync', 'SYNC', 'Momentul din concert nu e sigur', 'fără camere oficiale'],
+  ];
 }

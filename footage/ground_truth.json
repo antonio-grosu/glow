@@ -31,5 +31,296 @@
       "master_offset_s": 12.0,
       "master_end_s": 22.4
     }
+  },
+  "sent": {
+    "fan_01": {
+      "events": [
+        {
+          "type": "speech",
+          "start": 3.0,
+          "end": 6.0,
+          "strength": 0.6
+        },
+        {
+          "type": "cheering",
+          "start": 9.0,
+          "end": 11.5,
+          "strength": 0.9
+        },
+        {
+          "type": "scream",
+          "start": 9.05,
+          "end": 10.15,
+          "strength": 0.86
+        },
+        {
+          "type": "singing",
+          "start": 13.0,
+          "end": 18.6,
+          "strength": 0.7
+        },
+        {
+          "type": "cheering",
+          "start": 19.4,
+          "end": 21.9,
+          "strength": 0.9
+        },
+        {
+          "type": "scream",
+          "start": 19.45,
+          "end": 20.85,
+          "strength": 0.96
+        }
+      ],
+      "voice": "footage/truth/fan_01_voice.wav",
+      "music": "footage/truth/fan_01_music.wav",
+      "rebuilt_vs_mp4": {
+        "correlation": 0.9964,
+        "snr_db": 21.4
+      }
+    },
+    "fan_02": {
+      "events": [
+        {
+          "type": "cheering",
+          "start": 7.0,
+          "end": 9.5,
+          "strength": 0.9
+        },
+        {
+          "type": "scream",
+          "start": 7.05,
+          "end": 8.15,
+          "strength": 0.76
+        },
+        {
+          "type": "singing",
+          "start": 11.0,
+          "end": 16.6,
+          "strength": 0.62
+        },
+        {
+          "type": "cheering",
+          "start": 17.4,
+          "end": 19.9,
+          "strength": 0.9
+        },
+        {
+          "type": "scream",
+          "start": 17.45,
+          "end": 18.85,
+          "strength": 0.86
+        }
+      ],
+      "voice": "footage/truth/fan_02_voice.wav",
+      "music": "footage/truth/fan_02_music.wav",
+      "rebuilt_vs_mp4": {
+        "correlation": 0.9958,
+        "snr_db": 20.7
+      }
+    },
+    "fan_03": {
+      "events": [
+        {
+          "type": "cheering",
+          "start": 0.0,
+          "end": 0.5,
+          "strength": 0.9
+        },
+        {
+          "type": "singing",
+          "start": 2.0,
+          "end": 7.6,
+          "strength": 0.42
+        },
+        {
+          "type": "cheering",
+          "start": 8.4,
+          "end": 10.4,
+          "strength": 0.9
+        },
+        {
+          "type": "scream",
+          "start": 8.45,
+          "end": 9.85,
+          "strength": 0.62
+        }
+      ],
+      "voice": "footage/truth/fan_03_voice.wav",
+      "music": "footage/truth/fan_03_music.wav",
+      "rebuilt_vs_mp4": {
+        "correlation": 0.9956,
+        "snr_db": 20.5
+      }
+    },
+    "fan_04": {
+      "events": [
+        {
+          "type": "cheering",
+          "start": 0.0,
+          "end": 0.5,
+          "strength": 0.9
+        },
+        {
+          "type": "singing",
+          "start": 2.0,
+          "end": 7.6,
+          "strength": 0.46
+        },
+        {
+          "type": "cheering",
+          "start": 8.4,
+          "end": 10.4,
+          "strength": 0.9
+        },
+        {
+          "type": "scream",
+          "start": 8.45,
+          "end": 9.85,
+          "strength": 0.67
+        }
+      ],
+      "voice": "footage/truth/fan_04_voice.wav",
+      "music": "footage/truth/fan_04_music.wav",
+      "rebuilt_vs_mp4": {
+        "correlation": 0.9957,
+        "snr_db": 20.6
+      }
+    },
+    "fan_05": {
+      "events": [
+        {
+          "type": "cheering",
+          "start": 0.0,
+          "end": 0.5,
+          "strength": 0.9
+        },
+        {
+          "type": "singing",
+          "start": 2.0,
+          "end": 7.6,
+          "strength": 0.59
+        },
+        {
+          "type": "cheering",
+          "start": 8.4,
+          "end": 10.4,
+          "strength": 0.9
+        },
+        {
+          "type": "scream",
+          "start": 8.45,
+          "end": 9.85,
+          "strength": 0.83
+        }
+      ],
+      "voice": "footage/truth/fan_05_voice.wav",
+      "music": "footage/truth/fan_05_music.wav",
+      "rebuilt_vs_mp4": {
+        "correlation": 0.9964,
+        "snr_db": 21.4
+      }
+    },
+    "fan_06": {
+      "events": [
+        {
+          "type": "cheering",
+          "start": 0.0,
+          "end": 0.5,
+          "strength": 0.9
+        },
+        {
+          "type": "singing",
+          "start": 2.0,
+          "end": 7.6,
+          "strength": 0.54
+        },
+        {
+          "type": "cheering",
+          "start": 8.4,
+          "end": 10.4,
+          "strength": 0.9
+        },
+        {
+          "type": "scream",
+          "start": 8.45,
+          "end": 9.85,
+          "strength": 0.77
+        }
+      ],
+      "voice": "footage/truth/fan_06_voice.wav",
+      "music": "footage/truth/fan_06_music.wav",
+      "rebuilt_vs_mp4": {
+        "correlation": 0.9967,
+        "snr_db": 21.8
+      }
+    }
+  },
+  "music": {
+    "bpm": 150,
+    "first_beat_s": 0.0,
+    "drops_s": [
+      10.0,
+      20.4
+    ],
+    "_note": "master timeline: a beat every 60/bpm s from first_beat_s (web/tools/footage/audio.py)"
+  },
+  "look": {
+    "_note": "blocked: clip-time intervals where something is in front of the lens (the generator's); blocked_visible: the part where it hides at least about a quarter of the picture (by eye); shake: the generator's handheld amount (1 = a normal phone, 0.03 = a tripod)",
+    "fan_01": {
+      "blocked": [
+        [
+          14.2,
+          15.1
+        ]
+      ],
+      "blocked_visible": [
+        [
+          14.4,
+          14.933
+        ]
+      ],
+      "shake": 1.0
+    },
+    "fan_02": {
+      "blocked": [],
+      "blocked_visible": [],
+      "shake": 0.8
+    },
+    "fan_03": {
+      "blocked": [],
+      "blocked_visible": [],
+      "shake": 0.7
+    },
+    "fan_04": {
+      "blocked": [],
+      "blocked_visible": [],
+      "shake": 0.6
+    },
+    "fan_05": {
+      "blocked": [],
+      "blocked_visible": [],
+      "shake": 0.9
+    },
+    "fan_06": {
+      "blocked": [],
+      "blocked_visible": [],
+      "shake": 1.1
+    },
+    "stage_cam": {
+      "blocked": [],
+      "blocked_visible": [],
+      "shake": 0.03
+    },
+    "drone": {
+      "blocked": [],
+      "blocked_visible": [],
+      "shake": 0.02
+    },
+    "behind": {
+      "blocked": [],
+      "blocked_visible": [],
+      "shake": 0.03
+    }
   }
 }

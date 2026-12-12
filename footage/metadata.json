@@ -1,6 +1,8 @@
 {
   "_note": "SIMULATED: synthetic concert rendered by web/tools/footage; placeholder until we film our mini-event.",
   "event": "Beach, Please! 2026 (test mini-event)",
+  "festival": "Beach, Please!",
+  "place": "Costinești",
   "master_timeline": "seconds from the start of the official recording (the stage feed); every source is placed on it",
   "sets": [
     {
@@ -39,6 +41,7 @@
       "name": "stage_cam",
       "file": "footage/official/stage_cam.mp4",
       "kind": "official",
+      "role": "close",
       "master_offset_s": 0.0,
       "width": 1280,
       "height": 720
@@ -47,6 +50,7 @@
       "name": "drone",
       "file": "footage/official/drone.mp4",
       "kind": "official",
+      "role": "wide",
       "master_offset_s": 0.0,
       "width": 1280,
       "height": 720
@@ -55,6 +59,7 @@
       "name": "behind",
       "file": "footage/official/behind.mp4",
       "kind": "official",
+      "role": "crowd",
       "master_offset_s": 0.0,
       "width": 1280,
       "height": 720

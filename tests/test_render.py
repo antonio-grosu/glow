@@ -1,5 +1,6 @@
 """The renderer, checked by glow.verify against the source files; and the checks themselves, proven to catch errors."""
 import copy
+import json
 
 import pytest
 
@@ -53,6 +54,12 @@ def test_layouts_slow_motion_and_gain(tmp_path):
     # letterbox: black bands above and below the 16:9 drone picture, picture in the middle
     frame = decode_frames(out, "scale=108:192", 108, 192, start=2.0, dur=1 / 30)[0]
     assert frame[:30].mean() < 3 and frame[-30:].mean() < 3 and frame[80:110].mean() > 10
+    # and the check catches a renderer that ignored that -6 dB: the same clip against an EDL that asks for 0 dB there
+    # must fail, and an EDL asking for -6 dB on another segment too
+    for i, gain in ((2, 0.0), (0, -6.0)):
+        wrong = json.loads(json.dumps(edl))
+        wrong["segments"][i].setdefault("audio", {})["gain_db"] = gain
+        assert any(f.startswith("segment gains") for f in failed(verify(wrong, out))), (i, gain)
 
 
 def test_render_refuses_an_invalid_edl(demo_edl, tmp_path):

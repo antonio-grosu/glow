@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useCore } from '../App';
 import { AGENT, type AgentId } from '../../shared/data';
-import { mediaUrl, posterUrl, useClipData, type Edl, type SentData } from '../../shared/media';
-import { buildRun, camName, useRun, type RunScript } from '../../shared/pipeline';
+import type { GlowRun } from '../../shared/backend';
+import { posterUrl, type Edl, type SentData } from '../../shared/media';
+import { camName, MOMENT, replayLimit, useRun, type RunScript } from '../../shared/pipeline';
 import { analyserFor, levels } from '../../shared/audio';
-import { fmtT } from '../../shared/format';
+import { count, fmtT } from '../../shared/format';
+import { go } from '../../shared/router';
 import { getState } from '../../shared/store';
 
 type Phase = 'intro' | 'running' | 'assembling' | 'done';
@@ -16,13 +18,10 @@ const STEPS: { k: 'sync' | 'sent' | 'pow' | 'hook' | 'render'; label: string }[]
  * The editing moment, inside GLOW's core (concept A): the clip dissolves into the planet, the agent-moons
  * work one by one, and the edit comes back out exactly where the result screen will show it.
  */
-export function CoreStudio({ clipId, onDone }: { clipId: string; onDone: () => void }) {
+export function CoreStudio({ clipId, beforeSrc, glowRun, script, onDone, onRetry }: { clipId: string; beforeSrc: string; glowRun: GlowRun; script: RunScript; onDone: () => void; onRetry: () => void }) {
   const world = useCore();
-  const data = useClipData(clipId);
-  const isChoir = clipId === 'choir';
   const local = getState().localFile;
-  const beforeSrc = local ?? mediaUrl(isChoir ? 'fan_04' : clipId.startsWith('fan_') ? clipId : 'fan_01');
-  const afterName = isChoir ? 'choir' : 'glow_fan_01';
+  const { sent, edl } = glowRun.input;
   const [phase, setPhase] = useState<Phase>('intro');
   const [speed, setSpeed] = useState(1);
   const [dissolved, setDissolved] = useState(false);
@@ -30,13 +29,11 @@ export function CoreStudio({ clipId, onDone }: { clipId: string; onDone: () => v
   const assembleVid = useRef<HTMLVideoElement>(null);
   const assembleBox = useRef<HTMLDivElement>(null);
 
-  const script = useMemo(() => (data ? buildRun(data.sent, data.edl, data.sent.duration) : null), [data]);
-  const { t, state } = useRun(script, { running: phase === 'running', speed });
-
+  const { t, state } = useRun(script, { running: phase === 'running' && !glowRun.error, speed, limit: replayLimit(glowRun.input, glowRun.finished) });
 
   // start: play the raw clip with sound, then dissolve it into the planet
   useEffect(() => {
-    if (phase !== 'intro' || !script) return;
+    if (phase !== 'intro') return;
     const v = before.current!;
     const a = analyserFor(v);
     if (world) world.levelSource = () => levels(a).rms;
@@ -47,7 +44,7 @@ export function CoreStudio({ clipId, onDone }: { clipId: string; onDone: () => v
       world?.dissolve(v, v.getBoundingClientRect(), () => setDissolved(true));
     }, 1300);
     return () => clearTimeout(id);
-  }, [phase, script, world]);
+  }, [phase, world]);
 
   // agents -> moons
   useEffect(() => {
@@ -88,6 +85,11 @@ export function CoreStudio({ clipId, onDone }: { clipId: string; onDone: () => v
     setTimeout(go2, 900);
   }, [state?.done, phase, world]);
 
+  useEffect(() => {
+    if (!glowRun.error) return;
+    world?.setActive(null); world?.setBusy(0);
+  }, [glowRun.error, world]);
+
   useEffect(() => () => { if (world) world.levelSource = null; before.current?.pause(); }, [world]);
 
   return (
@@ -109,7 +111,7 @@ export function CoreStudio({ clipId, onDone }: { clipId: string; onDone: () => v
           <span className="clock">{fmtT(t)}</span>
           <button className={speed === 1 ? 'on' : ''} onClick={() => setSpeed(1)}>×1</button>
           <button className={speed === 2 ? 'on' : ''} onClick={() => setSpeed(2)}>×2</button>
-          <button className="skip" onClick={() => { before.current?.pause(); world?.setActive(null); world?.setBusy(0); onDone(); }}>Sari la rezultat →</button>
+          <button className="skip" disabled={!glowRun.afterSrc} onClick={() => { before.current?.pause(); world?.setActive(null); world?.setBusy(0); onDone(); }}>Sari la rezultat →</button>
         </div>
       </div>
 
@@ -127,12 +129,22 @@ export function CoreStudio({ clipId, onDone }: { clipId: string; onDone: () => v
       </aside>
 
       <aside className="studio-right glass">
-        <Console script={script} state={state} />
+        <Console script={script} state={state} glowRun={glowRun} />
+        {glowRun.error && (
+          <div className="run-error">
+            <b>GLOW nu a putut termina clipul</b>
+            <p>{glowRun.error}</p>
+            <div className="run-error-actions">
+              <button className="btn-o" onClick={onRetry}>↻ Încearcă din nou</button>
+              <button className="btn-o" onClick={() => go('/upload')}>Alt clip</button>
+            </div>
+          </div>
+        )}
       </aside>
 
-      {data && <Timeline sent={data.sent} edl={data.edl} script={script} state={state} t={t} />}
+      {sent && <Timeline sent={sent} edl={edl} script={script} state={state} />}
 
-      <div className="assemble-box" ref={assembleBox}><video ref={assembleVid} src={mediaUrl(afterName)} playsInline muted /></div>
+      <div className="assemble-box" ref={assembleBox}><video ref={assembleVid} src={glowRun.afterSrc ?? undefined} playsInline muted /></div>
     </div>
   );
 }
@@ -154,46 +166,61 @@ function AudioMeter() {
 
 type St = ReturnType<typeof useRun>['state'];
 
-function Findings({ script, state }: { script: RunScript | null; state: St }) {
-  if (!script || !state) return null;
-  const r = script.results;
+function Findings({ script, state }: { script: RunScript; state: St }) {
+  if (!state) return null;
+  const { sync, sent, pow, hook } = script.results;
   const done = (k: 'sync' | 'sent' | 'pow' | 'hook') => state.phase(k) === 'done';
+  const screams = sent ? sent.peaks.filter((p) => p.type === 'scream').length : 0;
+  const sings = sent ? sent.peaks.some((p) => p.type === 'singing') : false;
   return (
     <div className="findings">
-      {done('sync') && (
+      {done('sync') && sync && (
         <div className="find" style={{ ['--c' as string]: AGENT.sync.color }}>
           <span className="find-k">SYNC</span>
-          <b>{r.sync.artist} · «{r.sync.song}»</b>
-          <span>la {r.sync.setTime} în set · {r.sync.section}</span>
-          <span className="conf"><i style={{ width: `${r.sync.confidence * 100}%` }} />{Math.round(r.sync.confidence * 100)}% sigur</span>
+          {sync.status === 'ok' ? (
+            <>
+              <b>{sync.artist} · «{sync.song}»</b>
+              <span>la {sync.setTime} în set · {sync.section}</span>
+            </>
+          ) : (
+            <>
+              <b>Momentul din concert nu e sigur</b>
+              <span>fără camere oficiale · doar unghiul tău</span>
+            </>
+          )}
+          <span className="conf"><i style={{ width: `${sync.confidence * 100}%` }} />{Math.round(sync.confidence * 100)}% sigur</span>
         </div>
       )}
-      {done('sent') && (
+      {done('sent') && sent && (
         <div className="find" style={{ ['--c' as string]: AGENT.sent.color }}>
           <span className="find-k">SENT</span>
-          <b>{r.sent.peaks.filter((p) => p.type === 'scream').length} țipete · refrenul cântat</b>
-          <span>vorba din jur atenuată · nimic adăugat</span>
+          <b>{[count(screams, 'țipăt', 'țipete'), sings && 'refrenul cântat'].filter(Boolean).join(' · ')}</b>
+          <span>{sent.ducked ? 'vorba din jur atenuată · ' : ''}nimic adăugat</span>
         </div>
       )}
-      {done('pow') && (
+      {done('pow') && pow && (
         <div className="find" style={{ ['--c' as string]: AGENT.pow.color }}>
           <span className="find-k">POW</span>
-          <b>{r.pow.cuts} tăieturi · tu în {Math.round(r.pow.fanPov * 100)}%</b>
-          <span>{r.pow.officials.join(' · ')}</span>
+          <b>{count(pow.cuts, 'tăietură', 'tăieturi')} · tu în {Math.round(pow.fanPov * 100)}%</b>
+          <span>{pow.officials.join(' · ') || 'doar unghiul tău'}</span>
         </div>
       )}
-      {done('hook') && (
+      {done('hook') && hook !== undefined && (
         <div className="find" style={{ ['--c' as string]: AGENT.hook.color }}>
           <span className="find-k">HOOK</span>
-          <b>„{r.hook.caption}”</b>
-          <span>țipătul de la {fmtT(r.hook.from)} → 0:00</span>
+          {hook ? (
+            <>
+              <b>„{hook.caption}”</b>
+              <span>{MOMENT[hook.kind] ?? hook.kind} de la {fmtT(hook.from)} → 0:00</span>
+            </>
+          ) : <b>Clipul rămâne în ordinea lui</b>}
         </div>
       )}
     </div>
   );
 }
 
-function Console({ script, state }: { script: RunScript | null; state: St }) {
+function Console({ script, state, glowRun }: { script: RunScript; state: St; glowRun: GlowRun }) {
   const rows: { k: 'glow' | 'sync' | 'sent' | 'pow' | 'hook'; w: 'render' | 'sync' | 'sent' | 'pow' | 'hook' }[] = [
     { k: 'sync', w: 'sync' }, { k: 'sent', w: 'sent' }, { k: 'pow', w: 'pow' }, { k: 'hook', w: 'hook' }, { k: 'glow', w: 'render' },
   ];
@@ -201,12 +228,14 @@ function Console({ script, state }: { script: RunScript | null; state: St }) {
     <div className="console">
       <div className="console-head">
         <span className="eyebrow">Agenții la lucru</span>
-        <span className="live"><i />live</span>
+        {glowRun.mode === 'simulated'
+          ? <span className="live simulated" title={glowRun.simulatedWhy ?? undefined}><i />simulat</span>
+          : <span className="live"><i />{glowRun.mode === 'live' ? 'live' : 'conectez'}</span>}
       </div>
       {rows.map(({ k, w }) => {
         const a = AGENT[k];
         const ph = state ? state.phase(w) : 'idle';
-        const ev = state ? state.visible.filter((e) => e.agent === k && e.text && (k !== 'glow' || e.at >= (script?.windows.render[0] ?? 0))) : [];
+        const ev = state ? state.visible.filter((e) => e.agent === k && e.text && (k !== 'glow' || e.at >= script.windows.render[0])) : [];
         const res = ev.find((e) => e.kind === 'result' || e.kind === 'done');
         const logs = ev.filter((e) => e.kind === 'log' || e.kind === 'start').slice(-3);
         return (
@@ -231,7 +260,7 @@ function Console({ script, state }: { script: RunScript | null; state: St }) {
   );
 }
 
-function Timeline({ sent, edl, script, state, t }: { sent: SentData; edl: Edl; script: RunScript | null; state: St; t: number }) {
+function Timeline({ sent, edl, script, state }: { sent: SentData; edl?: Edl; script: RunScript; state: St }) {
   const W = 1000, H = 64;
   const dur = sent.duration;
   const pts = sent.bins.map((b) => [(b.t / dur) * W, H - Math.max(b.energy, b.scream * 1.0, b.singing * 0.8) * (H - 6)] as const);
@@ -242,9 +271,9 @@ function Timeline({ sent, edl, script, state, t }: { sent: SentData; edl: Edl; s
   const hookP = state ? state.progress('hook') : 0;
   const renderP = state ? state.progress('render') : 0;
   const shownPeaks = state ? state.visible.filter((e) => e.agent === 'sent' && e.data?.peak !== undefined).map((e) => e.data!.peak as number) : [];
-  const total = edl.metrics.duration_s;
+  const total = edl?.metrics.duration_s ?? 1;
   const speech = sent.mix_plan.filter((m) => m.ambient_gain_db);
-  void t;
+  const hook = script.results.hook;
   return (
     <div className="timeline glass">
       <div className="lane">
@@ -264,30 +293,30 @@ function Timeline({ sent, edl, script, state, t }: { sent: SentData; edl: Edl; s
             <div key={i} className="zone" style={{ left: `${(m.start / dur) * 100}%`, width: `${((m.end - m.start) / dur) * 100}%` }}><span>vorbă · {m.ambient_gain_db} dB</span></div>
           ))}
           {sent.peaks.map((p, i) => shownPeaks.includes(i) && (
-            <div key={i} className={`pin ${p.type}`} style={{ left: `${(p.t / dur) * 100}%`, width: p.type === 'singing' ? `${((p.end - p.t) / dur) * 100}%` : undefined }}>
-              <span>{p.type === 'scream' ? `țipăt ${Math.round(p.strength * 100)}%` : 'refren cântat'}</span>
+            <div key={i} className={`pin ${p.type}`} style={{ left: `${(p.t / dur) * 100}%`, width: p.type === 'scream' ? undefined : `${((p.end - p.t) / dur) * 100}%` }}>
+              <span>{p.type === 'scream' ? `țipăt ${Math.round(p.strength * 100)}%` : p.type === 'cheering' ? 'urale' : 'refren cântat'}</span>
             </div>
           ))}
           {sentP > 0 && sentP < 1 && <div className="scan" style={{ left: `${sentP * 100}%` }} />}
         </div>
       </div>
       <div className="lane">
-        <span className="lane-k" style={{ color: AGENT.pow.color }}>MONTAJ<small>POW · HOOK</small>{powEvents > 0 && <small className="lane-n">{total.toFixed(1).replace('.', ',')} s · {edl.segments.length - 1} tăieturi</small>}</span>
+        <span className="lane-k" style={{ color: AGENT.pow.color }}>MONTAJ<small>POW · HOOK</small>{edl && powEvents > 0 && <small className="lane-n">{total.toFixed(1).replace('.', ',')} s · {count(edl.metrics.cuts, 'tăietură', 'tăieturi')}</small>}</span>
         <div className="lane-body edl">
-          {edl.segments.map((s, i) => {
+          {edl?.segments.map((s, i) => {
             const on = i < powEvents;
             const off = s.source.startsWith('official');
-            const hook = i === 0;
+            const hooked = i === 0 && !!hook && hookP > 0.45;
             return (
-              <div key={i} className={`seg ${off ? 'off' : 'fan'} ${on ? 'on' : ''} ${hook && hookP > 0.45 ? 'hooked' : ''}`}
-                style={{ left: `${(s.at_s / total) * 100}%`, width: `${((s.out_s - s.in_s) / total) * 100}%`, transitionDelay: `${i * 0.02}s` }} title={s.reason}>
-                <span>{hook && hookP > 0.45 ? 'HOOK' : off ? camName(s.source) : 'Tu'}</span>
+              <div key={i} className={`seg ${off ? 'off' : 'fan'} ${on ? 'on' : ''} ${hooked ? 'hooked' : ''}`}
+                style={{ left: `${(s.at_s / total) * 100}%`, width: `${((s.out_s - s.in_s) / s.speed / total) * 100}%`, transitionDelay: `${i * 0.02}s` }} title={s.reason}>
+                <span>{hooked ? 'HOOK' : off ? camName(s.source) : 'Tu'}</span>
               </div>
             );
           })}
-          {hookP > 0.3 && hookP < 0.95 && (
-            <div className={`hook-ghost ${hookP > 0.45 ? 'moved' : ''}`} style={{ ['--from' as string]: `${((sent.peaks.find((p) => p.type === 'scream' && p.strength > 0.9)?.t ?? 19.4) / dur) * 100}%` }}>
-              <span>țipăt 96% → 0:00</span>
+          {hook && hookP > 0.3 && hookP < 0.95 && (
+            <div className={`hook-ghost ${hookP > 0.45 ? 'moved' : ''}`} style={{ ['--from' as string]: `${(hook.from / dur) * 100}%` }}>
+              <span>{MOMENT[hook.kind] ?? hook.kind} {Math.round(hook.strength * 100)}% → 0:00</span>
             </div>
           )}
           {renderP > 0 && renderP < 1 && <div className="scan render" style={{ left: `${renderP * 100}%` }} />}

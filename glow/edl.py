@@ -26,8 +26,14 @@ MIN_FAN_POV = 0.6          # CLAUDE.md 4.2: the fan's footage is the spine of th
 MIN_SEGMENT_S = 0.3
 SPEED_RANGE = (0.25, 4.0)
 GAIN_RANGE_DB = (-24.0, 6.0)    # boosting a phone recording that is already at max only hits the limiter
+NEAR_GAIN_RANGE_DB = (-24.0, 9.0)
+STEM_DURATION_TOLERANCE_S = 0.05
 MAX_TEXT_CHARS = 90
 FPS_ALLOWED = (24, 25, 30, 50, 60)
+# Longest clip that is still a Short / Reel on every platform: YouTube Shorts stop at 3 minutes, and Instagram does not
+# recommend Reels over 3 minutes to people who do not follow the account (TikTok allows 10). How long a clip really is
+# depends on the fan's moments (POW decides); this is only the ceiling.
+PLATFORM_MAX_S = 180.0
 
 
 class _Strict(BaseModel):
@@ -38,22 +44,28 @@ class Output(_Strict):
     width: int = 1080
     height: int = 1920
     fps: int = 30
-    max_duration_s: float = 30.0
+    max_duration_s: float = PLATFORM_MAX_S
 
 
 class Source(_Strict):
     path: str = Field(description="file path, relative to the repo root")
     kind: Literal["fan", "official"] = Field(description="fan phone clip, or an official festival camera (never CCTV)")
     master_offset_s: float = Field(description="where t=0 of this file sits on the concert's master timeline, in seconds")
+    sync_status: Literal["ok", "unsure", "not_found"] | None = Field(
+        None, description="SYNC's verdict on master_offset_s for fan clips; empty when the offset is known (metadata, set by hand)")
 
 
 class AudioPlan(_Strict):
     source: str = Field(description="key of the fan source whose own recording is the soundtrack of the whole clip")
     loudness_lufs: float = Field(-15.0, description="target loudness of the final clip (LUFS)")
+    near_stem: str | None = Field(None, description="SENT's near.wav for that fan clip: the sound near the phone (the fan "
+                                                    "and the people around), same timing as the clip; needed for near_gain_db")
 
 
 class SegmentAudio(_Strict):
     gain_db: float = Field(0.0, description="volume change of the fan recording during this segment")
+    near_gain_db: float = Field(0.0, description="volume change of only the sound near the phone (the fan's scream up, "
+                                                 "nearby talking down); the concert in the recording is left as it is")
 
 
 class Segment(_Strict):
@@ -115,7 +127,14 @@ def fan_audio_start(edl: EDL, seg: Segment) -> float:
     return src.master_offset_s + seg.in_s - fan.master_offset_s
 
 
+def picture_runs_on(prev: Segment, seg: Segment) -> bool:
+    """The picture continues across this boundary (same file, the next frame): not a cut, e.g. the sound's gain
+    changes there, or the same shot goes into slow motion."""
+    return seg.source == prev.source and abs(seg.in_s - prev.out_s) < 1e-3
+
+
 def compute_metrics(edl: EDL) -> dict:
+    """Length, share of fan footage, and cuts (only where the picture changes)."""
     fps = edl.output.fps
     frames = [segment_frames(s, fps) for s in edl.segments]
     total = sum(frames)
@@ -125,8 +144,26 @@ def compute_metrics(edl: EDL) -> dict:
         "fan_pov_ratio": round(fan / total, 3) if total else 0.0,
         "fan_s": round(fan / fps, 3),
         "official_s": round((total - fan) / fps, 3),
-        "cuts": len(edl.segments) - 1,
+        "cuts": sum(not picture_runs_on(a, b) for a, b in zip(edl.segments, edl.segments[1:], strict=False)),
     }
+
+
+def apply_mix_plan(data: dict, sent: dict, min_overlap: float = 0.3) -> dict:
+    """Copy SENT's mix plan into an EDL (a new dict): every segment gets the near_gain_db of the plan interval that
+    covers most of the fan audio under it (if it covers at least min_overlap of the segment), else 0."""
+    out = json.loads(json.dumps(data))
+    edl = parse(out)
+    out["audio"]["near_stem"] = sent["near_stem"]
+    for raw, seg in zip(out["segments"], edl.segments, strict=True):
+        a = fan_audio_start(edl, seg)
+        b = a + segment_frames(seg, edl.output.fps) / edl.output.fps     # the sound under it runs in real time
+        best, cover = 0.0, 0.0
+        for m in sent["mix_plan"]:
+            o = max(0.0, min(b, m["end"]) - max(a, m["start"])) / (b - a)
+            if o > cover:
+                best, cover = m["near_gain_db"], o
+        raw.setdefault("audio", {})["near_gain_db"] = best if cover >= min_overlap else 0.0
+    return out
 
 
 # ------------------------------------------------------------------ loading + validation
@@ -172,8 +209,9 @@ def validate(data: dict | EDL, check_files: bool = True, root: Path = ROOT) -> l
         problems.append(f"output: must be vertical (height > width), e.g. 1080x1920; got {out.width}x{out.height}")
     if out.fps not in FPS_ALLOWED:
         problems.append(f"output: fps must be one of {FPS_ALLOWED}, got {out.fps}")
-    if not 0 < out.max_duration_s <= 90:
-        problems.append(f"output: max_duration_s must be between 0 and 90, got {out.max_duration_s}")
+    if not 0 < out.max_duration_s <= PLATFORM_MAX_S:
+        problems.append(f"output: max_duration_s must be between 0 and {PLATFORM_MAX_S:.0f} s (the longest Short / Reel), "
+                        f"got {out.max_duration_s}")
 
     durations: dict[str, float] = {}
     has_audio: dict[str, bool] = {}
@@ -204,6 +242,18 @@ def validate(data: dict | EDL, check_files: bool = True, root: Path = ROOT) -> l
     else:
         fan_ok = True
 
+    if edl.audio.near_stem is None and any(s.audio.near_gain_db != 0 for s in edl.segments):
+        problems.append("near_gain_db is set but audio.near_stem is missing: run SENT on the fan clip first")
+    if edl.audio.near_stem is not None and check_files:
+        stem = resolve(edl.audio.near_stem, root)
+        if not stem.exists():
+            problems.append(f"audio.near_stem: file not found: {edl.audio.near_stem}")
+        elif fan_ok and edl.audio.source in durations:
+            d_stem, d_fan = probe(str(stem))["duration"], durations[edl.audio.source]
+            if abs(d_stem - d_fan) > STEM_DURATION_TOLERANCE_S:
+                problems.append(f"audio.near_stem lasts {d_stem:.2f} s but the fan clip lasts {d_fan:.2f} s: "
+                                "it must be SENT's output for this exact clip")
+
     for i, s in enumerate(edl.segments, 1):
         src = edl.sources.get(s.source)
         if src is None:
@@ -227,6 +277,9 @@ def validate(data: dict | EDL, check_files: bool = True, root: Path = ROOT) -> l
             problems.append(f"segment {i}: reason is empty; every cut needs a reason for the edit report")
         if not GAIN_RANGE_DB[0] <= s.audio.gain_db <= GAIN_RANGE_DB[1]:
             problems.append(f"segment {i}: audio.gain_db {s.audio.gain_db} is outside {GAIN_RANGE_DB[0]}..{GAIN_RANGE_DB[1]} dB")
+        if not NEAR_GAIN_RANGE_DB[0] <= s.audio.near_gain_db <= NEAR_GAIN_RANGE_DB[1]:
+            problems.append(f"segment {i}: audio.near_gain_db {s.audio.near_gain_db} is outside "
+                            f"{NEAR_GAIN_RANGE_DB[0]}..{NEAR_GAIN_RANGE_DB[1]} dB")
         if fan_ok:
             a = fan_audio_start(edl, s)
             fan_len = durations.get(edl.audio.source)
@@ -234,6 +287,15 @@ def validate(data: dict | EDL, check_files: bool = True, root: Path = ROOT) -> l
                 rec = f"0-{fan_len:.2f} s" if fan_len is not None else "from 0 s"
                 problems.append(f"segment {i}: the fan was not recording at that moment of the concert (it needs fan audio "
                                 f"{a:.2f}-{a + length:.2f} s, the recording is {rec}); GLOW never invents sound")
+
+    # another camera next to the fan's sound only makes sense if SYNC is sure where both sit on the concert timeline
+    unsure = {k for k, src in edl.sources.items() if src.sync_status in ("unsure", "not_found")}
+    cutaways = [i for i, s in enumerate(edl.segments, 1) if s.source in edl.sources and s.source != edl.audio.source]
+    if cutaways and (edl.audio.source in unsure or any(edl.segments[i - 1].source in unsure for i in cutaways)):
+        which = sorted({edl.audio.source} & unsure | {edl.segments[i - 1].source for i in cutaways} & unsure)
+        problems.append(f"segments {', '.join(map(str, cutaways))} show another camera, but SYNC is not sure where "
+                        f"{', '.join(which)} sits in the concert: the picture could show another moment than the sound. "
+                        "Use only the fan's own footage for this clip")
 
     m = compute_metrics(edl)
     if m["duration_s"] > out.max_duration_s + 1e-9:

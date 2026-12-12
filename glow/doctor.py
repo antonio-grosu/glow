@@ -14,7 +14,7 @@ from pathlib import Path
 from glow import fonts
 
 ROOT = Path(__file__).resolve().parent.parent
-FFMPEG_NEEDS = {"encoders": ["libx264", "aac"], "filters": ["loudnorm", "ebur128", "ssim", "afade", "atrim", "overlay"]}
+FFMPEG_NEEDS = {"encoders": ["libx264", "aac"], "filters": ["ebur128", "aeval", "ssim", "afade", "atrim", "overlay"]}
 
 
 @dataclass
@@ -50,7 +50,7 @@ def run_checks() -> list[Check]:
             listing = _ffmpeg_list(kind)
             missing += [n for n in names if f" {n} " not in listing]
         out.append(Check("ffmpeg features", "ERROR" if missing else "OK",
-                         f"missing: {', '.join(missing)}" if missing else "libx264, aac, loudnorm, ebur128, ssim, afade, atrim, overlay",
+                         f"missing: {', '.join(missing)}" if missing else "libx264, aac, ebur128, aeval, ssim, afade, atrim, overlay",
                          "Rebuild the image: docker compose build" if missing else ""))
 
     for label, getter in (("caption font", fonts.bold), ("label font", fonts.semibold)):
