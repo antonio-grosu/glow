@@ -135,7 +135,7 @@ glow/
   password_reset_api.py  # POST /api/auth/password-reset (always 202) and /confirm (410 reset_link_expired)
   groups.py         # crews, no HTTP: create, 8-character invite codes, join (8 members max, BEGIN IMMEDIATE), leave
   groups_api.py     # /api/groups: create, list, detail, invite preview, join, leave (BE-10)
-  group_clips.py    # crew videos, no HTTP: add (20 max, no duplicate, BEGIN IMMEDIATE), SYNC job on the worker, overlaps
+  group_clips.py    # crew videos, no HTTP: add (20 max, no duplicate, 5 syncing per fan), SYNC job, overlaps, can_combine
   group_clips_api.py  # /api/groups/{id}/clips: upload, video, poster, delete; /timeline (BE-11)
   perks.py          # perks (BE-09): catalogue data/perks.json, the trusted rules, evaluate() + hooks, codes, wallet
   perks_api.py      # GET /api/me/perks (unlocked + locked with progress); badges in GET /api/me
