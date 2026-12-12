@@ -1,8 +1,10 @@
 """GLOW's accounts in the database (the `users` table), and the command the team uses to manage them.
 
-    python -m glow.users add-staff --email ana@example.com [--name "Ana"] [--random-password]
+    python -m glow.users add-staff --email ana@example.com [--name "Ana"] [--random-password]   (then a share-out)
     python -m glow.users list
     python -m glow.users set-password --email ana@example.com [--random-password]   (also ends a login lockout)
+    python -m glow.users deactivate --email ana@example.com   (no more clips; their open ones are shared out, BE-15)
+    python -m glow.users activate --email ana@example.com     (clips again; the waiting ones are assigned at once)
 
 Staff accounts cannot be made by signing up: the team makes them here. The password is asked for twice (getpass, never
 shown); with --random-password, or when no one is typing (stdin is not a terminal), GLOW makes one and prints it once,
@@ -65,9 +67,9 @@ def find_user(email: str) -> dict | None:
 
 
 def list_users() -> list[dict]:
-    """Every account, oldest first, without password hashes."""
+    """Every account, oldest first, without password hashes; `active` says whether a staff member gets clips."""
     return db.connect().execute(
-        "SELECT id, email, role, display_name, created_at FROM users ORDER BY created_at, id").fetchall()
+        "SELECT id, email, role, active, display_name, created_at FROM users ORDER BY created_at, id").fetchall()
 
 
 def set_password(email: str, password: str) -> int:
@@ -117,13 +119,17 @@ def _add_staff(args) -> None:
     print(f"staff account {user['id']} created for {auth.mask_email(user['email'])}")
     if generated:
         _show_password_once(password)
+    from glow import assign   # here, not at the top: only the staff commands need it
+    made, waiting = assign.assign_waiting()   # BE-15: a new staff member gets the clips that wait for someone
+    _print_share_out(assign.shares_of(made), waiting)
 
 
 def _list(args) -> None:
     rows = list_users()
-    print(f"{'id':<10} {'role':<6} {'email':<32} {'display name':<20} created")
+    print(f"{'id':<10} {'role':<6} {'active':<6} {'email':<32} {'display name':<20} created")
     for row in rows:
-        print(f"{row['id']:<10} {row['role']:<6} {auth.mask_email(row['email']):<32} "
+        active = ("yes" if row["active"] else "no") if row["role"] == "staff" else "-"
+        print(f"{row['id']:<10} {row['role']:<6} {active:<6} {auth.mask_email(row['email']):<32} "
               f"{row['display_name'] or '-':<20} {row['created_at']}")
     print(f"{len(rows)} account(s)")
 
@@ -141,6 +147,31 @@ def _set_password(args) -> None:
         _show_password_once(password)
 
 
+def _set_active(args) -> None:
+    """Activate or deactivate a staff account (BE-15), then say where the clips went. Only ids and masked emails."""
+    from glow import assign   # here, not at the top: assign is only needed by these two commands
+
+    try:
+        user = find_user(auth.normalize_email(args.email))
+    except auth.AuthInputError:
+        sys.exit("not changed: this is not an email address")
+    who = auth.mask_email(args.email)
+    if user is None:
+        sys.exit(f"not changed: there is no account with {who}")
+    if user["role"] != "staff":
+        sys.exit(f"not changed: {who} is not a staff account")
+    result = (assign.activate if args.active else assign.deactivate)(user["id"])
+    print(f"staff account {user['id']} ({who}) {'activated' if args.active else 'deactivated'}")
+    if not args.active:
+        print(f"{result['released']} open clip(s) released to be shared out again")
+    _print_share_out(result["assigned"], result["waiting"])
+
+
+def _print_share_out(assigned: dict[str, int], waiting: int) -> None:
+    shares = ", ".join(f"{staff_id} +{n}" for staff_id, n in sorted(assigned.items())) or "none"
+    print(f"clips assigned: {shares}; {waiting} waiting for an active staff member")
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m glow.users", description="Manage GLOW accounts.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -155,6 +186,11 @@ def main(argv: list[str] | None = None) -> None:
     change.add_argument("--email", required=True)
     change.add_argument("--random-password", action="store_true", help="make a password and print it once")
     change.set_defaults(run=_set_password)
+    for name, active, text in (("deactivate", False, "a staff member gets no more clips; their open ones go to others"),
+                               ("activate", True, "a staff member gets clips again; waiting clips are assigned")):
+        command = commands.add_parser(name, help=text)
+        command.add_argument("--email", required=True)
+        command.set_defaults(run=_set_active, active=active)
     args = parser.parse_args(argv)
     db.migrate()   # the tables exist even if the API never ran
     args.run(args)

@@ -1650,15 +1650,17 @@ chorus, so that the festival's and the artist's accounts get a post that shows t
 
   | Method · path | Request | Success | Errors |
   | --- | --- | --- | --- |
-  | `GET /api/staff/clips?status=new\|approved\|rejected&festival=<id>&limit&before` | – | `200 {"clips": [StaffClip], "next", "open_count": 12}` (my clips only) | `401`; `403` |
-  | `PATCH /api/staff/clips/{id}` | `{"review_status": "approved" \| "rejected", "note": "…" (≤ 500)}` | `200 StaffClip` | `404` (not assigned to me) |
-  | `GET /api/staff/workload` | – | `200 {"staff": [{"user_id","display_name","active","open","reviewed"}]}` (shows the shares are even) | `403` |
+  | `GET /api/staff/clips?status=new\|approved\|rejected&festival=<id>&limit&before` | – | `200 {"clips": [StaffClip], "next", "open_count": 12}` (my clips only) | `400 bad_status`, `400 unknown_festival`, `400 invalid_request` (limit outside 1–50); `401`; `403` |
+  | `PATCH /api/staff/clips/{id}` | `{"review_status": "approved" \| "rejected", "note": "…" (≤ 500)}` | `200 StaffClip` | `400 bad_review_status`, `400 bad_note` (not text), `400 note_too_long`, `400 invalid_request` (not JSON); `401`; `403`; `404` (not assigned to me, or the fan took the usage clause back) |
+  | `GET /api/staff/workload` | – | `200 {"staff": [{"user_id","display_name","active","open","reviewed"}]}` (shows the shares are even) | `401`; `403` |
 
-  - `StaffClip` = `ClipSummary` without owner details, plus `"fan_label": "Fan #3f9a"`, `"fan_tiktok": "@handle" | null`, `"review": {"status","note","by": {"display_name"},"at"} | null` and `"posts": [{"url","latest": {"views","shares"} | null,"source"}]`.
+  - `StaffClip` = `ClipSummary` without owner details (no `original_name`), plus `"fan_label": "Fan #3f9a0c1e"` (8 hex digits of a hash of the owner's id), `"fan_tiktok": "@handle" | null`, `"review": {"status","note","by": {"display_name"},"at"} | null` and `"posts": [{"url","latest": {"views","shares"} | null,"source"}]` (`url` by video id, without the @handle; never TikTok's author name or title). The staff member's `GET /api/clips/{id}` answers the same StaffClip.
+  - `User` gains `"active": bool` for staff accounts (BE-02's contract), false once deactivated.
+  - A fan who takes the usage clause back (a newer terms version without it) leaves every staff answer: queue, `open_count`, workload, files (404) and PATCH (404); their `new` clips are released at the next share-out.
   - Staff may read the files, download, original and poster of clips assigned to them.
-  - An approval calls `perks.evaluate(owner, "staff_pick")` (BE-09) once that exists.
+  - An approval calls `perks.hook(owner, "staff_pick")` (BE-09, never raises); `perks.read_facts` reads the fan's approved clips at the festival, first approved first. A later rejection does not take the perk back.
 
-  CLI: `python -m glow.users deactivate --email …` and `activate --email …`.
+  CLI: `python -m glow.users deactivate --email …` and `activate --email …`; `add-staff` also shares out the waiting clips, and `list` shows `active` for staff.
 - **Subtasks:**
   - [ ] Migration
   - [ ] Assignment at the end of a run (transaction, tie rule, terms check)

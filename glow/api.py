@@ -87,6 +87,8 @@ app.include_router(groups_api.router)  # crews: /api/groups/* (glow/groups_api.p
 app.include_router(posts_api.router)   # TikTok posts: /api/clips/{id}/posts[/{post_id}] (glow/posts_api.py)
 app.include_router(stats_api.router)   # post stats: /api/clips/{id}/posts/{post_id}/stats|refresh, /api/me/stats
 app.include_router(perks_api.router)   # perks: /api/me/perks (glow/perks_api.py)
+from glow import assign, staff_api  # noqa: E402
+app.include_router(staff_api.router)  # staff review queue: /api/staff/clips, /workload (glow/staff_api.py)
 worker = Worker(run=lambda clip_id: run_job(clip_id), with_priority=perks.with_priority)   # two lanes (BE-09)
 
 
@@ -193,6 +195,7 @@ def process(clip_id: str) -> None:
         return
     write_poster(run_dir, run_dir / "upload" / clip["original_name"])
     clips.finish(clip_id, run_dir, report)
+    assign.assign_finished(clip_id)  # BE-15: to the next staff member, if ok and the fan accepted the usage clause
 
 
 def write_poster(run_dir: Path, upload: Path) -> None:
@@ -208,8 +211,9 @@ def write_poster(run_dir: Path, upload: Path) -> None:
 
 
 def find_run(run_id: str, user: dict) -> dict:
-    """The user's clip with this id; 404 for a clip that does not exist and for anyone else's alike."""
-    clip = clips.get_owned(run_id, user["id"])
+    """The clip with this id if the user may read it: its owner, or the staff member it is assigned to (BE-15). 404 for
+    a clip that does not exist and for anyone else's alike."""
+    clip = clips.get_readable(run_id, user)
     if clip is None:
         raise ApiError(404, "not_found", f"no run '{run_id}'")
     return clip
@@ -250,8 +254,10 @@ def run_file(run_id: str, file_name: str, user: dict = Depends(auth_api.current_
 
 @app.post("/api/runs/{run_id}/retry", status_code=202)
 def retry_run(run_id: str, user: dict = Depends(auth_api.current_user)) -> dict:
-    """Edit a failed clip again from the same upload; 409 not_failed for a clip that did not fail."""
-    find_run(run_id, user)
+    """Edit a failed clip again from the same upload; 409 not_failed for a clip that did not fail. Owner only: the staff
+    member a clip is assigned to may read it (find_run), not edit it again."""
+    if clips.get_owned(run_id, user["id"]) is None:
+        raise ApiError(404, "not_found", f"no run '{run_id}'")
     if not clips.requeue_failed(run_id):
         raise ApiError(409, "not_failed", f"run '{run_id}' did not fail: only a failed run can be tried again")
     queue(run_id)
