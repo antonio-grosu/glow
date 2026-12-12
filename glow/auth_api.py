@@ -15,6 +15,7 @@ email and 20 per IP (GLOW_LOGIN_MAX_PER_IP) in 15 minutes; sign-ups to 10 "email
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
@@ -29,12 +30,18 @@ from glow.errors import ApiError
 MAX_BODY_BYTES = 16 * 1024   # an email, a password and a name fit many times over
 
 
-@asynccontextmanager
-async def _lifespan(app):
-    """At API startup (FastAPI runs it after glow/api.py's migrations): forget attempts older than the window. Skipped
-    when 001_auth.sql's tables are not there (a test may start the API with other migrations)."""
+def _forget_old_attempts_at_startup() -> None:
+    """Forget attempts older than the window. Skipped when 001_auth.sql's tables are not there (a test may start the
+    API with other migrations)."""
     if db.connect().execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'login_attempts'").fetchone():
         forget_old_attempts()
+
+
+@asynccontextmanager
+async def _lifespan(app):
+    """At API startup (FastAPI runs it after glow/api.py's migrations). The database is never used from async code
+    (glow/db.py), so the cleanup runs in a worker thread."""
+    await asyncio.to_thread(_forget_old_attempts_at_startup)
     yield
 
 
