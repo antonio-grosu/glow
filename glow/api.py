@@ -252,3 +252,5 @@ def retry_run(run_id: str, user: dict = Depends(auth_api.current_user)) -> dict:
 
 from glow import echo_api  # noqa: E402
 app.include_router(echo_api.router)  # staff: GET /api/staff/insights/edits (glow/echo_api.py, BE-14)
+from glow import origin_insights_api  # noqa: E402
+app.include_router(origin_insights_api.router)  # staff: GET /api/staff/insights/origin, with vs without GLOW (BE-16)
