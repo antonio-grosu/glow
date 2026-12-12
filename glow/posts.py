@@ -6,7 +6,12 @@ GLOW never posts (team decision Q6). The fan posts the clip, then pastes the lin
       1. find_url(text)            the first URL in the text
       2. parse_link(url)           only TikTok's own hosts; a video gives the canonical https://www.tiktok.com/@<user>/video/<id>
       3. resolve_short_link(link)  vm./vt. short links: at most 3 redirects, every one on TikTok's hosts, within 5 s
-      4. oembed(canonical)         TikTok's public oEmbed says the video exists and is public, and gives its card
+      4. oembed(canonical)         TikTok's public oEmbed: the card (author, caption, thumbnail) when it gives one
+      5. page_check(canonical)     the video's own page: found (statusCode 0), not found (another code), or unknown
+
+Since 2026-12-12 oEmbed answers a real video and a made-up id alike (no author), so the video's page decides, best
+effort: not found is 422; found links the post with checked = True; unknown (a captcha, a changed page, a timeout)
+links it anyway with checked = False. Perks count only checked or verified posts (BE-09).
 
 SSRF guard: GLOW fetches only https URLs it rebuilt itself on TikTok's hosts (HOSTS), on the default port, with no
 user-info. A redirect is never followed blindly: its target is checked like a pasted link before anything is fetched.
@@ -17,7 +22,7 @@ one (standard library only); tests pass fakes, so they never touch the network.
 Errors are ApiErrors in GLOW's format (glow/errors.py); the web app shows them in Romanian:
 
     400 not_a_tiktok_video        no TikTok video link in the text (another site, a profile, a photo post, a live)
-    422 tiktok_video_unavailable  TikTok says no: private, removed, or the short link leads to no video
+    422 tiktok_video_unavailable  TikTok says no: private, removed (the page's statusCode), or no video behind a short link
     504 tiktok_unreachable        TikTok does not answer within 5 s, the network fails, or TikTok is down (5xx, 429)
 """
 from __future__ import annotations
@@ -44,10 +49,12 @@ OEMBED_URL = "https://www.tiktok.com/oembed"
 TIMEOUT_S = 5.0          # the short-link chain gets 5 s in all, and the oEmbed check its own 5 s (US-04 AC6)
 MAX_REDIRECTS = 3
 MAX_TEXT_CHARS = 2000    # a pasted share text is a few hundred characters
-MAX_BODY_BYTES = 256 * 1024   # an oEmbed answer is a few kB
+MAX_BODY_BYTES = 1024 * 1024  # a video's page is about 400 kB (its statusCode near 380 kB); an oEmbed answer a few kB
+PAGE_DATA = re.compile(r'<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">(.*?)</script>', re.S)
 USER_AGENT = "GLOW-link-check/1.0"
 
-VIDEO_PATH = re.compile(r"/@(?P<user>[A-Za-z0-9._]{1,64})/video/(?P<video_id>[0-9]{1,20})/?")
+HANDLE = r"[A-Za-z0-9._]{1,64}"                                    # a TikTok @handle
+VIDEO_PATH = re.compile(rf"/@(?P<user>{HANDLE})/video/(?P<video_id>[0-9]{{1,20}})/?")
 SHORT_CODE_PATH = re.compile(r"/[A-Za-z0-9]{3,32}/?")             # vm.tiktok.com/ZMh1a2b3c/
 MAIN_SHORT_PATH = re.compile(r"/t/[A-Za-z0-9]{3,32}/?"            # www.tiktok.com/t/ZT8abcdef/
                              r"|/v/[0-9]{1,20}(?:\.html)?/?")     # m.tiktok.com/v/7312345678901234567.html
@@ -62,7 +69,8 @@ TRAILING_PUNCTUATION = ".,;:!?)]}'\"»”’…"
 
 
 class Reply(NamedTuple):
-    """What one GET answered: the HTTP status, the Location header (redirects) and the body (at most MAX_BODY_BYTES)."""
+    """What one GET answered: the HTTP status, the Location header (redirects) and the body (urllib_get reads at most
+    MAX_BODY_BYTES + 1 bytes, so a longer body shows it was cut)."""
     status: int
     location: str | None = None
     body: bytes = b""
@@ -98,6 +106,16 @@ class TikTokVideo:
     author_url: str | None
     title: str                  # the post's caption ("" when it has none)
     thumbnail_url: str | None
+    checked: bool = False       # the video's own page confirmed it exists (page_check found it)
+
+
+class PageCheck(NamedTuple):
+    """What the video's page says: "found" (with the author's @handle and the caption), "not_found", or "unknown"
+    (with the reason, for the log)."""
+    outcome: str
+    author: str = ""
+    caption: str = ""
+    reason: str = ""
 
 
 def not_a_tiktok_video(detail: str = "this is not a link to a TikTok video") -> ApiError:
@@ -180,8 +198,9 @@ def resolve_short_link(link: Link, get: Get | None = None) -> Link:
 # --- 4. oEmbed -------------------------------------------------------------------------------------------------------
 
 def oembed(canonical: str, get: Get | None = None) -> dict:
-    """Ask TikTok's public oEmbed (no key) whether the video exists and is public. Returns author_name, author_url,
-    title and thumbnail_url. 422 when TikTok says no, 504 when it cannot answer or its answer cannot be read."""
+    """Ask TikTok's public oEmbed (no key) for the video's card: author_name, author_url, title and thumbnail_url, each
+    empty when oEmbed does not give it. 422 when TikTok refuses (4xx), 504 when it cannot answer or its answer cannot
+    be read. An answer without an author is not a refusal: today oEmbed gives none for real videos either."""
     url = f"{OEMBED_URL}?{urlencode({'url': canonical})}"
     reply = _get(get or urllib_get, url, monotonic() + TIMEOUT_S)
     if reply.status != 200:
@@ -192,25 +211,65 @@ def oembed(canonical: str, get: Get | None = None) -> dict:
         data = None
     if not isinstance(data, dict):
         raise tiktok_unreachable("TikTok's answer could not be read, try again")
-    card = {
+    return {
         "author_name": _text(data.get("author_name"), 200),
         "author_url": _tiktok_url(data.get("author_url")),
         "title": _text(data.get("title"), 4000),
         "thumbnail_url": _https_url(data.get("thumbnail_url")),
     }
-    if not (card["author_name"] or card["author_url"]):  # e.g. {"code": 400, "message": "Something went wrong"}
-        raise tiktok_video_unavailable("TikTok's oEmbed does not describe this video: is it public?")
-    return card
+
+
+# --- 5. the video's page ---------------------------------------------------------------------------------------------
+
+def page_check(link: Link, get: Get | None = None) -> PageCheck:
+    """Read the video's own page (the canonical www.tiktok.com URL, redirects not followed, 5 s, at most 1 MiB) and
+    its data script: webapp.video-detail.statusCode is 0 for a public video and another number (10204: "item doesn't
+    exist") otherwise. The author comes from that video's own data (itemInfo.itemStruct.author), never from another
+    part of the page. Never raises for TikTok's answers: whatever GLOW cannot read is "unknown"."""
+    try:
+        reply = _get(get or urllib_get, link.canonical, monotonic() + TIMEOUT_S)
+    except ApiError as error:                           # timeout, network failure
+        return PageCheck("unknown", reason=error.detail)
+    if reply.status != 200:
+        return PageCheck("unknown", reason=f"the page answered {reply.status}")
+    if len(reply.body) > MAX_BODY_BYTES:
+        return PageCheck("unknown", reason=f"the page is over {MAX_BODY_BYTES // (1024 * 1024)} MiB")
+    script = PAGE_DATA.search(reply.body.decode("utf-8", "replace"))
+    try:
+        detail = json.loads(script.group(1))["__DEFAULT_SCOPE__"]["webapp.video-detail"] if script else None
+    except (ValueError, KeyError, TypeError):
+        detail = None
+    status = detail.get("statusCode") if isinstance(detail, dict) else None
+    if type(status) is not int:                         # a captcha, or TikTok changed its page
+        return PageCheck("unknown", reason="no statusCode for the video on the page")
+    if status != 0:
+        return PageCheck("not_found", reason=f"statusCode {status}")
+    item = (detail.get("itemInfo") or {}).get("itemStruct") or {}
+    if not isinstance(item, dict) or str(item.get("id")) != link.video_id:
+        return PageCheck("unknown", reason="statusCode 0 but not this video's data")
+    author = item.get("author") if isinstance(item.get("author"), dict) else {}
+    handle = _text(author.get("uniqueId"), 64)
+    return PageCheck("found", author=handle if re.fullmatch(HANDLE, handle) else "", caption=_text(item.get("desc"), 4000))
 
 
 # --- all of it -------------------------------------------------------------------------------------------------------
 
 def check_link(text: str, get: Get | None = None) -> TikTokVideo:
-    """The whole check for a pasted text: find the link, resolve a short link, ask oEmbed. Nothing is fetched for a
-    text without a TikTok video link."""
+    """The whole check for a pasted text: find the link, resolve a short link, ask oEmbed, read the video's page.
+    Nothing is fetched for a text without a TikTok video link. A page that says the video does not exist is 422; a
+    page GLOW cannot read links the post anyway, unchecked (the reason goes to the log, never the page)."""
     link = resolve_short_link(parse_link(find_url(text)), get)
     card = oembed(link.canonical, get)
-    return TikTokVideo(url=link.canonical, video_id=link.video_id, **card)
+    page = page_check(link, get)
+    if page.outcome == "not_found":
+        raise tiktok_video_unavailable(f"TikTok does not show this video: is it public? ({page.reason})")
+    if page.outcome == "unknown":
+        logger.warning("TikTok video %s linked unchecked: %s", link.video_id, page.reason)
+    if page.author and not card["author_name"]:
+        card["author_name"] = page.author
+        card["author_url"] = card["author_url"] or f"https://www.tiktok.com/@{page.author}"
+    card["title"] = card["title"] or page.caption
+    return TikTokVideo(url=link.canonical, video_id=link.video_id, **card, checked=page.outcome == "found")
 
 
 # --- the network -----------------------------------------------------------------------------------------------------
@@ -231,7 +290,7 @@ def urllib_get(url: str, timeout_s: float) -> Reply:
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
     try:
         with _opener.open(request, timeout=timeout_s) as response:
-            return Reply(response.status, response.headers.get("Location"), response.read(MAX_BODY_BYTES))
+            return Reply(response.status, response.headers.get("Location"), response.read(MAX_BODY_BYTES + 1))
     except urllib.error.HTTPError as error:             # 3xx (returned, not followed), 4xx, 5xx
         with error:
             return Reply(error.code, error.headers.get("Location") if error.headers else None)

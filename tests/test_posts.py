@@ -42,6 +42,35 @@ def ok_json(data) -> Reply:
     return Reply(200, None, json.dumps(data).encode())
 
 
+# oEmbed's answer on 2026-12-12 for a real video and a made-up id alike: no author, no title, no thumbnail.
+BARE_OEMBED = {"version": "1.0", "type": "video", "width": "325", "height": "578", "provider_url": "https://www.tiktok.com",
+               "provider_name": "TikTok", "embed_product_id": VIDEO_ID, "embed_type": "video",
+               "html": f'<iframe src="https://www.tiktok.com/player/v1/{VIDEO_ID}"></iframe>'}
+
+
+def tiktok_page(detail: dict | None, before: str = "", scope: dict | None = None) -> bytes:
+    """A small synthetic page shaped like a TikTok video page: HTML around one data script whose
+    __DEFAULT_SCOPE__["webapp.video-detail"] is `detail`. `scope` adds other parts, `before` text ahead of the script.
+    Never a real TikTok page."""
+    parts = {"webapp.app-context": {"language": "ro-RO", "user": {"uniqueId": "decoy.viewer"}}, **(scope or {})}
+    if detail is not None:
+        parts["webapp.video-detail"] = detail
+    data = json.dumps({"__DEFAULT_SCOPE__": parts})
+    return (f'<!DOCTYPE html><html><head><title>TikTok</title></head><body>{before}'
+            f'<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">{data}</script>'
+            f'</body></html>').encode()
+
+
+def found_detail(video_id: str = VIDEO_ID, handle: str = "ana.pop") -> dict:
+    return {"statusCode": 0, "statusMsg": "", "itemInfo": {"itemStruct": {
+        "id": video_id, "desc": "POV: refrenul cu tot Costineștiul #beachplease",
+        "author": {"uniqueId": handle, "nickname": "Ana Pop", "privateAccount": False}}}}
+
+
+FOUND_PAGE = Reply(200, None, tiktok_page(found_detail()))
+MISSING_PAGE = Reply(200, None, tiktok_page({"statusCode": 10204, "statusMsg": "item doesn't exist"}))
+
+
 class FakeTikTok:
     """Stands in for the network: answers each URL from a dict (a Reply, or an exception to raise) and records every
     URL and timeout it was asked for. A URL it does not know fails the test."""
@@ -394,10 +423,6 @@ def test_oembed_asks_tiktok_for_the_canonical_url_and_returns_the_card():
     (Reply(404, None, b'{"status_msg":"Video not found"}'), 422, "tiktok_video_unavailable"),
     (Reply(410), 422, "tiktok_video_unavailable"),
     (Reply(301, "https://www.tiktok.com/"), 422, "tiktok_video_unavailable"),   # a redirect is not followed
-    # 200, but oEmbed says no: no author in the answer
-    (ok_json({"code": 400, "message": "Something went wrong", "data": {}}), 422, "tiktok_video_unavailable"),
-    (ok_json({}), 422, "tiktok_video_unavailable"),
-    (ok_json({"author_name": "  ", "author_url": "https://evil.com/@x"}), 422, "tiktok_video_unavailable"),
     # TikTok busy, down, or an answer that is not oEmbed's
     (Reply(408), 504, "tiktok_unreachable"),
     (Reply(429), 504, "tiktok_unreachable"),
@@ -442,22 +467,114 @@ def test_oembed_fields_are_cleaned(change, expected):
     assert card == {**CARD, **expected}
 
 
+@pytest.mark.parametrize("answer", [BARE_OEMBED, {}, {"code": 400, "message": "Something went wrong", "data": {}},
+                                    {"author_name": "  ", "author_url": "https://evil.com/@x"}])
+def test_an_oembed_answer_without_author_is_not_a_refusal(answer):
+    """oEmbed answers real videos without an author today: the page decides, so this is an empty card, not 422."""
+    card = posts.oembed(CANONICAL, get=FakeTikTok({OEMBED_OF_CANONICAL: ok_json(answer)}))
+    assert card == {"author_name": "", "author_url": None, "title": "", "thumbnail_url": None}
+
+
+# --- 5. the video's page ---------------------------------------------------------------------------------------------
+
+def check_page(reply) -> posts.PageCheck:
+    return posts.page_check(posts.parse_link(CANONICAL), get=FakeTikTok({CANONICAL: reply}))
+
+
+def test_a_public_video_is_found_with_its_author_from_its_own_data():
+    decoys = {"webapp.related": {"itemList": [{"id": "7300000000000000000", "author": {"uniqueId": "someone.else"}}]}}
+    page = tiktok_page(found_detail(), before='<div data-e2e="nav" data-user=\'"uniqueId":"decoy.html"\'></div>',
+                       scope=decoys)
+    assert check_page(Reply(200, None, page)) == posts.PageCheck(
+        "found", author="ana.pop", caption="POV: refrenul cu tot Costineștiul #beachplease")
+
+
+def test_the_page_is_asked_once_at_the_canonical_url_with_5_seconds():
+    tiktok = FakeTikTok({CANONICAL: FOUND_PAGE})
+    posts.page_check(posts.parse_link(f"https://m.tiktok.com/@ana.pop/video/{VIDEO_ID}?_r=1"), get=tiktok)
+    (url, timeout_s), = tiktok.calls
+    assert url == CANONICAL and 4.9 < timeout_s <= 5.0
+
+
+@pytest.mark.parametrize("detail", [
+    {"statusCode": 10204, "statusMsg": "item doesn't exist"},            # a made-up or removed video
+    {"statusCode": 10222, "statusMsg": "author_secret"},                 # a private account
+    {"statusCode": 10216, "statusMsg": ""},
+    {"statusCode": -1},
+])
+def test_any_other_status_code_is_not_found(detail):
+    page = check_page(Reply(200, None, tiktok_page(detail)))
+    assert page.outcome == "not_found" and str(detail["statusCode"]) in page.reason
+
+
+@pytest.mark.parametrize("reply", [
+    Reply(200, None, b"<!DOCTYPE html><html><title>Verify to continue</title><div id=captcha></div></html>"),
+    Reply(200, None, tiktok_page(None)),                                  # data script without the video part
+    Reply(200, None, tiktok_page({"statusMsg": "ok"})),                   # no statusCode
+    Reply(200, None, tiktok_page({"statusCode": "0"})),                   # not a number
+    Reply(200, None, tiktok_page({"statusCode": True})),
+    Reply(200, None, tiktok_page(found_detail(video_id="7399999999999999999"))),   # another video's data
+    Reply(200, None, b'<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">{"__DEF'),
+    Reply(200, None, b'<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">[1]</script>'),
+    Reply(200, None, b'<html>"statusCode":0 "uniqueId":"ana.pop"</html>'),   # loose text is not the video's data
+    Reply(200, None, b" " * (posts.MAX_BODY_BYTES + 1)),                    # over 1 MiB
+    Reply(403), Reply(429), Reply(503),
+    Reply(302, "https://www.tiktok.com/login"),                           # a redirect is not followed
+    TimeoutError("timed out"),
+    ConnectionResetError(104, "Connection reset by peer"),
+], ids=lambda r: type(r).__name__ if isinstance(r, BaseException) else f"{r.status}-{len(r.body)}")
+def test_a_page_glow_cannot_read_is_unknown(reply):
+    page = check_page(reply)
+    assert page.outcome == "unknown" and page.reason and page.author == ""
+
+
+def test_a_handle_that_cannot_be_a_tiktok_handle_is_dropped():
+    page = check_page(Reply(200, None, tiktok_page(found_detail(handle="ana pop/../x"))))
+    assert (page.outcome, page.author) == ("found", "")
+
+
 # --- all of it: check_link -------------------------------------------------------------------------------------------
 
-def test_a_pasted_desktop_link_is_checked_with_one_request():
-    tiktok = FakeTikTok({OEMBED_OF_CANONICAL: ok_json(OEMBED_ANSWER)})
+def test_a_pasted_desktop_link_is_checked_with_oembed_and_the_page():
+    tiktok = FakeTikTok({OEMBED_OF_CANONICAL: ok_json(OEMBED_ANSWER), CANONICAL: FOUND_PAGE})
     video = posts.check_link(f"{CANONICAL}?is_from_webapp=1&sender_device=pc", get=tiktok)
-    assert video == posts.TikTokVideo(url=CANONICAL, video_id=VIDEO_ID, **CARD)
-    assert tiktok.urls == [OEMBED_OF_CANONICAL]
+    assert video == posts.TikTokVideo(url=CANONICAL, video_id=VIDEO_ID, **CARD, checked=True)
+    assert tiktok.urls == [OEMBED_OF_CANONICAL, CANONICAL]
 
 
 def test_a_pasted_share_text_with_a_short_link_is_resolved_then_checked():
     tiktok = FakeTikTok({SHORT: Reply(301, f"https://www.tiktok.com/@ana.pop/video/{VIDEO_ID}?_t=8iX&_r=1"),
-                         OEMBED_OF_CANONICAL: ok_json(OEMBED_ANSWER)})
+                         OEMBED_OF_CANONICAL: ok_json(OEMBED_ANSWER), CANONICAL: FOUND_PAGE})
     video = posts.check_link(f"Uite ce am filmat la Beach, Please! 🔥 {SHORT} #beachplease", get=tiktok)
-    assert (video.url, video.video_id, video.author_name) == (CANONICAL, VIDEO_ID, "Ana Pop")
-    assert tiktok.urls == [SHORT, OEMBED_OF_CANONICAL]
-    assert [timeout for _, timeout in tiktok.calls][1] > 4.9   # oEmbed gets its own 5 s after the short link
+    assert (video.url, video.video_id, video.author_name, video.checked) == (CANONICAL, VIDEO_ID, "Ana Pop", True)
+    assert tiktok.urls == [SHORT, OEMBED_OF_CANONICAL, CANONICAL]
+    assert all(timeout > 4.9 for _, timeout in tiktok.calls[1:])   # oEmbed and the page get their own 5 s each
+
+
+def test_with_todays_bare_oembed_the_author_and_caption_come_from_the_page():
+    tiktok = FakeTikTok({OEMBED_OF_CANONICAL: ok_json(BARE_OEMBED), CANONICAL: FOUND_PAGE})
+    video = posts.check_link(CANONICAL, get=tiktok)
+    assert video == posts.TikTokVideo(url=CANONICAL, video_id=VIDEO_ID, author_name="ana.pop",
+                                      author_url="https://www.tiktok.com/@ana.pop",
+                                      title="POV: refrenul cu tot Costineștiul #beachplease", thumbnail_url=None,
+                                      checked=True)
+
+
+def test_a_video_the_page_does_not_find_is_unavailable():
+    tiktok = FakeTikTok({OEMBED_OF_CANONICAL: ok_json(BARE_OEMBED), CANONICAL: MISSING_PAGE})
+    error = error_of(posts.check_link, CANONICAL, get=tiktok)
+    assert_error(error, 422, "tiktok_video_unavailable")
+    assert "10204" in error.detail
+
+
+@pytest.mark.parametrize("page", [Reply(200, None, b"<html>captcha</html>"), Reply(503), TimeoutError("timed out")],
+                         ids=["captcha", "503", "timeout"])
+def test_a_page_glow_cannot_read_still_links_the_post_unchecked(page, caplog):
+    tiktok = FakeTikTok({OEMBED_OF_CANONICAL: ok_json(BARE_OEMBED), CANONICAL: page})
+    video = posts.check_link(CANONICAL, get=tiktok)
+    assert (video.checked, video.author_name, video.video_id) == (False, "", VIDEO_ID)
+    assert f"TikTok video {VIDEO_ID} linked unchecked" in caplog.text
+    assert "captcha" not in caplog.text and "<html>" not in caplog.text     # the reason, never the page
 
 
 @pytest.mark.parametrize("text", [
@@ -543,7 +660,7 @@ def test_urllib_get_returns_error_statuses_instead_of_raising(local_server):
 
 def test_urllib_get_reads_at_most_the_body_limit(local_server, monkeypatch):
     monkeypatch.setattr(posts, "MAX_BODY_BYTES", 10)
-    assert len(posts.urllib_get(f"{local_server}/oembed", 2).body) == 10
+    assert len(posts.urllib_get(f"{local_server}/oembed", 2).body) == 11    # one more byte: the caller sees the cut
 
 
 def test_urllib_get_gives_up_after_its_timeout(local_server):

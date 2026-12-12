@@ -7,7 +7,10 @@ The link checks (URL, TikTok's hosts, short links, oEmbed) are in glow/posts.py.
     DELETE /api/clips/{id}/posts/{post_id}  -> 204; 404 not_found
 
     Post = {"id", "platform": "tiktok", "url", "video_id", "author_name", "title", "thumbnail_url",
-            "verified": false, "status": "active", "linked_at"}
+            "checked": true, "verified": false, "status": "active", "linked_at"}
+
+`checked`: the video's own page confirmed it exists (glow/posts.py page_check). A page GLOW cannot read still links the
+post, with checked false. Perks count only checked or verified posts (BE-09).
 
 GET /api/clips and GET /api/clips/{id} carry each clip's posts (clip_posts_of, glow/clips_api.py). Both endpoints need
 a session (401 not_signed_in); another user's clip answers 404 not_found. Nothing is saved unless every check passed.
@@ -29,8 +32,8 @@ router = APIRouter()
 logger = logging.getLogger("uvicorn.error").getChild("glow.posts")
 
 PLATFORM = "tiktok"
-POST_FIELDS = ("id", "platform", "url", "video_id", "author_name", "title", "thumbnail_url", "verified", "status",
-               "linked_at")
+POST_FIELDS = ("id", "platform", "url", "video_id", "author_name", "title", "thumbnail_url", "checked", "verified",
+               "status", "linked_at")
 
 
 def new_post_id() -> str:
@@ -39,8 +42,9 @@ def new_post_id() -> str:
 
 
 def public_post(row: dict) -> dict:
-    """The Post of the API: only the contract's fields, `verified` as a bool."""
-    return {**{field: row[field] for field in POST_FIELDS}, "verified": bool(row["verified"])}
+    """The Post of the API: only the contract's fields, `checked` and `verified` as bools."""
+    return {**{field: row[field] for field in POST_FIELDS}, "checked": bool(row["checked"]),
+            "verified": bool(row["verified"])}
 
 
 def clip_posts_of(clip_id: str) -> list[dict]:
@@ -75,14 +79,15 @@ def link_post(clip_id: str, user: dict = Depends(auth_api.current_user),
 
     row = {"id": new_post_id(), "clip_id": clip_id, "user_id": user["id"], "platform": PLATFORM, "url": video.url,
            "video_id": video.video_id, "author_name": video.author_name, "author_url": video.author_url,
-           "title": video.title, "thumbnail_url": video.thumbnail_url, "verified": 0, "status": "active",
+           "title": video.title, "thumbnail_url": video.thumbnail_url, "checked": int(video.checked), "verified": 0,
+           "status": "active",
            "linked_at": auth.iso(auth.utc_now())}
     try:
         with db.transaction() as conn:
             conn.execute("INSERT INTO clip_posts (id, clip_id, user_id, platform, url, video_id, author_name, author_url,"
-                         " title, thumbnail_url, verified, status, linked_at) VALUES (:id, :clip_id, :user_id,"
-                         " :platform, :url, :video_id, :author_name, :author_url, :title, :thumbnail_url, :verified,"
-                         " :status, :linked_at)", row)
+                         " title, thumbnail_url, checked, verified, status, linked_at) VALUES (:id, :clip_id, :user_id,"
+                         " :platform, :url, :video_id, :author_name, :author_url, :title, :thumbnail_url, :checked,"
+                         " :verified, :status, :linked_at)", row)
     except sqlite3.IntegrityError as error:
         if "clip_posts.platform, clip_posts.video_id" in str(error):
             raise ApiError(409, "already_linked", "this TikTok video is already linked to a clip") from None

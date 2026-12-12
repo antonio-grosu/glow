@@ -6,18 +6,21 @@ import pytest
 from glow import clips, db, posts
 from tests.conftest import sign_up_fan
 from tests.test_api import finished_clip, owned, upload  # noqa: F401  (owned is a fixture)
-from tests.test_posts import CANONICAL, OEMBED_ANSWER, OEMBED_OF_CANONICAL, SHORT, VIDEO_ID, FakeTikTok, ok_json
+from tests.test_posts import (BARE_OEMBED, CANONICAL, FOUND_PAGE, MISSING_PAGE, OEMBED_ANSWER, OEMBED_OF_CANONICAL,
+                              SHORT, VIDEO_ID, FakeTikTok, ok_json)
 from glow.posts import Reply
 
-POST_KEYS = {"id", "platform", "url", "video_id", "author_name", "title", "thumbnail_url", "verified", "status",
-             "linked_at"}
+POST_KEYS = {"id", "platform", "url", "video_id", "author_name", "title", "thumbnail_url", "checked", "verified",
+             "status", "linked_at"}
 OTHER_VIDEO = "https://www.tiktok.com/@ana.pop/video/7399999999999999999"
 
 
 @pytest.fixture
 def tiktok(monkeypatch):
-    """TikTok answers oEmbed for CANONICAL and resolves SHORT to it; tests add answers. Replaces the real fetcher."""
-    fake = FakeTikTok({OEMBED_OF_CANONICAL: ok_json(OEMBED_ANSWER), SHORT: Reply(301, f"{CANONICAL}?_r=1")})
+    """TikTok answers oEmbed and the page for CANONICAL and resolves SHORT to it; tests change answers. Replaces the
+    real fetcher."""
+    fake = FakeTikTok({OEMBED_OF_CANONICAL: ok_json(OEMBED_ANSWER), CANONICAL: FOUND_PAGE,
+                       SHORT: Reply(301, f"{CANONICAL}?_r=1")})
     monkeypatch.setattr(posts, "urllib_get", fake)
     return fake
 
@@ -39,21 +42,22 @@ def test_a_desktop_link_is_linked_and_shown_on_the_clip(owned, monkeypatch, tikt
     assert post["id"].startswith("p_") and post["linked_at"].endswith("Z")
     assert {k: v for k, v in post.items() if k not in ("id", "linked_at")} == {
         "platform": "tiktok", "url": CANONICAL, "video_id": VIDEO_ID, "author_name": "Ana Pop",
-        "title": OEMBED_ANSWER["title"], "thumbnail_url": OEMBED_ANSWER["thumbnail_url"], "verified": False,
-        "status": "active"}
+        "title": OEMBED_ANSWER["title"], "thumbnail_url": OEMBED_ANSWER["thumbnail_url"], "checked": True,
+        "verified": False, "status": "active"}
     row, = saved_posts()
     assert (row["clip_id"], row["user_id"], row["author_url"]) == (clip_id, clips.get(clip_id)["user_id"],
                                                                    "https://www.tiktok.com/@ana.pop")
     assert owned.get(f"/api/clips/{clip_id}").json()["posts"] == [post]
     assert owned.get("/api/clips").json()["clips"][0]["posts"] == [post]
-    assert tiktok.urls == [OEMBED_OF_CANONICAL]
+    assert row["checked"] == 1
+    assert tiktok.urls == [OEMBED_OF_CANONICAL, CANONICAL]
 
 
 def test_a_share_text_with_a_short_link_is_resolved_then_linked(owned, monkeypatch, tiktok):
     clip_id = finished_clip(owned, monkeypatch)
     r = link(owned, clip_id, f"Uite ce am filmat la Beach, Please! 🔥 {SHORT} #beachplease")
     assert (r.status_code, r.json()["url"]) == (201, CANONICAL)
-    assert tiktok.urls == [SHORT, OEMBED_OF_CANONICAL]
+    assert tiktok.urls == [SHORT, OEMBED_OF_CANONICAL, CANONICAL]
 
 
 def test_a_clip_without_posts_has_an_empty_list(owned, monkeypatch, tiktok):
@@ -127,7 +131,6 @@ def test_a_clip_that_already_has_a_post_is_409_without_asking_tiktok(owned, monk
 @pytest.mark.parametrize("answer, status, code", [
     (Reply(400, None, b'{"code":400,"message":"Something went wrong"}'), 422, "tiktok_video_unavailable"),
     (Reply(404), 422, "tiktok_video_unavailable"),
-    (ok_json({"code": 400, "message": "Something went wrong"}), 422, "tiktok_video_unavailable"),
     (Reply(503), 504, "tiktok_unreachable"),
     (TimeoutError("timed out"), 504, "tiktok_unreachable"),
 ])
@@ -137,6 +140,30 @@ def test_tiktok_saying_no_or_not_answering_saves_nothing(owned, monkeypatch, tik
     r = link(owned, clip_id, CANONICAL)
     assert (r.status_code, r.json()["code"]) == (status, code)
     assert saved_posts() == []
+
+
+def test_a_video_whose_page_says_it_does_not_exist_is_422(owned, monkeypatch, tiktok):
+    tiktok.answers.update({OEMBED_OF_CANONICAL: ok_json(BARE_OEMBED), CANONICAL: MISSING_PAGE})
+    clip_id = finished_clip(owned, monkeypatch)
+    r = link(owned, clip_id, CANONICAL)
+    assert (r.status_code, r.json()["code"]) == (422, "tiktok_video_unavailable")
+    assert saved_posts() == []
+
+
+def test_a_page_glow_cannot_read_links_the_post_unchecked(owned, monkeypatch, tiktok):
+    tiktok.answers.update({OEMBED_OF_CANONICAL: ok_json(BARE_OEMBED), CANONICAL: TimeoutError("timed out")})
+    clip_id = finished_clip(owned, monkeypatch)
+    r = link(owned, clip_id, CANONICAL)
+    assert (r.status_code, r.json()["checked"], r.json()["author_name"]) == (201, False, "")
+    assert saved_posts()[0]["checked"] == 0
+
+
+def test_with_todays_bare_oembed_the_post_takes_its_author_from_the_page(owned, monkeypatch, tiktok):
+    tiktok.answers[OEMBED_OF_CANONICAL] = ok_json(BARE_OEMBED)
+    clip_id = finished_clip(owned, monkeypatch)
+    post = link(owned, clip_id, CANONICAL).json()
+    assert (post["checked"], post["author_name"], post["title"]) == (
+        True, "ana.pop", "POV: refrenul cu tot Costineștiul #beachplease")
 
 
 def test_unlink_deletes_the_post_and_the_video_can_be_linked_again(owned, monkeypatch, tiktok):
