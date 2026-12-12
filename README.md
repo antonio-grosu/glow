@@ -157,6 +157,21 @@ password with it (`POST /api/auth/password-reset/confirm`; contract in `docs/pla
   anything is sent.
 - **Non-ASCII addresses** (`ștefan@exemplu.ro`) need a provider with SMTPUTF8 support: a follow-up for Q16.
 
+### Crews
+
+Fans make a crew with their friends, share its invite code, and join with it (`/api/groups`; contract in
+`docs/planning/user-stories-plan.md`, BE-10). Crews are the base of CREW edits (BE-11, BE-13).
+
+- `POST /api/groups` `{"name", "festival"}` creates a crew; its creator is the owner. `GET /api/groups` lists mine and
+  `GET /api/groups/{id}` shows one (only to its members).
+- The invite code has 8 characters with no look-alikes (no 0/O, no 1/I/L), shown as `K7Q2-9MZD`; it is accepted in
+  any case, with or without the dash. `GET /api/groups/invite/{code}` previews a crew; `POST /api/groups/join`
+  `{"invite_code"}` joins it.
+- A crew has at most 8 members. Two fans joining for the last place at the same moment cannot both get in.
+- `DELETE /api/groups/{id}/members/me` leaves. If the owner leaves, the longest-standing member becomes the owner;
+  the last member to leave deletes the crew.
+- Members without a display name show as `Fan #<last 4 of their id>`, never with their email.
+
 ### Good to know
 
 - `docker compose run --rm glow <command>` runs one command in a fresh container and removes it afterwards.
