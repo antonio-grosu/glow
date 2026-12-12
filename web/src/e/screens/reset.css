@@ -1,0 +1,21 @@
+/* FE-17 · forgot-password and reset screens, on the sign-in screen's look (e.css: .login-form, .field, .pw-rules). */
+.reset { position: absolute; inset: 0; transition: opacity 0.8s, transform 0.8s var(--ease); }
+.reset.leaving { opacity: 0; transform: scale(1.04); }
+.reset-title { position: absolute; left: 4.5vw; top: 9vh; max-width: 40vw; pointer-events: none; isolation: isolate; animation: rise 0.9s 0.2s var(--ease) both; }
+.reset-title::before { content: ''; position: absolute; z-index: -1; inset: -50px -110px -70px -90px; background: radial-gradient(farthest-side, rgba(3, 4, 9, 0.9) 50%, rgba(3, 4, 9, 0.6) 75%, transparent); }
+.reset-title .kicker { display: block; }
+.reset-title p { margin: 16px 0 0; font-size: 15px; line-height: 1.55; color: var(--mute); max-width: 420px; }
+.reset-card { right: 5vw; top: 50%; translate: 0 -50%; width: 380px; animation: rise 0.9s 0.35s var(--ease) both; }
+.reset-card .lnk { align-self: center; }
+.reset-h { margin: 0; font: 600 15px/1.3 var(--ui); color: var(--ink); }
+.reset-note { margin: 0; font-size: 13px; line-height: 1.5; color: var(--mute); }
+.reset-sent { margin: 0; font-size: 15px; line-height: 1.5; color: var(--ink); }
+.reset-sent:focus { outline: none; }
+.reset-expired { margin: 0; font: 600 16px/1.35 var(--ui); color: #ff8a7a; }
+.login-form .reset-forgot { align-self: flex-end; margin-top: -6px; font-size: 12.5px; }
+.login-form button.lnk:focus-visible, .reset-card a.lnk:focus-visible { outline: 2px solid var(--acc); outline-offset: 3px; border-radius: 2px; }
+@media (max-width: 640px) {
+  .reset-card { left: 10px; right: 10px; width: auto; top: auto; bottom: 12px; translate: none; }
+  .reset-title { top: 3vh; right: 4.5vw; max-width: none; }
+  .reset-title p { display: none; }
+}

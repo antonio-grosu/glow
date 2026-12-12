@@ -6,6 +6,8 @@ import { useStore, setState } from '../shared/store';
 import { type FestivalId } from '../shared/data';
 import { canOpen, initialsOf, redirectFor, restoreSession, signOut } from '../shared/auth';
 import { Login } from './screens/Login';
+import { ResetPassword } from './screens/ResetPassword';
+import { isPublic } from '../shared/router';
 import { Clips } from './screens/Clips';
 import { Upload } from './screens/Upload';
 import { Studio } from './screens/Studio';
@@ -54,12 +56,12 @@ export function App() {
     const target = user && redirectFor(user, route);
     if (target) go(target);
   }, [user, route]);
-  const screen = !authChecked ? 'boot' : !user ? 'login' : canOpen(user.role, route) ? route.name : 'boot';
+  const screen = !authChecked ? 'boot' : !user ? (isPublic(route) ? route.name : 'login') : canOpen(user.role, route) ? route.name : 'boot';
   useEffect(() => { uni?.setSkin(skinOf(festival)); core?.setSkin(skinOf(festival)); }, [uni, core, festival]);
   useEffect(() => {
     if (!uni) return;
     void festival;
-    const map: Record<string, Shot> = { login: 'login', clips: 'clips', upload: 'upload', studio: 'studio', result: 'result', crew: 'clips', join: 'clips', perks: 'overview', staff: 'overview' };
+    const map: Record<string, Shot> = { login: 'login', reset: 'login', clips: 'clips', upload: 'upload', studio: 'studio', result: 'result', crew: 'clips', join: 'clips', perks: 'overview', staff: 'overview' };
     if (screen === 'result') uni.setShot('result'); else if (screen !== 'upload' && screen !== 'studio') uni.setShot(map[screen] ?? 'overview');
     if (screen !== 'studio') uni.setLabelMode(screen === 'result' || screen === 'staff' || screen === 'perks' ? 'none' : 'all');
     if (screen !== 'studio') { uni.setActive(null); uni.setBusy(false); uni.setPanelRect(null); }
@@ -73,9 +75,10 @@ export function App() {
       <div className="core-stage" aria-hidden={!coreOn}><canvas ref={coreCanvas} /><div className="core-labels" ref={coreLabels} /></div>
       <div className="e-vignette" />
       <Ctx.Provider value={uni}><CoreCtx.Provider value={core}>
-        {screen !== 'login' && screen !== 'boot' && <TopBar screen={screen} page={route.param} />}
+        {screen !== 'login' && screen !== 'reset' && screen !== 'boot' && <TopBar screen={screen} page={route.param} />}
         <main className="e-screen" key={screen + (route.param ?? '')}>
           {screen === 'login' && <Login />}
+          {screen === 'reset' && <ResetPassword token={route.param} />}
           {screen === 'clips' && <Clips />}
           {screen === 'upload' && <Upload />}
           {(screen === 'studio' || screen === 'result') && <Studio clipId={route.param ?? 'fan_01'} startInResult={screen === 'result'} onResult={setResultMode} onCore={setCoreOn} />}
