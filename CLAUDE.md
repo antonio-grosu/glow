@@ -128,6 +128,8 @@ glow/
   auth.py           # account rules, no database: email/password checks, scrypt hashes, session tokens + cookie, login rate limit
   auth_api.py       # /api/auth/signup, login, logout, /api/me; dependencies current_user (401) and require_staff (403)
   users.py          # the users table + CLI: python -m glow.users add-staff | list | set-password
+  terms.py          # versioned terms texts (data/terms/YYYY-MM-DD.md), who accepted which, has_usage_clause(user_id)
+  terms_api.py      # GET /api/terms, POST /api/terms/accept; require_terms, the upload guard (403 terms_not_accepted)
 tests/              # pytest, run in Docker; sync_cases.py / look_cases.py build the hard cases
 docs/               # onboarding.md (start here), sent-yamnet.md (adding a model to SENT), tiktok-app-setup.md,
                     # planning/user-stories-plan.md (stories + tickets of the platform, section 12)

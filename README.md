@@ -98,6 +98,24 @@ docker compose run --rm glow python -m glow.users set-password --email ana@examp
   website's form cannot sign a visitor into someone else's account.
 - Passwords are stored only as scrypt hashes, session tokens only as SHA-256; logs show emails masked (`a•••@gmail.com`).
 
+### Terms
+
+Every fan accepts GLOW's terms at sign-up (`terms_version`), and again when they change (`GET /api/terms`,
+`POST /api/terms/accept`; contract in `docs/planning/user-stories-plan.md`, BE-20). Until then a signed-in fan's
+uploads get 403 `terms_not_accepted`; staff are not asked.
+
+- One Markdown file per version in `data/terms/`, named after the day it is published: `2026-12-12.md`. It starts with
+  `title`, `summary`, `usage_clause` (the festival may use any GLOW video) and `draft` between two `---` lines.
+- **To publish a new version:** add `data/terms/YYYY-MM-DD.md` (a later day than the current one) and restart the API.
+  The newest file is the current version, so every fan is asked to accept it at their next visit.
+- Never edit, rename or delete a version fans have accepted: their acceptances refer to it by name. (A version removed
+  by mistake no longer counts: its fans are asked for the current one.)
+- A broken version file (impossible date, missing field, `usage_clause` / `draft` not `true` / `false`) stops the API
+  at startup, with the file's name in the error. Other files in `data/terms/` (`README.md`, editor backups,
+  `.DS_Store`) are skipped with a warning in the log.
+- Staff may repost a fan's clips (BE-15) when the newest version the fan accepted has `usage_clause: true`.
+  **The draft counts as consent until the legal text arrives; decide before real fans sign up** (Q19, risk R2).
+
 ### Good to know
 
 - `docker compose run --rm glow <command>` runs one command in a fresh container and removes it afterwards.

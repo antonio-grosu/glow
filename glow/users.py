@@ -16,7 +16,7 @@ import secrets
 import sqlite3
 import sys
 
-from glow import auth, db
+from glow import auth, db, terms
 
 ID_TRIES = 5   # a new user id that is already taken (1 in 2 billion) is drawn again, at most this many times
 
@@ -25,8 +25,10 @@ class EmailTaken(Exception):
     """There is already an account with this email."""
 
 
-def create_user(email: str, password: str, *, role: str = "fan", display_name: object = None) -> dict:
-    """Check, hash and save a new account; returns its row without the password hash.
+def create_user(email: str, password: str, *, role: str = "fan", display_name: object = None,
+                terms_version: str | None = None) -> dict:
+    """Check, hash and save a new account; returns its row without the password hash. `terms_version`, the terms the
+    fan accepted at sign-up (BE-20), is saved in the same transaction as the account.
 
     Raises AuthInputError ("invalid_email", or "weak_password" with the reason) or EmailTaken. Two sign-ups with the
     same email at the same moment are told apart by the UNIQUE constraint of users.email, not by a check before."""
@@ -41,10 +43,13 @@ def create_user(email: str, password: str, *, role: str = "fan", display_name: o
     for _ in range(ID_TRIES):
         row["id"] = auth.new_user_id()
         try:
-            db.connect().execute(
-                "INSERT INTO users (id, email, password_hash, role, display_name, created_at, password_changed_at)"
-                " VALUES (:id, :email, :password_hash, :role, :display_name, :created_at, :password_changed_at)",
-                {**row, "password_hash": password_hash})
+            with db.transaction() as conn:
+                conn.execute(
+                    "INSERT INTO users (id, email, password_hash, role, display_name, created_at, password_changed_at)"
+                    " VALUES (:id, :email, :password_hash, :role, :display_name, :created_at, :password_changed_at)",
+                    {**row, "password_hash": password_hash})
+                if terms_version is not None:
+                    terms.accept(row["id"], terms_version)
             return row
         except sqlite3.IntegrityError as error:
             if "users.email" in str(error):
