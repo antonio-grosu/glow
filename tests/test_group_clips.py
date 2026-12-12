@@ -396,6 +396,20 @@ def test_two_uploads_racing_for_the_20th_place_only_one_gets_in(env, fan, monkey
     assert {p.parent.name for p in stored_files()} == {winner}
 
 
+def test_a_member_who_left_during_the_upload_gets_404_and_nothing_is_kept(env, fan, monkeypatch):
+    ana, bogdan = fan("ana"), fan("bogdan")
+    group_id = crew(ana, bogdan)
+    real_facts = group_clips.file_facts
+
+    def leave_meanwhile(path):
+        groups.leave(group_id, bogdan.user["id"])
+        return real_facts(path)
+
+    monkeypatch.setattr(group_clips, "file_facts", leave_meanwhile)
+    assert code(drop(bogdan, group_id, video(env.tmp))) == (404, "not_found")
+    assert rows() == [] and stored_files() == [] and env.queued == []
+
+
 # --- SYNC on the worker ---------------------------------------------------------------------------------------------
 
 def dropped(env, fan, **params) -> tuple[TestClient, str, str]:

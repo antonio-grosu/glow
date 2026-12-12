@@ -101,10 +101,11 @@ def write_poster(video: Path, duration_s: float) -> None:
 
 
 def add(clip_id: str, group_id: str, user_id: str, video: Path, facts: dict, context: dict) -> dict:
-    """Save a new `waiting` video. Inside BEGIN IMMEDIATE: 409 duplicate_clip (with the crew's copy's clip_id), then
-    409 group_clip_limit, so two uploads at the same moment cannot both take the 20th place. context is the
-    upload's festivals.Resolution.public()."""
+    """Save a new `waiting` video. Inside BEGIN IMMEDIATE: 404 not_found (the member left, or the crew went, while the
+    video was uploading), 409 duplicate_clip (with the crew's copy's clip_id), then 409 group_clip_limit, so two
+    uploads at the same moment cannot both take the 20th place. context is the upload's Resolution.public()."""
     with db.transaction() as conn:
+        groups.member_group(group_id, user_id)
         same = conn.execute("SELECT id FROM group_clips WHERE group_id = ? AND sha256 = ?",
                             (group_id, facts["sha256"])).fetchone()
         if same:
