@@ -10,8 +10,8 @@
     GET    /api/groups/{id}/clips/{clip_id}/video        -> the video (HTTP Range, so players can seek)
     GET    /api/groups/{id}/clips/{clip_id}/poster.jpg   -> its frame at 1 s; 404 if there is none
     DELETE /api/groups/{id}/clips/{clip_id}       -> 204; 403 not_yours (a friend's video)
-    POST   /api/groups/{id}/runs                  -> 201 {"id"}: a crew edit (BE-13, glow/crew_runs.py) on the shared
-             worker; follow it like a solo run (/api/runs/{id}/events, /files/{name}, /api/clips/{id}/download).
+    POST   /api/groups/{id}/runs                  -> 201 {"id"}: a crew edit (BE-13, glow/crew_runs.py), queued and
+             followed like a solo clip (/api/runs/{id}/events, /files/{name}, /api/clips/{id}/download).
              409 cannot_combine (+ why_not); 409 crew_run_in_progress (+ id, the edit to follow)
 
     GroupClip = {"id", "user": {"user_id", "display_name"}, "original_name", "duration_s", "status",
@@ -56,26 +56,14 @@ def queue(clip_id: str) -> None:
     api.worker.submit(group_clips.sync_clip, clip_id).add_done_callback(api.log_crash)
 
 
-def queue_run(run_id: str) -> None:
-    """Hand a crew edit (BE-13) to the shared worker: CREW, never the solo chain (also for a retry, glow/api.py)."""
-    from glow import api
-
-    api.worker.submit(crew_runs.process, run_id).add_done_callback(api.log_crash)
-
-
 async def requeue_at_startup() -> None:
-    """Called by glow.api's lifespan after the solo clips: videos a stopped server left waiting or syncing, then the
-    crew edits it left queued or processing, are queued again."""
+    """Called by glow.api's lifespan after the solo clips: videos a stopped server left waiting or syncing are queued
+    again."""
     unfinished = await asyncio.to_thread(group_clips.requeue_unfinished)
     if unfinished:
         logger.info("crew videos queued again after a restart: %s", ", ".join(unfinished))
     for clip_id in unfinished:
         queue(clip_id)
-    edits = await asyncio.to_thread(crew_runs.requeue_unfinished)
-    if edits:
-        logger.info("crew edits queued again after a restart: %s", ", ".join(edits))
-    for run_id in edits:
-        queue_run(run_id)
 
 
 @router.post("/api/groups/{group_id}/clips", status_code=201, dependencies=[Depends(terms_api.require_terms)])
@@ -147,9 +135,10 @@ def delete_clip(group_id: str, clip_id: str, user: dict = Depends(auth_api.curre
 
 @router.post("/api/groups/{group_id}/runs", status_code=201)
 def start_crew_run(group_id: str, user: dict = Depends(auth_api.current_user)) -> dict:
-    """Start a crew edit of the crew's placed videos and queue it; the app then follows /api/runs/{id}/events."""
+    """Start a crew edit of the crew's placed videos and queue it on the editing worker, with the solo clips
+    (glow.api.queue; its process() runs CREW for it); the app then follows /api/runs/{id}/events."""
     from glow import api
 
     run_id = crew_runs.start(group_id, user["id"], api.RUNS_DIR)
-    queue_run(run_id)
+    api.queue(run_id)
     return {"id": run_id}

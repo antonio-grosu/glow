@@ -3,8 +3,10 @@ glow/group_clips_api.py (POST /api/groups/{id}/runs); like everything on glow/db
 threads, never in async code.
 
 - A crew edit is a row of `clips` (glow/clips.py) with kind = 'crew', group_id = the crew and user_id = the member who
-  started it. It uses what a solo clip uses: the shared worker (glow.api.worker), the stored events and their stream
-  (GET /api/runs/{id}/events), the run folder runs/web/<id>/ and clips.finish (ClipSummary, ECHO's edit_features).
+  started it. It goes where a solo clip goes: the editing worker's queue (glow.api.queue; a crew edit never runs at the
+  same time as a solo one), whose process() sends it here (process() below), the stored events and their stream
+  (GET /api/runs/{id}/events), the run folder runs/web/<id>/ and clips.finish (ClipSummary, ECHO's edit_features). So
+  a retry and a restart queue it like a solo clip, and it still runs CREW.
 - Starting one checks, inside BEGIN IMMEDIATE: 404 not_found (not in the crew), 409 crew_run_in_progress (with the id
   of the crew's edit that is queued or processing), 409 cannot_combine (with BE-11's why_not). Two members pressing at
   the same moment: the second waits for the first's row, then gets crew_run_in_progress.
@@ -12,7 +14,9 @@ threads, never in async code.
   into the run's upload/ folder when it starts. A video removed or a member leaving later does not break the edit, and
   a retry or a restart makes it again from the same videos.
 - Who reads it: every current member of the crew (readable()). A member who left gets 404, the starter too. Only the
-  starter may retry it (glow/api.py retry_run); a retry or a restart runs CREW again, never the solo chain.
+  starter may retry it (glow/api.py retry_run).
+- A crew edit CREW refuses during the run (CREW.CrewError: e.g. the overlap is under 3 s on the beat, or only one angle
+  has a usable picture) fails with CREW's reason in plain words; what BE-11's why_not sees before queueing is a 409.
 """
 from __future__ import annotations
 
@@ -132,6 +136,11 @@ def _member(group_id: str | None, user_id: str) -> bool:
         "SELECT 1 FROM group_members WHERE group_id = ? AND user_id = ?", (group_id, user_id)).fetchone() is not None
 
 
+def is_crew(clip_id: str) -> bool:
+    """glow.api.process: whether this queued clip is a crew edit."""
+    return db.connect().execute("SELECT 1 FROM clips WHERE id = ? AND kind = 'crew'", (clip_id,)).fetchone() is not None
+
+
 def readable(clip_id: str, user: dict) -> dict | None:
     """The clip if this user may read it, else None, which the API answers with 404 (also when it does not exist).
     A crew edit: every current member of its crew, the member who started it only while still in it. Any other clip:
@@ -175,10 +184,11 @@ def _keep_soundtrack(run_id: str, run_dir: Path, files: list[Path], report: dict
 
 
 def process(run_id: str) -> None:
-    """The worker's job for one crew edit, like glow.api.process for a solo clip: orchestrator.run_crew on the linked
-    videos with the event's metadata, every step stored as an event; then the soundtrack, the poster and
-    clips.finish. A crash fails the edit with its error."""
+    """glow.api.process for a crew edit, on the editing worker: orchestrator.run_crew on the linked videos with the
+    event's metadata, every step stored as an event; then the soundtrack, the poster and clips.finish. CREW's refusal
+    fails the edit with CREW's reason; any other crash with its error."""
     from glow import api, orchestrator
+    from glow.agents import crew as CREW
 
     clip = clips.start(run_id)
     run_dir = Path(clip["run_dir"])
@@ -187,22 +197,13 @@ def process(run_id: str) -> None:
         report = orchestrator.run_crew(files, run_dir=run_dir, metadata_path=_metadata(clip), log=logger.info,
                                        on_step=lambda event: clips.append_event(run_id, event))
         soundtrack = _keep_soundtrack(run_id, run_dir, files, report)
+    except CREW.CrewError as error:
+        logger.warning("crew edit %s: CREW cannot make it: %s", run_id, error)
+        clips.fail(run_id, str(error))
+        return
     except Exception as error:
         logger.exception("crew edit %s failed", run_id)
         clips.fail(run_id, f"{type(error).__name__}: {error}")
         return
     api.write_poster(run_dir, soundtrack)
     clips.finish(run_id, run_dir, report)
-
-
-def requeue_unfinished() -> list[str]:
-    """At startup: the crew edits the last server left queued or processing are queued again (clips.QUEUED_AGAIN, as
-    for solo clips); their ids, oldest first. [] without the clips table (a test may start the API with other
-    migrations)."""
-    if not db.connect().execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'clips'").fetchone():
-        return []
-    with db.transaction() as conn:
-        ids = [row["id"] for row in conn.execute(
-            "SELECT id FROM clips WHERE kind = 'crew' AND status IN (?, ?) ORDER BY created_at, rowid", IN_PROGRESS)]
-        conn.execute(f"UPDATE clips SET {clips.QUEUED_AGAIN} WHERE kind = 'crew' AND status IN (?, ?)", IN_PROGRESS)
-    return ids

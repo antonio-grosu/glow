@@ -163,11 +163,9 @@ def requeue_failed(clip_id: str) -> bool:
 
 
 def requeue_unfinished() -> list[str]:
-    """At startup: queue again every solo clip the last server left queued or processing; their ids, oldest first.
-    Crew edits have their own (glow/crew_runs.py): the solo chain cannot make them."""
+    """At startup: queue again every clip the last server left queued or processing; their ids, oldest first."""
     with db.transaction() as conn:
         ids = [row["id"] for row in conn.execute(
-            "SELECT id FROM clips WHERE status IN ('queued', 'processing') AND kind = 'solo'"
-            " ORDER BY created_at, rowid")]
-        conn.execute(f"UPDATE clips SET {QUEUED_AGAIN} WHERE status IN ('queued', 'processing') AND kind = 'solo'")
+            "SELECT id FROM clips WHERE status IN ('queued', 'processing') ORDER BY created_at, rowid")]
+        conn.execute(f"UPDATE clips SET {QUEUED_AGAIN} WHERE status IN ('queued', 'processing')")
     return ids

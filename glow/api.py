@@ -175,6 +175,8 @@ def log_crash(job: Future) -> None:
 
 def process(clip_id: str) -> None:
     """Runs in the worker thread, on its own database connection: the whole chain, every step stored as an event."""
+    if crew_runs.is_crew(clip_id):    # BE-13: a crew edit runs CREW (glow/crew_runs.py), on the same worker
+        return crew_runs.process(clip_id)
     clip = clips.start(clip_id)
     run_dir = Path(clip["run_dir"])
     if clip["context"]["candidates"] > 1:
@@ -251,7 +253,7 @@ def retry_run(run_id: str, user: dict = Depends(auth_api.current_user)) -> dict:
         raise ApiError(404, "not_found", f"no run '{run_id}'")
     if not clips.requeue_failed(run_id):
         raise ApiError(409, "not_failed", f"run '{run_id}' did not fail: only a failed run can be tried again")
-    (group_clips_api.queue_run if clip["kind"] == "crew" else queue)(run_id)   # a crew edit runs CREW again
+    queue(run_id)
     return {"id": run_id}
 
 

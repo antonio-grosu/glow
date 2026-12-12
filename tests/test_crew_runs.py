@@ -3,8 +3,9 @@
 who reads it (every current member; a member who left and a non-member get 404), retry (the starter only, on the crew
 path), the timeline's `edits`, the restart, and the migration.
 
-Most tests place the videos with a stand-in SYNC and record the crew edit's job instead of running it; the job itself
-runs with a stand-in for orchestrator.run_crew. test_a_crew_edit_streams_on_the_shared_worker runs it on the real
+Most tests place the videos with a stand-in SYNC and record the editing queue's jobs instead of running them; the
+crew edit's job (glow.api.process, which sends a crew edit to crew_runs.process) runs with a stand-in for
+orchestrator.run_crew. test_a_crew_edit_streams_on_the_shared_worker runs it on the real
 worker; the slow test (pytest -m slow, about 4 minutes) runs the real SYNC and CREW chain, render and checks included,
 on the stand-in phones of tests/group_clips_cases.py.
 """
@@ -21,7 +22,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from glow import api, clips, crew_runs, db, group_clips, group_clips_api, orchestrator
+from glow import api, clips, crew_runs, db, group_clips, orchestrator
 from glow.agents import crew as CREW
 from glow.agents import sync as SYNC
 from glow.media import show_path
@@ -40,14 +41,13 @@ SUMMARY_KEYS = {"id", "kind", "original_name", "festival", "event", "recorded_at
 
 @pytest.fixture
 def env(tmp_path, monkeypatch, stand_in):
-    """The API started as in production, the test event ready. Jobs are recorded, not run: crew edits in env.runs
-    (group_clips_api.queue_run), solo clips in env.solo (api.queue), video SYNCs in env.syncs."""
+    """The API started as in production, the test event ready. Jobs are recorded, not run: the editing queue's (solo
+    clips and crew edits, api.queue) in env.queued, the video SYNCs in env.syncs."""
     syncs = _env(tmp_path, monkeypatch, stand_in, record_jobs=True)
-    runs, solo = [], []
-    monkeypatch.setattr(group_clips_api, "queue_run", runs.append)
-    monkeypatch.setattr(api, "queue", solo.append)
+    queued = []
+    monkeypatch.setattr(api, "queue", queued.append)
     with TestClient(api.app) as client:
-        yield SimpleNamespace(client=client, runs=runs, solo=solo, syncs=syncs, tmp=tmp_path)
+        yield SimpleNamespace(client=client, queued=queued, syncs=syncs, tmp=tmp_path)
 
 
 @pytest.fixture
@@ -174,7 +174,7 @@ def test_a_crew_i_am_not_in_is_404_like_an_unknown_one_and_nothing_is_stored(env
     group_id = ready_crew(env, monkeypatch, ana, bogdan)
     for gid in (group_id, "g_nope00"):
         assert code(start(cezar, gid)) == (404, "not_found")
-    assert crew_rows() == [] and run_folders() == [] and env.runs == []
+    assert crew_rows() == [] and run_folders() == [] and env.queued == []
 
 
 @pytest.mark.parametrize("spans,why", [
@@ -190,7 +190,7 @@ def test_a_crew_that_cannot_combine_is_409_with_why_not(env, fan, monkeypatch, s
     assert r.status_code == 409
     assert r.json() == {"why_not": why, "detail": why, "code": "cannot_combine"}
     assert r.json()["why_not"] == bogdan.get(f"/api/groups/{group_id}/timeline").json()["why_not"]
-    assert crew_rows() == [] and run_folders() == [] and env.runs == []
+    assert crew_rows() == [] and run_folders() == [] and env.queued == []
 
 
 def test_a_crew_edit_is_a_queued_crew_clip_of_the_member_who_started_it(env, fan, monkeypatch):
@@ -201,7 +201,7 @@ def test_a_crew_edit_is_a_queued_crew_clip_of_the_member_who_started_it(env, fan
     assert r.status_code == 201, r.text
     run_id = r.json()["id"]
     assert r.json() == {"id": run_id} and run_id.startswith(f"crew_{group_id}_")
-    assert env.runs == [run_id] and env.solo == []
+    assert env.queued == [run_id]                     # the editing queue, with the solo clips
     (row,) = crew_rows()
     assert {k: row[k] for k in ("id", "user_id", "kind", "group_id", "original_name", "festival", "event_id",
                                 "status", "ok", "started_at")} == \
@@ -231,11 +231,11 @@ def test_a_second_start_while_one_is_queued_or_processing_is_409_with_its_id(env
         assert r.status_code == 409
         assert r.json() == {"id": first, "detail": "your crew's edit is already being made: follow it",
                             "code": "crew_run_in_progress"}
-    assert [row["id"] for row in crew_rows()] == [first] and env.runs == [first]
+    assert [row["id"] for row in crew_rows()] == [first] and env.queued == [first]
     for state in ("failed", "finished"):
         db.connect().execute("UPDATE clips SET status = ? WHERE kind = 'crew'", (state,))
         assert start(bogdan, group_id).status_code == 201
-    assert len(crew_rows()) == 3 and len(env.runs) == 3 and len(run_folders()) == 3
+    assert len(crew_rows()) == 3 and len(env.queued) == 3 and len(run_folders()) == 3
 
 
 def test_two_members_pressing_at_once_get_one_edit(env, fan, monkeypatch):
@@ -269,7 +269,7 @@ def test_two_members_pressing_at_once_get_one_edit(env, fan, monkeypatch):
     winner = next(r.json()["id"] for r in answers if r.status_code == 201)
     assert [r.json() for r in answers if r.status_code == 409] == \
         [{"id": winner, "detail": "your crew's edit is already being made: follow it", "code": "crew_run_in_progress"}]
-    assert [row["id"] for row in crew_rows()] == [winner] and env.runs == [winner] and run_folders() == [winner]
+    assert [row["id"] for row in crew_rows()] == [winner] and env.queued == [winner] and run_folders() == [winner]
 
 
 def test_the_edit_takes_the_event_with_the_longest_shared_stretch():
@@ -322,12 +322,41 @@ def test_a_crew_error_fails_the_edit_with_its_reason(env, fan, monkeypatch, capl
     ana, bogdan = fan("ana"), fan("bogdan")
     group_id = ready_crew(env, monkeypatch, ana, bogdan)
     run_id = start(ana, group_id).json()["id"]
-    monkeypatch.setattr(orchestrator, "run_crew", fake_run_crew(error=CREW.CrewError("only one angle is usable", [])))
+    reason = "the clips overlap for only 2.6 s on the beat; a crew edit needs at least 3 s"
+    monkeypatch.setattr(orchestrator, "run_crew", fake_run_crew(error=CREW.CrewError(reason, [])))
     crew_runs.process(run_id)
     clip = clips.get(run_id)
-    assert (clip["status"], clip["error"]) == ("failed", "CrewError: only one angle is usable")
-    assert clip["events"][-1] == {"state": "failed", "error": "CrewError: only one angle is usable"}
+    assert (clip["status"], clip["error"]) == ("failed", reason)                 # CREW's reason, as the app shows it
+    assert clip["events"][-1] == {"state": "failed", "error": reason}
+    assert f"crew edit {run_id}: CREW cannot make it: {reason}" in caplog.text
+
+
+def test_another_crash_fails_the_edit_with_its_error(env, fan, monkeypatch, caplog):
+    ana, bogdan = fan("ana"), fan("bogdan")
+    group_id = ready_crew(env, monkeypatch, ana, bogdan)
+    run_id = start(ana, group_id).json()["id"]
+    monkeypatch.setattr(orchestrator, "run_crew", fake_run_crew(error=RuntimeError("the render broke")))
+    crew_runs.process(run_id)
+    assert clips.get(run_id)["error"] == "RuntimeError: the render broke"
     assert f"crew edit {run_id} failed" in caplog.text
+
+
+def test_the_editing_queues_job_sends_a_crew_edit_to_crew_and_a_solo_clip_to_the_solo_chain(env, fan, monkeypatch):
+    """glow.api.process is what the editing worker runs for every queued clip (a retry and a restart too)."""
+    ana, bogdan = fan("ana"), fan("bogdan")
+    group_id = ready_crew(env, monkeypatch, ana, bogdan)
+    run_id = start(ana, group_id).json()["id"]
+    solo_runs, crew_runs_ = [], []
+    monkeypatch.setattr(orchestrator, "run", lambda clip, **kw: solo_runs.append(Path(clip)) or 1 / 0)
+    monkeypatch.setattr(orchestrator, "run_crew", fake_run_crew(crew_runs_))
+    api.process(run_id)
+    assert solo_runs == [] and len(crew_runs_) == 1
+    assert clips.get(run_id)["status"] == "finished"
+    db.connect().execute("INSERT INTO clips (id, user_id, original_name, run_dir, festival, context, created_at)"
+                         " VALUES ('solo_1', ?, 'a.mp4', ?, 'beachplease', '{\"candidates\": 1}', 't')",
+                         (ana.user["id"], str(env.tmp / "solo_1")))
+    api.process("solo_1")
+    assert solo_runs == [env.tmp / "solo_1" / "upload" / "a.mp4"] and len(crew_runs_) == 1
 
 
 def test_an_event_gone_from_the_catalogue_fails_the_edit(env, fan, monkeypatch):
@@ -391,17 +420,17 @@ def test_a_solo_clip_stays_its_owners_only(env, fan, monkeypatch):
     assert code(bogdan.get("/api/clips/solo_1")) == (404, "not_found")
 
 
-def test_only_the_starter_retries_a_crew_edit_and_it_runs_crew_again(env, fan, monkeypatch):
+def test_only_the_starter_retries_a_crew_edit(env, fan, monkeypatch):
     ana, bogdan = fan("ana"), fan("bogdan")
     group_id = ready_crew(env, monkeypatch, ana, bogdan)
     run_id = start(ana, group_id).json()["id"]
     monkeypatch.setattr(orchestrator, "run_crew", fake_run_crew(error=RuntimeError("the render broke")))
     crew_runs.process(run_id)
     assert code(bogdan.post(f"/api/runs/{run_id}/retry")) == (404, "not_found")          # a member, not the starter
-    assert clips.get(run_id)["status"] == "failed" and env.runs == [run_id]
+    assert clips.get(run_id)["status"] == "failed" and env.queued == [run_id]
     r = ana.post(f"/api/runs/{run_id}/retry")
     assert (r.status_code, r.json()) == (202, {"id": run_id})
-    assert env.runs == [run_id, run_id] and env.solo == []                               # the crew path, not process()
+    assert env.queued == [run_id, run_id]           # the editing queue, whose job runs CREW for it (test above)
     assert (clips.get(run_id)["status"], clips.get(run_id)["events"]) == ("queued", [EVENT_STEP])
     assert code(ana.post(f"/api/runs/{run_id}/retry")) == (409, "not_failed")
 
@@ -430,8 +459,8 @@ def test_the_timeline_lists_the_crews_edits_newest_first(env, fan, monkeypatch):
 
 # --- the restart ----------------------------------------------------------------------------------------------------
 
-def test_a_restart_queues_crew_edits_on_the_crew_path_and_solo_clips_on_the_solo_one(tmp_path, monkeypatch,
-                                                                                     stand_in, db):
+def test_a_restart_queues_crew_edits_again_with_the_solo_clips(tmp_path, monkeypatch, stand_in, db):
+    """On the editing queue, oldest first; its job sends each to its own chain (the dispatch test above)."""
     db.execute("INSERT INTO users (id, email, password_hash, created_at, password_changed_at)"
                " VALUES ('u_1', 'a@example.com', 'x', 't', 't')")
     db.execute("INSERT INTO groups VALUES ('g_1', 'Gașca', 'beachplease', 'u_1', 'K7Q29MZD', 't')")
@@ -444,28 +473,23 @@ def test_a_restart_queues_crew_edits_on_the_crew_path_and_solo_clips_on_the_solo
                    " events, created_at) VALUES (?, 'u_1', ?, ?, 'a.mp4', 'r', 'beachplease', '{}', ?, ?, ?)",
                    (clip_id, kind, group_id, status, events, f"2026-07-10T00:00:0{k}Z"))
     _env(tmp_path, monkeypatch, stand_in, record_jobs=True)
-    runs, solo = [], []
-    monkeypatch.setattr(group_clips_api, "queue_run", runs.append)
-    monkeypatch.setattr(api, "queue", solo.append)
+    queued = []
+    monkeypatch.setattr(api, "queue", queued.append)
     with TestClient(api.app):
         pass
-    assert solo == ["solo_q", "solo_p"] and runs == ["crew_p", "crew_q"]
+    assert queued == ["solo_q", "crew_p", "solo_p", "crew_q"]
     after = {r["id"]: (r["status"], json.loads(r["events"])) for r in db.execute("SELECT * FROM clips")}
     for clip_id in ("crew_p", "crew_q", "solo_q", "solo_p"):
         assert after[clip_id] == ("queued", [EVENT_STEP])
     assert after["crew_f"][0] == "failed" and after["crew_d"][0] == "finished"
 
 
-def test_the_crew_restart_requeue_skips_a_database_without_the_table(temp_database):
-    assert crew_runs.requeue_unfinished() == []
-
-
 # --- on the shared worker -------------------------------------------------------------------------------------------
 
 @pytest.fixture
 def live(tmp_path, monkeypatch, stand_in):
-    """The API with a one-thread worker of this test's own (stopped afterwards): video SYNCs and crew edits really run
-    on it."""
+    """The API with a one-thread worker of this test's own (stopped afterwards): video SYNCs and the editing queue's
+    jobs, crew edits included, really run on it."""
     _env(tmp_path, monkeypatch, stand_in, record_jobs=False)
     worker = ThreadPoolExecutor(max_workers=1)
     monkeypatch.setattr(api, "worker", worker)
