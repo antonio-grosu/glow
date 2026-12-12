@@ -27,7 +27,8 @@ def test_demo_edl_is_valid_with_files(demo_edl):
 
 def test_metrics_of_demo(demo_edl):
     m = E.compute_metrics(E.parse(demo_edl))
-    assert m == {"duration_s": 17.4, "fan_pov_ratio": 0.81, "fan_s": 14.1, "official_s": 3.3, "cuts": 10}
+    # 11 segments but 9 cuts: segments 8 and 9 are the same fan shot running on (15.1-18.6, 18.6-19.4)
+    assert m == {"duration_s": 17.4, "fan_pov_ratio": 0.81, "fan_s": 14.1, "official_s": 3.3, "cuts": 9}
 
 
 def test_json_schema_for_the_llm():
@@ -72,6 +73,25 @@ def test_gain_out_of_range(demo_edl):
 def test_too_long(demo_edl):
     demo_edl["output"]["max_duration_s"] = 10
     one(demo_edl, "longer than max_duration_s", check_files=False)
+
+
+def test_clips_may_last_up_to_three_minutes(demo_edl):
+    """Shorts / Reels: up to 3 minutes (the length comes from the fan's moments; this is only the ceiling)."""
+    assert E.Output().max_duration_s == E.PLATFORM_MAX_S == 180
+    demo_edl["output"]["max_duration_s"] = 180
+    assert problems(demo_edl, check_files=False) == []
+    demo_edl["output"]["max_duration_s"] = 181
+    one(demo_edl, "max_duration_s must be between 0 and 180", check_files=False)
+
+
+def test_cuts_count_only_picture_changes(demo_edl):
+    """A shot split where only the sound's gain changes (same file, next frame) is not a cut."""
+    before = E.compute_metrics(E.parse(demo_edl))["cuts"]
+    seg = demo_edl["segments"][1]                     # fan 7.2-9.0
+    first, second = dict(seg), dict(seg)
+    first["out_s"], second["in_s"] = 8.0, 8.0
+    demo_edl["segments"][1:2] = [first, second]
+    assert E.compute_metrics(E.parse(demo_edl))["cuts"] == before
 
 
 def test_fan_pov_below_60_percent(demo_edl):

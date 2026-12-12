@@ -30,6 +30,10 @@ NEAR_GAIN_RANGE_DB = (-24.0, 9.0)
 STEM_DURATION_TOLERANCE_S = 0.05
 MAX_TEXT_CHARS = 90
 FPS_ALLOWED = (24, 25, 30, 50, 60)
+# Longest clip that is still a Short / Reel on every platform: YouTube Shorts stop at 3 minutes, and Instagram does not
+# recommend Reels over 3 minutes to people who do not follow the account (TikTok allows 10). How long a clip really is
+# depends on the fan's moments (POW decides); this is only the ceiling.
+PLATFORM_MAX_S = 180.0
 
 
 class _Strict(BaseModel):
@@ -40,7 +44,7 @@ class Output(_Strict):
     width: int = 1080
     height: int = 1920
     fps: int = 30
-    max_duration_s: float = 30.0
+    max_duration_s: float = PLATFORM_MAX_S
 
 
 class Source(_Strict):
@@ -123,7 +127,14 @@ def fan_audio_start(edl: EDL, seg: Segment) -> float:
     return src.master_offset_s + seg.in_s - fan.master_offset_s
 
 
+def picture_runs_on(prev: Segment, seg: Segment) -> bool:
+    """The picture continues across this boundary (same file, the next frame): not a cut, e.g. the sound's gain
+    changes there, or the same shot goes into slow motion."""
+    return seg.source == prev.source and abs(seg.in_s - prev.out_s) < 1e-3
+
+
 def compute_metrics(edl: EDL) -> dict:
+    """Length, share of fan footage, and cuts (only where the picture changes)."""
     fps = edl.output.fps
     frames = [segment_frames(s, fps) for s in edl.segments]
     total = sum(frames)
@@ -133,7 +144,7 @@ def compute_metrics(edl: EDL) -> dict:
         "fan_pov_ratio": round(fan / total, 3) if total else 0.0,
         "fan_s": round(fan / fps, 3),
         "official_s": round((total - fan) / fps, 3),
-        "cuts": len(edl.segments) - 1,
+        "cuts": sum(not picture_runs_on(a, b) for a, b in zip(edl.segments, edl.segments[1:], strict=False)),
     }
 
 
@@ -198,8 +209,9 @@ def validate(data: dict | EDL, check_files: bool = True, root: Path = ROOT) -> l
         problems.append(f"output: must be vertical (height > width), e.g. 1080x1920; got {out.width}x{out.height}")
     if out.fps not in FPS_ALLOWED:
         problems.append(f"output: fps must be one of {FPS_ALLOWED}, got {out.fps}")
-    if not 0 < out.max_duration_s <= 90:
-        problems.append(f"output: max_duration_s must be between 0 and 90, got {out.max_duration_s}")
+    if not 0 < out.max_duration_s <= PLATFORM_MAX_S:
+        problems.append(f"output: max_duration_s must be between 0 and {PLATFORM_MAX_S:.0f} s (the longest Short / Reel), "
+                        f"got {out.max_duration_s}")
 
     durations: dict[str, float] = {}
     has_audio: dict[str, bool] = {}

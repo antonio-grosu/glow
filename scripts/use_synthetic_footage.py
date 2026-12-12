@@ -4,8 +4,11 @@
 
 Copies the clips from web/public/media into footage/fans and footage/official and writes:
   footage/metadata.json      what GLOW is allowed to know (set, song structure, official camera start times)
-  footage/ground_truth.json  the true start time of every phone; ONLY for checks and tests, agents never read it
-                             (SYNC has to find these offsets by itself)
+  footage/ground_truth.json  the true answers, ONLY for checks and tests, agents never read it:
+                               fans   true start time of every phone (SYNC has to find these offsets by itself)
+                               music  the beat grid and the drops (POW has to hear them by itself)
+                               look   when a phone's view is blocked and how much each camera shakes
+                             Other keys already in the file (e.g. `sent`, from scripts/sent_ground_truth.py) are kept.
 """
 from __future__ import annotations
 
@@ -17,6 +20,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MEDIA = ROOT / "web" / "public" / "media"
 FOOTAGE = ROOT / "footage"
+TIMELINE = ROOT / "web" / "tools" / "footage" / "timeline.json"
+# what each official camera shows, as the festival's crew would label it: POW picks cameras by role, not by name
+ROLES = {"stage_cam": "close", "drone": "wide", "behind": "crowd"}
+# labelled by eye from the frames: where the head in front of fan_01's phone hides at least about a quarter of the
+# picture (frames 432-447). The generator's own interval (`blocked`) also counts the frames where it is barely in view.
+BLOCKED_VISIBLE = {"fan_01": [[14.4, 14.933]]}
 SIMULATED = "SIMULATED: synthetic concert rendered by web/tools/footage; placeholder until we film our mini-event."
 
 
@@ -45,7 +54,7 @@ def main() -> None:
             fans[name] = {"file": f"footage/fans/{name}.mp4", "master_offset_s": c["start"], "master_end_s": c["end"]}
         else:
             cameras.append({"name": name, "file": f"footage/official/{name}.mp4", "kind": "official",
-                            "master_offset_s": c["start"], "width": c["w"], "height": c["h"]})
+                            "role": ROLES[name], "master_offset_s": c["start"], "width": c["w"], "height": c["h"]})
 
     metadata = {
         "_note": SIMULATED,
@@ -60,9 +69,20 @@ def main() -> None:
         "reference_audio": "footage/official/stage_cam.mp4",
         "cameras": cameras,
     }
+    cams = json.loads(TIMELINE.read_text())["cams"]
+    look = {name: {"blocked": [[round(a - c["start"], 3), round(b - c["start"], 3)] for a, b in [c["blocked"]]] if c.get("blocked") else [],
+                   "blocked_visible": BLOCKED_VISIBLE.get(name, []), "shake": c["shake"]}
+            for name, c in cams.items()}
+    old = json.loads((FOOTAGE / "ground_truth.json").read_text()) if (FOOTAGE / "ground_truth.json").exists() else {}
     truth = {
+        **old,
         "_note": SIMULATED + " Ground truth for checks and tests only. Agents must never read this file.",
         "fans": fans,
+        "music": {"bpm": tl["bpm"], "first_beat_s": 0.0, "drops_s": [tl["drop"], tl["drop2"]],
+                  "_note": "master timeline: a beat every 60/bpm s from first_beat_s (web/tools/footage/audio.py)"},
+        "look": {"_note": "blocked: clip-time intervals where something is in front of the lens (the generator's); "
+                          "blocked_visible: the part where it hides at least about a quarter of the picture (by eye); "
+                          "shake: the generator's handheld amount (1 = a normal phone, 0.03 = a tripod)", **look},
     }
     (FOOTAGE / "metadata.json").write_text(json.dumps(metadata, indent=2, ensure_ascii=False) + "\n")
     (FOOTAGE / "ground_truth.json").write_text(json.dumps(truth, indent=2, ensure_ascii=False) + "\n")

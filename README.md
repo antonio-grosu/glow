@@ -31,10 +31,10 @@ You only install Docker.
      ```
    - Mac: ask a teammate for the `footage/` videos and copy them into `footage/fans/` and `footage/official/`.
      `footage/metadata.json` and `footage/ground_truth.json` are already in git.
-5. **Run the tests** (about 2 minutes; the first run also builds the test cases):
+5. **Run the tests** (about 4 minutes; the first run also builds the test cases):
    ```bash
    docker compose run --rm glow pytest            # everything except the slow tests
-   docker compose run --rm glow pytest -m slow    # SYNC on a 1-hour reference (about 1 minute)
+   docker compose run --rm glow pytest -m slow    # SYNC on a 1-hour reference, every phone end to end, a 2-minute clip (~2.5 min)
    ```
 6. **Render the demo edit and check it:**
    ```bash
@@ -56,7 +56,16 @@ You only install Docker.
    ```
    The tests that measure the voice need the clean voice of the test footage once:
    `docker compose run --rm glow python scripts/sent_ground_truth.py`.
-9. **Start the API:** `docker compose up`, then open http://127.0.0.1:8000/health. Stop it with Ctrl+C.
+9. **POW + the whole edit, automatic:** one command from the raw fan clip to the checked final clip:
+   ```bash
+   docker compose run --rm glow python -m glow.run footage/fans/fan_01.mp4   # SYNC -> SENT -> POW -> render -> checks
+   docker compose run --rm glow python -m glow.agents.pow footage/fans/fan_01.mp4   # only the cuts (no render)
+   docker compose run --rm glow python -m glow.look footage/fans/fan_01.mp4         # is the fan's picture usable?
+   docker compose run --rm glow python -m glow.music footage/official/stage_cam.mp4 # beats and drops
+   ```
+   `pow.png` shows why POW cut where it did; `final.mp4` and `contact_sheet.jpg` are the result.
+   `--backup` copies the clip to `demo/backup_render.mp4` if every check passed (watch it first).
+10. **Start the API:** `docker compose up`, then open http://127.0.0.1:8000/health. Stop it with Ctrl+C.
 
 ### Good to know
 
