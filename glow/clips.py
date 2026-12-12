@@ -169,3 +169,30 @@ def requeue_unfinished() -> list[str]:
             "SELECT id FROM clips WHERE status IN ('queued', 'processing') ORDER BY created_at, rowid")]
         conn.execute(f"UPDATE clips SET {QUEUED_AGAIN} WHERE status IN ('queued', 'processing')")
     return ids
+
+
+# --- staff (BE-15) -------------------------------------------------------------------------------------------------
+
+def get_readable(clip_id: str, user: dict) -> dict | None:
+    """The clip if this user may read it: its owner, or the staff member it is assigned to (glow/assign.py); else None
+    (also when it does not exist), so the API answers 404 for both."""
+    return _decoded(db.connect().execute(
+        "SELECT * FROM clips WHERE id = :id AND (user_id = :user OR (assigned_to = :user AND :role = 'staff'))",
+        {"id": clip_id, "user": user["id"], "role": user["role"]}).fetchone())
+
+
+def assigned_page(staff_id: str, limit: int, before: str | None = None, *, review_status: str | None = None,
+                  festival: str | None = None) -> tuple[list[dict], str | None]:
+    """The clips assigned to this staff member, newest first (created_at, like page()), optionally only one review
+    status and one festival; and the next page's cursor, or None. The cursor only has to be one of their clips, so a
+    clip reviewed between two pages of `new` clips still marks where the next page starts."""
+    rows = db.connect().execute(
+        "SELECT * FROM clips WHERE assigned_to = :staff"
+        " AND (:status IS NULL OR review_status = :status) AND (:festival IS NULL OR festival = :festival)"
+        " AND (:before IS NULL OR (created_at, id) <"
+        " (SELECT created_at, id FROM clips WHERE id = :before AND assigned_to = :staff))"
+        " ORDER BY created_at DESC, id DESC LIMIT :limit",
+        {"staff": staff_id, "status": review_status, "festival": festival, "before": before,
+         "limit": limit + 1}).fetchall()
+    found = [_decoded(row) for row in rows[:limit]]
+    return found, found[-1]["id"] if len(rows) > limit else None

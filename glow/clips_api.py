@@ -31,7 +31,8 @@ router = APIRouter()
 
 
 def _find_clip(clip_id: str, user: dict) -> dict:
-    clip = clips.get_owned(clip_id, user["id"])
+    """The clip if the user may read it: its owner, or the staff member it is assigned to (BE-15); else 404."""
+    clip = clips.get_readable(clip_id, user)
     if clip is None:
         raise ApiError(404, "not_found", f"no clip '{clip_id}'")
     return clip
