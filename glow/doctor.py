@@ -85,6 +85,8 @@ def run_checks(strict: bool = False) -> list[Check]:
         out.append(Check("runs/ writable", "ERROR", str(e), "Check the folder permissions of runs/"))
 
     out.append(database_check(pending="ERROR" if strict else "WARN"))
+    from glow import refcache
+    out.append(Check(*refcache.doctor_check()))
     return out
 
 
