@@ -3,7 +3,7 @@ import { useUniverse, Hud } from '../App';
 import { GALLERY, type FestivalId } from '../../shared/data';
 import { isBackendReady, readClip, startRun, type ClipUpload, type RunStart } from '../../shared/backend';
 import { errorCopy, codeCopy } from '../../shared/errors';
-import { acceptsUploads, checkClipFile, checkRecordedAt, CLIP_ACCEPT, fallbackFestivals, fetchFestivals, fileTime, readyEventAt, type FestivalOption } from '../../shared/festivals';
+import { acceptsUploads, checkClipFile, checkRecordedAt, CLIP_ACCEPT, fallbackFestivals, fanTime, fetchFestivals, fileTime, noReferenceFor, readyEventAt, type FestivalOption } from '../../shared/festivals';
 import { mediaUrl, posterUrl } from '../../shared/media';
 import { go } from '../../shared/router';
 import { setState, useStore } from '../../shared/store';
@@ -62,7 +62,8 @@ export function Upload() {
   const time = checkRecordedAt(recordedLocal);
   const timeIso = 'iso' in time ? time.iso : null;
   const matched = timeIso ? readyEventAt(option, timeIso) : null;
-  const noReference = !acceptsUploads(option) || (timeIso !== null && option.events !== null && !matched);
+  const fanIso = fanTime(timeIso, fromFile);
+  const noReference = noReferenceFor(option, fanIso);
   const sending = phase.kind === 'sending' || phase.kind === 'sent';
 
   const reset = () => { abort.current?.abort(); setPhase({ kind: 'idle' }); };
@@ -86,11 +87,11 @@ export function Upload() {
     setPhase({ kind: 'sending', sent: 0, total: picked.file?.size ?? 0 });
     try {
       if (demo || !(await isBackendReady())) {
-        setState({ upload: picked.file && { clipId: picked.clipId, file: picked.file, festival, recordedAt: timeIso, run: null } });
+        setState({ upload: picked.file && { clipId: picked.clipId, file: picked.file, festival, recordedAt: fanIso, run: null } });
         return go(`/studio/${picked.clipId}`);
       }
       const file = picked.file ?? await readClip(picked.previewUrl, picked.name);
-      const upload: ClipUpload = { clipId: picked.clipId, file, festival, recordedAt: timeIso, run: null };
+      const upload: ClipUpload = { clipId: picked.clipId, file, festival, recordedAt: fanIso, run: null };
       const run = await startRun(upload, (sent, total) => setPhase({ kind: 'sending', sent, total }), signal);
       if (signal.aborted) return;
       setState({ upload: { ...upload, run } });

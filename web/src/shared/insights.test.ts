@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatRatio, headlineText, NO_HEADLINE, type EditInsights, type InsightsHeadline } from './insights';
+import { formatRatio, headlineText, NO_HEADLINE, ratioText, type EditInsights, type InsightsHeadline } from './insights';
 
 const group = (value: string, label: string) => ({ value, label, n: 40, median_views: 1000, median_shares: 10, vs_overall: 1, low_sample: false });
 
@@ -48,5 +48,12 @@ describe('headlineText', () => {
 describe('formatRatio', () => {
   it.each([[1.42, '1,4'], [2, '2'], [1.96, '2'], [0.84, '0,8'], [12.25, '12,3']])('%s → %s', (ratio, text) => {
     expect(formatRatio(ratio)).toBe(text);
+  });
+});
+
+describe('ratioText', () => {
+  it('shows the ratio, or a dash when the server sends null (all clips at 0 views)', () => {
+    expect(ratioText(1.33)).toBe('1,3×');
+    expect(ratioText(null)).toBe('—');
   });
 });
