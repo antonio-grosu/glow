@@ -1,0 +1,276 @@
+"""ECHO, data side: features of one edit, the SIMULATED dataset, and the staff panel's medians per kind of edit."""
+from __future__ import annotations
+
+import copy
+import csv
+import json
+
+import pytest
+
+from glow import edl as E
+from glow.agents import echo
+from glow.agents import hook as HOOK
+from scripts import make_echo_mock as MOCK
+from tests.conftest import ROOT, needs_footage
+
+OLD_HEADER = ["clip_id", "cut_len_s", "official_ratio", "hook_type", "views", "completion_rate", "shares", "simulated"]
+
+
+def hook_json(kind: str = "scream_drop") -> dict:
+    """What HOOK.run writes to hook.json when a moment opens the clip (keys as in hook.plan / hook.run)."""
+    template = HOOK.TEMPLATES[kind][0][0]
+    return {
+        "agent": "HOOK", "clip": "footage/fans/fan_01.mp4", "skipped": [],
+        "moment": {"type": "scream", "t": 19.62, "end": 20.4, "strength": 3.1, "kind": kind},
+        "hook": {"in_s": 19.4, "out_s": 21.0, "seconds": 1.6, "beats": 4},
+        "caption": {"text": template.format(artist="Yeat", festival="Beach, Please!", song="FE!N", place="Costinești"),
+                    "template": template, "facts": {"artist": "Yeat"}, "lines": 1, "start_s": 0, "end_s": 1.9},
+        "time_to_peak_s": {"before": 9.6, "after": 0.06},
+    }
+
+
+# ------------------------------------------------------------------ 1. features of one edit
+def test_features_of_the_demo_edit(demo_edl):
+    """demo/fan_01.edl.json, counted by hand: 11 segments, 17.4 s; fan 19.4-21.0 then 7.2-9.0 is a cut, 15.1-18.6
+    then 18.6-19.4 is not (the picture runs on), so 9 cuts and 10 shots; official 0.8 + 0.8 + 0.9 + 0.8 = 3.3 s."""
+    f = echo.edit_features(demo_edl, hook_json())
+    assert f == {
+        "hook_type": "scream_drop", "caption_template": HOOK.TEMPLATES["scream_drop"][0][0],
+        "duration_s": 17.4, "duration_bucket": "15–30 s",
+        "avg_shot_s": 1.74, "cut_len_bucket": "1–2 s",
+        "official_ratio": 0.19, "official_bucket": "1–20%",
+        "slow_motion": False, "cuts": 9,
+    }
+    m = E.compute_metrics(E.parse(demo_edl))                                   # the same numbers as the EDL's metrics
+    assert (f["duration_s"], f["cuts"], f["official_ratio"]) == (m["duration_s"], m["cuts"], round(1 - m["fan_pov_ratio"], 3))
+
+
+def test_features_without_a_hook(demo_edl):
+    no_moment = {"agent": "HOOK", "hook": None, "note": "no moment can open the clip"}
+    for hook in (None, no_moment):
+        f = echo.edit_features(demo_edl, hook)
+        assert f["hook_type"] == "none" and f["caption_template"] is None
+
+
+@pytest.mark.parametrize("kind", ["scream_drop", "scream", "singing_chorus", "singing", "cheering"])
+def test_every_kind_of_hook_moment_is_a_hook_type(demo_edl, kind):
+    f = echo.edit_features(demo_edl, hook_json(kind))
+    assert f["hook_type"] == kind and f["caption_template"] in [t for t, _ in HOOK.TEMPLATES[kind]]
+
+
+def test_slow_motion_is_not_a_cut(demo_edl):
+    """POW splits a shot where it goes into slow motion: same file, next frame. That is slow motion, not a cut."""
+    edl = copy.deepcopy(demo_edl)
+    seg = edl["segments"][3]                                                   # fan 9.8-12.2
+    slow = {**copy.deepcopy(seg), "in_s": 11.0, "speed": 0.5}
+    seg["out_s"] = 11.0
+    edl["segments"].insert(4, slow)
+    f = echo.edit_features(edl, hook_json())
+    assert f["slow_motion"] is True and f["cuts"] == 9
+    assert f["duration_s"] == pytest.approx(17.4 + 1.2)                        # 1.2 s played at half speed
+
+
+def test_an_edit_with_only_the_fan(demo_edl):
+    edl = copy.deepcopy(demo_edl)
+    edl["segments"] = [s for s in edl["segments"] if s["source"].startswith("fan:")]
+    f = echo.edit_features(edl, hook_json())
+    assert (f["official_ratio"], f["official_bucket"]) == (0.0, "0%")
+
+
+@pytest.mark.parametrize("fn, value, bucket", [
+    (echo.duration_bucket, 15.0, "≤15 s"), (echo.duration_bucket, 15.001, "15–30 s"), (echo.duration_bucket, 30.0, "15–30 s"),
+    (echo.duration_bucket, 60.0, "30–60 s"), (echo.duration_bucket, 60.1, "> 60 s"),
+    (echo.cut_len_bucket, 0.99, "< 1 s"), (echo.cut_len_bucket, 1.0, "1–2 s"), (echo.cut_len_bucket, 2.0, "1–2 s"),
+    (echo.cut_len_bucket, 2.01, "2–4 s"), (echo.cut_len_bucket, 4.0, "2–4 s"), (echo.cut_len_bucket, 4.01, "> 4 s"),
+    (echo.official_bucket, 0.0, "0%"), (echo.official_bucket, 0.001, "1–20%"), (echo.official_bucket, 0.2, "1–20%"),
+    (echo.official_bucket, 0.201, "21–40%"), (echo.official_bucket, 0.4, "21–40%"),
+])
+def test_bucket_edges(fn, value, bucket):
+    assert fn(value) == bucket
+
+
+def test_more_than_40_percent_official_is_not_a_finished_edit():
+    with pytest.raises(ValueError, match="at most 40%"):
+        echo.official_bucket(0.41)
+
+
+def test_features_from_a_run_folder_and_echo_json(tmp_path, demo_edl):
+    (tmp_path / "edit.edl.json").write_text(json.dumps(demo_edl))
+    (tmp_path / "hook.json").write_text(json.dumps(hook_json(), ensure_ascii=False))
+    res = echo.run(tmp_path)
+    assert res["edit_features"] == echo.edit_features(demo_edl, hook_json())
+    assert json.loads((tmp_path / "echo.json").read_text())["edit_features"] == res["edit_features"]
+
+
+@needs_footage
+def test_fan_01_features_match_its_edl_and_hook(tmp_path):
+    """The real chain on fan_01 (no render): the features agree with that run's edit.edl.json and hook.json."""
+    from glow import orchestrator
+
+    report = orchestrator.run(ROOT / "footage" / "fans" / "fan_01.mp4", run_dir=tmp_path, render=False, log=lambda *_: None)
+    assert report["ok"], report["problems"]
+    edl = json.loads((tmp_path / "edit.edl.json").read_text())
+    hook = json.loads((tmp_path / "hook.json").read_text())
+    f = echo.features_from_run(tmp_path)
+    assert f["hook_type"] == hook["moment"]["kind"] == "scream_drop"            # CLAUDE.md: the scream at the drop
+    assert f["caption_template"] == hook["caption"]["template"]
+    assert f["duration_s"] == edl["metrics"]["duration_s"]
+    assert f["cuts"] == edl["metrics"]["cuts"]
+    assert f["official_ratio"] == round(1 - edl["metrics"]["fan_pov_ratio"], 3)
+    assert f["avg_shot_s"] == round(edl["metrics"]["duration_s"] / (edl["metrics"]["cuts"] + 1), 3)
+    assert f["slow_motion"] == any(s["speed"] < 1 for s in edl["segments"])
+
+
+# ------------------------------------------------------------------ 2. the simulated dataset
+def test_same_seed_same_file(tmp_path):
+    a, b = tmp_path / "a.csv", tmp_path / "b.csv"
+    MOCK.main(["--rows", "600", "--seed", "7", "--out", str(a)])
+    MOCK.main(["--rows", "600", "--seed", "7", "--out", str(b)])
+    assert a.read_bytes() == b.read_bytes()
+    MOCK.main(["--rows", "600", "--seed", "8", "--out", str(b)])
+    assert a.read_bytes() != b.read_bytes()
+
+
+def test_the_committed_csv_is_the_generators_output(tmp_path):
+    out = tmp_path / "echo_mock.csv"
+    MOCK.main(["--rows", "600", "--seed", "7", "--out", str(out)])
+    assert (ROOT / "data" / "echo_mock.csv").read_bytes() == out.read_bytes()
+
+
+def test_every_row_is_labelled_simulated_and_has_no_completion_rate():
+    with open(ROOT / "data" / "echo_mock.csv", newline="", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        rows = list(reader)
+    assert reader.fieldnames[: len(OLD_HEADER)] == OLD_HEADER                  # the existing header is kept
+    assert {"duration_s", "slow_motion", "festival"} <= set(reader.fieldnames)
+    assert len(rows) == 600
+    assert all(r["simulated"] == "1" for r in rows)
+    assert all(r["completion_rate"] == "" for r in rows)
+    assert {r["festival"] for r in rows} == set(echo.FESTIVALS)
+    assert all(0 <= float(r["official_ratio"]) <= 0.4 and float(r["cut_len_s"]) <= float(r["duration_s"]) for r in rows)
+
+
+def test_the_loader_refuses_a_row_not_marked_simulated(tmp_path):
+    path = tmp_path / "bad.csv"
+    MOCK.write(path, [{**MOCK.make(1, 7)[0], "simulated": 0}])
+    with pytest.raises(ValueError, match="not marked simulated"):
+        echo.load_simulated(path)
+
+
+def test_the_simulated_panel_tells_the_invented_story():
+    """The generator's invented effects show up: the scream at the drop leads, no strong moment trails."""
+    out = echo.insights(echo.load_simulated(), "simulated")
+    assert out["n_clips"] == 600 and out["simulated"] is True
+    hooks = {g["value"]: g for g in out["dimensions"][0]["groups"]}
+    assert hooks["scream_drop"]["vs_overall"] > 1 > hooks["none"]["vs_overall"]
+    assert out["headline"] == {"dimension": "hook_type", "value": "scream_drop", "vs_overall": hooks["scream_drop"]["vs_overall"]}
+
+
+# ------------------------------------------------------------------ 3. insights on a small fixed CSV
+# views by hand: scream_drop 100..500 (median 300, n 5); singing 1000, 2000, 3000 (median 2000, n 3: too few);
+# none 10, 20 (median 15). All 10: 10 20 100 200 300 | 400 500 1000 2000 3000 -> median (300 + 400) / 2 = 350.
+# 15-30 s: views 300 400 500 1000 2000 -> median 500 -> 500 / 350 = 1.43, the headline (singing's 5.71 has n < 5).
+FIXED = [
+    # clip_id, cut_len_s, official_ratio, hook_type, views, shares, duration_s, slow_motion, festival
+    ("t01", 1.5, 0.0, "scream_drop", 100, 10, 10.0, 0, "beachplease"),
+    ("t02", 1.5, 0.0, "scream_drop", 200, 20, 10.0, 0, "beachplease"),
+    ("t03", 1.5, 0.0, "scream_drop", 300, 30, 20.0, 1, "beachplease"),
+    ("t04", 1.5, 0.1, "scream_drop", 400, 40, 20.0, 1, "beachplease"),
+    ("t05", 1.5, 0.1, "scream_drop", 500, 50, 20.0, 0, "beachplease"),
+    ("t06", 1.5, 0.1, "singing", 1000, 100, 20.0, 0, "beachplease"),
+    ("t07", 1.5, 0.3, "singing", 2000, 200, 20.0, 0, "galaxia"),
+    ("t08", 1.5, 0.3, "singing", 3000, 300, 10.0, 0, "galaxia"),
+    ("t09", 1.5, 0.3, "none", 10, 1, 10.0, 0, "galaxia"),
+    ("t10", 1.5, 0.3, "none", 20, 2, 10.0, 0, "galaxia"),
+]
+
+
+@pytest.fixture
+def fixed_rows(tmp_path) -> list[dict]:
+    path = tmp_path / "fixed.csv"
+    MOCK.write(path, [{"clip_id": c, "cut_len_s": cl, "official_ratio": o, "hook_type": h, "views": v, "completion_rate": "",
+                       "shares": s, "simulated": 1, "duration_s": d, "slow_motion": sm, "festival": fe}
+                      for c, cl, o, h, v, s, d, sm, fe in FIXED])
+    return echo.load_simulated(path)
+
+
+def groups(out: dict, key: str) -> dict:
+    return {g["value"]: g for d in out["dimensions"] if d["key"] == key for g in d["groups"]}
+
+
+def test_medians_counts_and_low_sample(fixed_rows):
+    out = echo.insights(fixed_rows, "simulated")
+    assert out["n_clips"] == 10 and out["min_n"] == 5
+    assert out["overall"] == {"median_views": 350, "median_shares": 35}
+    hooks = groups(out, "hook_type")
+    assert list(hooks) == ["scream_drop", "singing", "none"]                  # panel order; groups without clips left out
+    assert hooks["scream_drop"] == {"value": "scream_drop", "label": "țipătul de la drop", "n": 5, "median_views": 300,
+                                    "median_shares": 30, "vs_overall": 0.86, "low_sample": False}
+    assert (hooks["singing"]["median_views"], hooks["singing"]["vs_overall"], hooks["singing"]["low_sample"]) == (2000, 5.71, True)
+    assert (hooks["none"]["median_views"], hooks["none"]["median_shares"]) == (15, 2)   # shares 1, 2 -> 1.5 -> 2 (half up)
+    assert groups(out, "slow_motion")["true"]["n"] == 2 and groups(out, "slow_motion")["false"]["n"] == 8
+    assert {k: g["n"] for k, g in groups(out, "official_bucket").items()} == {"0%": 3, "1–20%": 3, "21–40%": 4}
+
+
+def test_headline_is_the_largest_ratio_with_enough_clips(fixed_rows):
+    out = echo.insights(fixed_rows, "simulated")
+    assert groups(out, "duration_bucket")["15–30 s"]["median_views"] == 500
+    assert out["headline"] == {"dimension": "duration_bucket", "value": "15–30 s", "vs_overall": 1.43}
+    assert echo.insights(fixed_rows, "simulated", min_n=11)["headline"] is None   # every group too small
+
+
+def test_dimensions_keys_and_labels_match_the_staff_panel(fixed_rows):
+    out = echo.insights(fixed_rows, "simulated")
+    assert [(d["key"], d["label"]) for d in out["dimensions"]] == [
+        ("hook_type", "Deschiderea"), ("duration_bucket", "Lungimea clipului"), ("cut_len_bucket", "Lungimea medie a cadrului"),
+        ("official_bucket", "Imagini oficiale"), ("slow_motion", "Slow motion")]
+    assert list(out) == ["source", "simulated", "festival", "n_clips", "min_n", "overall", "dimensions", "headline"]
+
+
+def test_festival_filter(fixed_rows):
+    out = echo.insights(fixed_rows, "simulated", festival="galaxia")
+    assert out["festival"] == "galaxia" and out["n_clips"] == 4
+    assert out["overall"] == {"median_views": 1010, "median_shares": 101}       # 10 20 2000 3000
+    assert list(groups(out, "hook_type")) == ["singing", "none"]
+    assert out["headline"] is None                                              # 4 clips: every group under min_n
+    empty = echo.insights(fixed_rows, "simulated", festival="kpopdays")
+    assert (empty["n_clips"], empty["overall"], empty["dimensions"], empty["headline"]) == (0, None, [], None)
+    with pytest.raises(echo.UnknownFestival):
+        echo.insights(fixed_rows, "simulated", festival="untold")
+
+
+def test_real_without_posts():
+    assert echo.insights([], "real") == {"source": "real", "simulated": False, "festival": None, "n_clips": 0, "min_n": 5,
+                                         "overall": None, "dimensions": [], "headline": None}
+
+
+def test_real_rows_are_not_labelled_simulated(fixed_rows):
+    out = echo.insights(fixed_rows, "real")
+    assert out["simulated"] is False and out["n_clips"] == 10
+    with pytest.raises(ValueError):
+        echo.insights(fixed_rows, "tiktok")
+
+
+def _keys_and_strings(x):
+    if isinstance(x, dict):
+        for k, v in x.items():
+            yield k
+            yield from _keys_and_strings(v)
+    elif isinstance(x, list):
+        for v in x:
+            yield from _keys_and_strings(v)
+    elif isinstance(x, str):
+        yield x
+
+
+def test_no_completion_rate_anywhere(fixed_rows):
+    for out in (echo.insights(fixed_rows, "simulated"), echo.insights(echo.load_simulated(), "simulated"),
+                echo.insights([], "real")):
+        assert not any("completion" in s for s in _keys_and_strings(out))
+
+
+def test_cli_prints_the_contract_json(capsys):
+    echo.main(["insights", "--source", "simulated", "--festival", "beachplease"])
+    assert json.loads(capsys.readouterr().out) == echo.insights(echo.load_simulated(), "simulated", "beachplease")
+    echo.main(["insights", "--source", "real"])
+    assert json.loads(capsys.readouterr().out) == echo.insights([], "real")
