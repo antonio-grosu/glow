@@ -17,6 +17,9 @@ export interface MascotProps {
   /** a tap on the crab itself makes it celebrate (default true); nothing else on the strip takes taps */
   tappable?: boolean;
   zIndex?: number;
+  /** the fan's glow level from FE-19 (0 Scânteie .. 3 Supernova): how bright the sea glow shines. Leave it out for
+   *  the crab as designed (level 1) */
+  glow?: number;
 }
 
 /**
@@ -32,15 +35,17 @@ export interface MascotProps {
  * while it stands still. With prefers-reduced-motion it stands still (claws up for 'celebrate') and never walks.
  * Without WebGL, or if the model fails to load, it shows the PNG still instead.
  */
-export function Mascot({ mood = 'walk', size = 80, bottom = 0, tappable = true, zIndex = 30 }: MascotProps) {
+export function Mascot({ mood = 'walk', size = 80, bottom = 0, tappable = true, zIndex = 30, glow }: MascotProps) {
   const host = useRef<HTMLDivElement>(null);
   const hit = useRef<HTMLButtonElement>(null);
   const stage = useRef<MascotStage | null>(null);
   const moodRef = useRef(mood);
   const sizeRef = useRef(size);
+  const glowRef = useRef(glow);
   const [failed, setFailed] = useState(false);
   moodRef.current = mood;
   sizeRef.current = size;
+  glowRef.current = glow;
 
   useEffect(() => {
     if (failed) return;
@@ -51,6 +56,7 @@ export function Mascot({ mood = 'walk', size = 80, bottom = 0, tappable = true, 
       setFailed(true);   // never take the page down: show the PNG
       return;
     }
+    if (glowRef.current !== undefined) s.setGlow(glowRef.current);
     s.setMood(moodRef.current);
     stage.current = s;
     return () => { s.dispose(); stage.current = null; };
@@ -58,6 +64,7 @@ export function Mascot({ mood = 'walk', size = 80, bottom = 0, tappable = true, 
 
   useEffect(() => { stage.current?.setMood(mood); }, [mood]);
   useEffect(() => { stage.current?.setSize(size); }, [size]);
+  useEffect(() => { if (glow !== undefined) stage.current?.setGlow(glow); }, [glow]);
 
   const strip: CSSProperties = {
     position: 'fixed', left: 0, right: 0, bottom: `calc(${bottom}px + env(safe-area-inset-bottom, 0px))`,
