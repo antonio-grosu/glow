@@ -122,7 +122,7 @@ async def create_run(request: Request, name: str, festival: str | None = None, r
     try:
         await save_upload(request, clip)
         await asyncio.to_thread(check_video, clip)
-        if fan_time is None:     # the file's own recording time may name the event; it never refuses (festivals.py)
+        if fan_time is None:     # the file's own time may name the event; 409 if that one is not ready (festivals.py)
             file_time = await asyncio.to_thread(media.creation_time, clip)
             resolution = await asyncio.to_thread(festivals.resolve, festival_id, file_time=file_time)
         context = resolution.public()
