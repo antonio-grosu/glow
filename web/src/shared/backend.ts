@@ -151,7 +151,7 @@ function whyNotOk(e: Extract<BackendEvent, { state: 'finished' }>): string {
  * starts a new run, or sends the followed clip again.
  */
 export function useGlowRun({ clipId, beforeSrc, clipName, attempt, live, follow = null }: { clipId: string; beforeSrc: string; clipName: string; attempt: number; live: boolean; follow?: RunStart | null }): GlowRun {
-  const placeholder = useClipData(clipId);
+  const placeholder = useClipData(follow ? null : clipId);
   const [liveRun, setLiveRun] = useState<GlowRun>(CONNECTING);
 
   useEffect(() => {

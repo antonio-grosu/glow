@@ -16,10 +16,11 @@ export function loadJson<T>(path: string): Promise<T> {
   return cache.get(path) as Promise<T>;
 }
 
-/** SENT + EDL for a clip. Every demo clip reuses fan_01's edit data (only fan_01 has a rendered GLOW version). */
-export function useClipData(clipId: string) {
+/** SENT + EDL for a demo clip (null: none, e.g. a clip on the server). Every demo clip reuses fan_01's edit data (only fan_01 has a rendered GLOW version). */
+export function useClipData(clipId: string | null) {
   const [data, setData] = useState<{ sent: SentData; edl: Edl } | null>(null);
   useEffect(() => {
+    if (clipId === null) return;
     let alive = true;
     const sentId = clipId.startsWith('fan_') ? clipId : 'fan_01';
     Promise.all([loadJson<SentData>(`/media/${sentId}.sent.json`), loadJson<Edl>('/media/glow_fan_01.edl.json')]).then(([sent, edl]) => alive && setData({ sent, edl }));
