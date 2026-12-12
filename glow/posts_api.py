@@ -25,7 +25,7 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Response
 
-from glow import auth, auth_api, clips, db, posts
+from glow import auth, auth_api, clips, db, posts, stats
 from glow.errors import ApiError
 
 router = APIRouter()
@@ -95,6 +95,7 @@ def link_post(clip_id: str, user: dict = Depends(auth_api.current_user),
             raise _clip_has_post(clip_id) from None
         raise
     logger.info("post %s (TikTok video %s) linked to clip %s by %s", row["id"], video.video_id, clip_id, user["id"])
+    stats.refresh_post(row["id"])   # BE-07: the first stats snapshot right away (US-05 AC5); never raises
     return public_post(row)
 
 
