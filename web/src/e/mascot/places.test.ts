@@ -90,5 +90,6 @@ describe('where Glow appears', () => {
     expect(on('crew')).toBe(null);       // a crew's own screen is busy: only the empty state
     expect(on('crew', { empty: 'crew', dialogShown: true })).toBe(null);
     expect(on('join')).toBe(null);
+    expect(on('terms')).toBe(null);      // FE-16: the terms gate, before anything else, and the terms page
   });
 });
