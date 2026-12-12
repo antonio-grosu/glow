@@ -148,6 +148,9 @@ glow/
                     # /api/posts: follow, list, stop following TikToks made without GLOW, at most 50 per fan (BE-16)
   origin_insights_api.py  # GET /api/staff/insights/origin (staff only): median views and shares with vs without GLOW (BE-16)
   tiktok.py, tiktok_api.py  # TikTok connect (BE-08): for now a labelled DEMO stand-in (GLOW_TIKTOK_DEMO), no OAuth yet
+  assign.py         # staff share-out, no HTTP: each ok edit to the active staff member with the fewest open clips
+                    # (BEGIN IMMEDIATE); activate / deactivate; reviews (BE-15)
+  staff_api.py      # /api/staff/clips (my queue, approve / reject) and /api/staff/workload; staff only (BE-15)
 tests/              # pytest, run in Docker; sync_cases.py / look_cases.py build the hard cases
 docs/               # onboarding.md (start here), sent-yamnet.md (adding a model to SENT), tiktok-app-setup.md,
                     # planning/user-stories-plan.md (stories + tickets of the platform, section 12)

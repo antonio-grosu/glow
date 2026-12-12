@@ -6,7 +6,8 @@
     POST /api/auth/logout                                                           -> 204, cookie cleared
 
     User = {"id": "u_8f3k2a", "role": "fan" | "staff", "display_name": str | None, "email_masked": "a•••@gmail.com",
-            "terms": {"current_version": "2026-12-12", "accepted_version": str | None}}
+            "terms": {"current_version": "2026-12-12", "accepted_version": str | None},
+            "active": bool (staff only: false once deactivated, BE-15)}
 
 Sign-up without the current terms_version answers 409 not_current_version and creates nothing (BE-20, glow/terms.py).
 TikTok = {"available", "connected", "display_name", "status", "demo"}: the fan's TikTok connection (BE-08,
@@ -99,8 +100,13 @@ def _text(body: dict, field: str) -> str:
 
 
 def public_user(row) -> dict:
-    """The API's User: auth.public_user() plus the terms block (BE-20). Every response with a user is built here."""
-    return {**auth.public_user(row), "terms": terms.user_terms(row["id"])}
+    """The API's User: auth.public_user() plus the terms block (BE-20), and `active` for staff (BE-15). Every response
+    with a user is built here."""
+    user = {**auth.public_user(row), "terms": terms.user_terms(row["id"])}
+    if row["role"] == "staff":
+        user["active"] = bool(db.connect().execute("SELECT active FROM users WHERE id = ?", (row["id"],)).fetchone()
+                              ["active"])
+    return user
 
 
 def _client_ip(request: Request) -> str:

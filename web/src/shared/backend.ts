@@ -4,8 +4,13 @@
  * studio says so.
  */
 import { useEffect, useMemo, useState } from 'react';
+import { failure, getJson } from './api';
+import { fetchClip, retryClip } from './clips';
+import type { FestivalId } from './data';
 import { mediaUrl, useClipData, type Edl, type SentData, type SentPeak } from './media';
 import { simulatedInput, type HookInfo, type RunInput, type SyncInfo } from './pipeline';
+import { getState } from './store';
+import { uploadFile, type UploadProgress } from './upload';
 
 type BackendEvent =
   | { state: 'started' | 'done'; step: string; line?: string | null }
@@ -23,49 +28,64 @@ interface BackendEdl {
   metrics: Edl['metrics'];
 }
 
+export interface RunStart {
+  id: string;
+  event: { id: string; name: string; stage: string; night: string } | null;
+  recorded_at: string | null;
+  recorded_at_source: 'fan' | 'file' | null;
+}
+
+export interface ClipUpload { clipId: string; file: File; festival: FestivalId; recordedAt: string | null; run: RunStart | null }
+
 export interface GlowRun {
   mode: 'live' | 'simulated' | null;
   simulatedWhy: string | null;
   input: RunInput;
   finished: boolean;
   afterSrc: string | null;
+  downloadSrc: string | null;
+  runId: string | null;
   error: string | null;
+  canRetry: boolean;
 }
 
 const HEARTBEAT_TIMEOUT_MS = 8000;
 const SECTION_RO: Record<string, string> = { chorus: 'refren', break: 'pauză' };
-const CONNECTING: GlowRun = { mode: null, simulatedWhy: null, input: {}, finished: false, afterSrc: null, error: null };
+const CONNECTING: GlowRun = { mode: null, simulatedWhy: null, input: {}, finished: false, afterSrc: null, downloadSrc: null, runId: null, error: null, canRetry: true };
 
 const runFile = (id: string, name: string) => `/api/runs/${id}/files/${name}`;
 
-async function failure(r: Response): Promise<Error> {
-  const body = await r.json().catch(() => null);
-  return new Error(typeof body?.detail === 'string' ? body.detail : `${r.url}: HTTP ${r.status}`);
-}
-
-async function getJson<T>(url: string): Promise<T> {
-  const r = await fetch(url);
-  if (!r.ok) throw await failure(r);
-  return r.json();
-}
-
-async function isBackendReady(): Promise<boolean> {
+export async function isBackendReady(): Promise<boolean> {
   const r = await fetch('/health').catch(() => null);
   if (!r?.ok) return false;
   const health = await r.json().catch(() => null);
   return health?.ok === true;
 }
 
-async function startRun(clip: Blob, name: string): Promise<string> {
-  const r = await fetch(`/api/runs?name=${encodeURIComponent(name)}`, { method: 'POST', body: clip, headers: { 'Content-Type': clip.type || 'application/octet-stream' } });
-  if (!r.ok) throw await failure(r);
-  return (await r.json()).id;
+export function startRun({ file, festival, recordedAt }: Pick<ClipUpload, 'file' | 'festival' | 'recordedAt'>, onProgress: UploadProgress, signal?: AbortSignal): Promise<RunStart> {
+  const query = new URLSearchParams({ name: file.name, festival });
+  if (recordedAt) query.set('recorded_at', recordedAt);
+  return uploadFile<RunStart>(`/api/runs?${query}`, file, onProgress, signal);
 }
 
-async function readClip(src: string): Promise<Blob> {
+export async function readClip(src: string, name: string): Promise<File> {
   const r = await fetch(src);
-  if (!r.ok) throw await failure(r);
-  return r.blob();
+  if (!r.ok) throw await failure(r, src);
+  const blob = await r.blob();
+  return new File([blob], name, { type: blob.type || 'video/mp4' });
+}
+
+/** The run the studio follows: a clip already on the server (sent again on a new attempt if it failed, else followed again), the fan's own upload, or a new upload. */
+export async function runFor(clipId: string, beforeSrc: string, attempt: number, follow: RunStart | null): Promise<RunStart> {
+  if (follow) {
+    if (attempt > 0 && (await fetchClip(follow.id)).status === 'failed') await retryClip(follow.id);
+    return follow;
+  }
+  const upload = getState().upload;
+  const own = upload?.clipId === clipId ? upload : null;
+  if (own?.run && attempt === 0) return own.run;
+  const source = own ?? { file: await readClip(beforeSrc, `${clipId}.mp4`), festival: 'beachplease' as const, recordedAt: null };
+  return startRun(source, () => {});
 }
 
 /** The server sends a heartbeat every 2 s; silence means the backend is gone even if the connection stays open. */
@@ -127,11 +147,12 @@ function whyNotOk(e: Extract<BackendEvent, { state: 'finished' }>): string {
 }
 
 /**
- * One GLOW run of the clip in the studio. live: upload it and follow the backend; otherwise (or when the backend
- * is not ready) a simulated run from the placeholder data. A new attempt starts a new run.
+ * One GLOW run of the clip in the studio. live: follow the backend, on `follow` (a clip already on the server) or on
+ * a new upload; otherwise (or when the backend is not ready) a simulated run from the placeholder data. A new attempt
+ * starts a new run, or sends the followed clip again.
  */
-export function useGlowRun({ clipId, beforeSrc, clipName, attempt, live }: { clipId: string; beforeSrc: string; clipName: string; attempt: number; live: boolean }): GlowRun {
-  const placeholder = useClipData(clipId);
+export function useGlowRun({ clipId, beforeSrc, clipName, attempt, live, follow = null }: { clipId: string; beforeSrc: string; clipName: string; attempt: number; live: boolean; follow?: RunStart | null }): GlowRun {
+  const placeholder = useClipData(follow ? null : clipId);
   const [liveRun, setLiveRun] = useState<GlowRun>(CONNECTING);
 
   useEffect(() => {
@@ -145,8 +166,9 @@ export function useGlowRun({ clipId, beforeSrc, clipName, attempt, live }: { cli
 
     const onEvent = (id: string, e: BackendEvent) => {
       if (e.state === 'failed') return update({ error: e.error });
-      if (e.state === 'finished') return update(e.ok ? { finished: true, afterSrc: runFile(id, 'final.mp4') } : { error: whyNotOk(e) });
+      if (e.state === 'finished') return update(e.ok ? { finished: true, afterSrc: runFile(id, 'final.mp4'), downloadSrc: `/api/clips/${id}/download` } : { error: whyNotOk(e), canRetry: !follow });
       const load = <T,>(file: string, toInput: (json: T) => Partial<RunInput>) => getJson<T>(runFile(id, file)).then((json) => found(toInput(json))).catch(fail);
+      if (e.state === 'done' && e.step === 'event' && e.line) found({ event: e.line });
       if (e.state === 'done' && e.step === 'sync') void load<BackendSync>('sync.json', (s) => ({ sync: toSyncInfo(s) }));
       if (e.state === 'done' && e.step === 'sent') void load<BackendSent>('sent.json', (s) => ({ sent: toSentData(s, clipName) }));
       if (e.state === 'done' && e.step === 'hook') void load<BackendHook>('hook.json', (h) => ({ hook: toHookInfo(h) }));
@@ -155,19 +177,20 @@ export function useGlowRun({ clipId, beforeSrc, clipName, attempt, live }: { cli
 
     const start = async () => {
       if (!(await isBackendReady())) return update({ mode: 'simulated', simulatedWhy: 'backend indisponibil' });
-      const id = await startRun(await readClip(beforeSrc), clipName);
+      const run = await runFor(clipId, beforeSrc, attempt, follow);
       if (!active) return;
-      update({ mode: 'live' });
-      stop = followRun(id, (e) => onEvent(id, e), () => fail(new Error('Conexiunea cu GLOW s-a întrerupt.')));
+      update({ mode: 'live', runId: run.id });
+      if (run.event) found({ event: run.event.name });
+      stop = followRun(run.id, (e) => onEvent(run.id, e), () => fail(new Error('Conexiunea cu GLOW s-a întrerupt.')));
     };
     start().catch(fail);
     return () => { active = false; stop(); };
-  }, [beforeSrc, clipName, attempt, live]);
+  }, [clipId, beforeSrc, clipName, attempt, live, follow]);
 
   const simulated = useMemo<GlowRun>(() => {
     if (!placeholder) return { ...CONNECTING, mode: 'simulated' };
     const afterSrc = mediaUrl(clipId === 'choir' ? 'choir' : 'glow_fan_01');
-    return { mode: 'simulated', simulatedWhy: null, input: simulatedInput(placeholder.sent, placeholder.edl), finished: true, afterSrc, error: null };
+    return { mode: 'simulated', simulatedWhy: null, input: simulatedInput(placeholder.sent, placeholder.edl), finished: true, afterSrc, downloadSrc: null, runId: null, error: null, canRetry: true };
   }, [placeholder, clipId]);
 
   if (live && liveRun.mode !== 'simulated') return liveRun;

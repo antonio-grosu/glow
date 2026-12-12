@@ -335,13 +335,17 @@ def run(clip_path: str | Path, ref_path: str | Path | None = None, metadata_path
     """Entry point for the GLOW orchestrator: align one fan clip, write sync.json (+ sync.png), return the result."""
     meta = _metadata(Path(metadata_path) if metadata_path else ROOT / "footage" / "metadata.json")
     ref_rel = str(ref_path) if ref_path else meta.get("reference_audio")
-    if not ref_rel:
-        raise ValueError("no reference: pass --ref or set reference_audio in footage/metadata.json")
-    ref = Path(ref_rel) if Path(ref_rel).is_absolute() else ROOT / ref_rel
-    ref_master = next((c["master_offset_s"] for c in meta.get("cameras", []) if (ROOT / c["file"]).resolve() == ref.resolve()), 0.0)
+    ref = (Path(ref_rel) if Path(ref_rel).is_absolute() else ROOT / ref_rel) if ref_rel else None
+    ref_master = next((c["master_offset_s"] for c in meta.get("cameras", [])
+                       if ref and (ROOT / c["file"]).resolve() == ref.resolve()), 0.0)
 
     debug: dict = {}
-    res = {"agent": "SYNC", "clip": show_path(clip_path), "reference": show_path(ref), **align(clip_path, ref, debug=debug)}
+    if ref and ref.is_file():
+        found = align(clip_path, ref, debug=debug)
+    else:   # a server without the footage (GLOW_DEMO_NO_REFERENCE): the fan's own footage only, no official cameras
+        found = {"status": "not_found", "ref_offset_s": None, "confidence": 0.0, "seconds": 0.0,
+                 "reason": "no reference recording on this server" if ref else "no reference recording is set"}
+    res = {"agent": "SYNC", "clip": show_path(clip_path), "reference": show_path(ref) if ref else None, **found}
     res["master_offset_s"] = round(ref_master + res["ref_offset_s"], 6) if res["ref_offset_s"] is not None else None
     if res["master_offset_s"] is not None:
         res.update(locate(res["master_offset_s"], probe(str(clip_path))["duration"], meta))

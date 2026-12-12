@@ -8,6 +8,8 @@ backend fits together, rules of the repo. Trying a model in SENT: [docs/sent-yam
 
 ## Backend: start here (Linux and Mac)
 
+Deploying or updating the server, and checking it with `scripts/smoke_test.sh`: [`docs/deploy.md`](docs/deploy.md).
+
 Everything Python runs inside Docker, so every laptop and the server use exactly the same Python, ffmpeg and fonts.
 You only install Docker.
 
@@ -286,6 +288,27 @@ screen working without ever calling TikTok (`glow/tiktok.py`, `glow/tiktok_api.p
 - Otherwise: `available: false`, and connect answers `503 tiktok_not_configured`.
 - `docker-compose.yml` turns on `GLOW_STATS_SIMULATED=1` and `GLOW_TIKTOK_DEMO=1` for the demo. A real server sets both
   to `0` in its env file. The tests ignore them (`tests/conftest.py`).
+
+### Events and reference recordings
+
+Staff create an event (festival, stage, night, times, optional set list) and upload its long reference recording
+(`/api/staff/events`; contract in `docs/planning/user-stories-plan.md`, BE-17; code in `glow/events.py`). Fans can
+upload clips of an event only once its reference is `ready`.
+
+- Uploads go to `runs/references/<event>/<reference>/`, at most 10 GB, streamed to disk. GLOW then processes the file
+  once on its own thread: sound check, a normalised copy when the sound starts over 0.15 s after the picture, sha256 and
+  SYNC's fingerprint (cached in `runs/cache/ref/`). A new upload replaces the reference once it is `ready`: while it
+  uploads or is processed, and if it fails, fans keep the old one. The old file stays.
+- No `recording_started_at` at upload: the recording starts when the event does, and moves with a change of the event.
+- `GLOW_REF_WARM=audio48k,music` also fills those parts of the reference cache for the whole recording at upload.
+  Off by default: it costs disk (measured on a 1-hour reference in BE-17's PR) and fan clips fill it anyway.
+- **Development seed:** unless `GLOW_ENV=production`, an empty database gets the SIMULATED test event of
+  `footage/metadata.json` (Beach, Please! 2026, night 4, labelled "simulated"), with `footage/official/stage_cam.mp4` as
+  its reference as soon as that file is there (processed at startup). Its recording starts at 00:40:59 on 10 July
+  (local time), so the web app's example clips (00:41 to 00:44) fall inside it.
+- **On the server:** put `GLOW_ENV=production` in the server's git-ignored env file, next to `GLOW_HTTPS=1` and the
+  `GLOW_SMTP_*` variables. Neither `docker-compose.yml` nor the `Dockerfile` sets it, and without it a server started
+  on an empty database shows fans the simulated test event.
 
 ### Good to know
 

@@ -22,7 +22,7 @@ export interface RunEvent {
 export interface SyncInfo { status: 'ok' | 'unsure' | 'not_found'; artist: string | null; song: string | null; section: string | null; setTime: string | null; confidence: number }
 export interface HookInfo { caption: string; from: number; kind: string; strength: number }
 /** What the agents found so far. hook is null when HOOK found no moment to open with, undefined until HOOK has run. */
-export interface RunInput { sync?: SyncInfo; sent?: SentData; edl?: Edl; hook?: HookInfo | null }
+export interface RunInput { event?: string; sync?: SyncInfo; sent?: SentData; edl?: Edl; hook?: HookInfo | null }
 
 export interface RunScript {
   events: RunEvent[];

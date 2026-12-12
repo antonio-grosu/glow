@@ -1,8 +1,8 @@
 """BE-03: an upload names its festival and, optionally, when it was filmed; GLOW finds the event (night and stage) that
 has a ready reference recording, or refuses the upload before storing it (glow/festivals.py, glow/api.py).
 
-The resolver's rules are tested on made-up events. The API tests give the SIMULATED test event a ready reference
-(a copy of footage/metadata.json pointing at a small file), so they run without the test footage.
+The resolver's rules are tested on made-up events. The API tests give the SIMULATED test event (the development seed
+of glow/events.py) a ready reference in the database, a small stand-in file, so they run without the test footage.
 """
 import json
 import logging
@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from glow import api, clips, festivals, media, orchestrator
+from glow import api, clips, events, festivals, media, orchestrator
 from glow.agents import pow as POW
 from glow.errors import ApiError
 from glow.festivals import Event
@@ -23,7 +23,8 @@ from tests.conftest import ROOT, needs_footage, sign_up_fan
 BP = festivals.get("beachplease")
 NOW = datetime(2026, 12, 12, 12, 0, tzinfo=timezone.utc)
 FAN_01_TIME = "2026-07-10T00:41:00+03:00"     # the web app's example clip: fan_01, "10 iul · 00:41"
-EVENT_LINE = "Beach, Please! · Main Stage · Noaptea 4"
+EVENT_LINE = "Beach, Please! · Main Stage · Noaptea 4 (simulat)"    # the seed event is SIMULATED (CLAUDE.md §4.5)
+SEED = events.SEED_EVENT["id"]
 
 
 def t(text: str) -> datetime:
@@ -119,12 +120,74 @@ def test_a_file_time_inside_a_ready_event_names_it():
     "2019-06-01T12:00:00Z",                 # before 2020 (a phone that lost its clock)
     "2026-12-13T12:00:00Z",                 # in the future
     "2026-08-01T22:00:00+03:00",            # outside every event
-    "2026-07-11T23:00:00+03:00",            # inside n5, whose reference is not ready
 ])
 def test_a_file_time_that_does_not_help_is_ignored(file_time):
     n5 = event("n5", "2026-07-11T20:00:00+03:00", "2026-07-12T04:00:00+03:00", reference="none")
     r = festivals.pick(BP, [N3, N4, n5], file_time=t(file_time), now=NOW)
     assert ([e.id for e in r.candidates], r.recorded_at, r.recorded_at_source) == (["n4", "n3"], None, None)
+
+
+def test_a_file_time_inside_an_event_without_a_ready_reference_is_409():
+    """Review of BE-03, finding 1: the clip is from n5, whose recording is not ready; it is not sent to n4 as certain."""
+    n5 = event("n5", "2026-07-11T20:00:00+03:00", "2026-07-12T04:00:00+03:00", reference="none")
+    detail = refused("no_reference", festivals.pick, BP, [N3, N4, n5], file_time=t("2026-07-11T23:00:00+03:00"), now=NOW)
+    assert "not ready yet" in detail
+
+
+@pytest.mark.parametrize("source", ["fan", "file"])
+def test_another_event_then_without_a_ready_reference_makes_none_certain(source):
+    """Review of BE-03, decision 4: the clip may be from the Beach Stage, whose recording is not ready."""
+    beach = event("n4-beach", "2026-07-09T21:00:00+03:00", "2026-07-10T02:00:00+03:00", reference="processing",
+                  stage="Beach Stage")
+    when = {"recorded_at": t(FAN_01_TIME)} if source == "fan" else {"file_time": t(FAN_01_TIME), "now": NOW}
+    r = festivals.pick(BP, [N4, beach], **when)
+    assert ([e.id for e in r.candidates], r.event, r.recorded_at_source) == (["n4"], None, source)
+    assert (r.public()["event"], r.public()["candidates"]) == (None, 1)
+    assert r.step()["line"] == ("Beach, Please! · Main Stage · n4 "
+                                "(not certain: another event at this time has no official recording yet)")
+
+
+def test_a_ready_reference_that_does_not_cover_the_time_says_so():
+    """Review of BE-03, finding 10: waiting would not help, so the answer does not say "not ready yet"."""
+    n4 = event("n4", "2026-07-09T20:00:00+03:00", "2026-07-10T04:00:00+03:00",
+               covers=("2026-07-09T21:00:00+03:00", "2026-07-09T23:00:00+03:00"))
+    detail = refused("no_reference", festivals.pick, BP, [n4], t("2026-07-10T01:00:00+03:00"))
+    assert detail == ("the official recording of Beach, Please! does not cover 2026-07-09T22:00:00Z: "
+                      "GLOW cannot place clips from outside it")
+
+
+def test_a_file_time_outside_a_ready_recording_is_a_hint_not_a_refusal(caplog):
+    """Review of PR #37, finding 5 (team decision): the file's own time inside an event whose ready recording does not
+    reach it (a phone clock off by more than COVERS_SLACK, a re-encoded file) is ignored, as on main: the clip is
+    already uploaded. The fan's own time keeps the refusal, and so does a file time inside an event not ready yet."""
+    n4 = event("n4", "2026-07-09T20:00:00+03:00", "2026-07-10T04:00:00+03:00",
+               covers=("2026-07-09T21:00:00+03:00", "2026-07-09T23:00:00+03:00"))
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        r = festivals.pick(BP, [N3, n4], file_time=t("2026-07-10T01:00:00+03:00"), now=NOW)
+    assert ([e.id for e in r.candidates], r.recorded_at, r.recorded_at_source) == (["n4", "n3"], None, None)
+    assert "the file's time 2026-07-10T01:00:00+03:00 is ignored: outside the official recording of Beach, Please!" \
+        in caplog.text
+    assert "does not cover" in refused("no_reference", festivals.pick, BP, [N3, n4], t("2026-07-10T01:00:00+03:00"))
+    beach = event("beach", "2026-07-09T21:00:00+03:00", "2026-07-10T02:00:00+03:00", reference="processing",
+                  stage="Beach Stage")
+    assert "not ready yet" in refused("no_reference", festivals.pick, BP, [N3, n4, beach],
+                                      file_time=t("2026-07-10T01:00:00+03:00"), now=NOW)
+
+
+@pytest.mark.parametrize("far", ["0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-14:00"])
+def test_a_far_out_file_time_is_ignored_without_crashing(far):
+    """Review of BE-03, finding 5: logging such a time must not raise OverflowError."""
+    r = festivals.pick(BP, [N4], file_time=t(far), now=NOW)
+    assert (r.event, r.recorded_at, r.recorded_at_source) == (N4, None, None)
+
+
+def test_an_ignored_file_time_is_logged_where_uvicorn_shows_it(caplog):
+    """Review of BE-03, finding 3: uvicorn shows only its own loggers, so the line goes through "uvicorn.error"."""
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        festivals.pick(BP, [N4], file_time=t("2025-03-01T12:00:00Z"), now=NOW)
+    [line] = [r for r in caplog.records if "is ignored" in r.getMessage()]
+    assert line.name == "uvicorn.error.glow.festivals"
+    assert line.getMessage() == "the file's time 2025-03-01T12:00:00+00:00 is ignored: no Beach, Please! event then"
 
 
 def test_the_fans_time_wins_over_the_files():
@@ -158,6 +221,9 @@ def test_festivals_mirror_the_web_app():
 def test_the_event_step_names_festival_stage_and_night():
     assert festivals.pick(BP, [N4]).step() == {"step": "event", "state": "done",
                                                "line": "Beach, Please! · Main Stage · n4"}
+    simulated = event("n4", "2026-07-09T20:00:00+03:00", "2026-07-10T04:00:00+03:00")
+    simulated = Event(**{**simulated.__dict__, "simulated": True})
+    assert festivals.pick(BP, [simulated]).step()["line"] == "Beach, Please! · Main Stage · n4 (simulat)"  # finding 8
     assert festivals.pick(BP, [N3, N4]).step()["line"] == "Beach, Please! · Main Stage · n4 (first of 2 possible events)"
 
 
@@ -175,30 +241,42 @@ def test_pows_edl_shows_the_logo_of_the_metadatas_festival(festival_id, logo):
     assert [o["festival"] for o in edl["overlays"] if o["type"] == "logo"] == [logo]
 
 
-# --------------------------------------------------------------- the interim catalogue: the SIMULATED test event
+# --------------------------------------------------------------- the catalogue: the SIMULATED test event (seed)
 @pytest.fixture
-def reference(tmp_path, monkeypatch):
-    """Give the SIMULATED test event a ready reference: footage/metadata.json copied, pointing at a small file."""
-    meta = json.loads(festivals.METADATA.read_text())
-    meta["reference_audio"] = str(tmp_path / "stage_cam.mp4")
-    (tmp_path / "stage_cam.mp4").write_bytes(b"stand-in")
-    monkeypatch.setattr(festivals, "METADATA", tmp_path / "metadata.json")
-    festivals.METADATA.write_text(json.dumps(meta))
-    return festivals.METADATA
+def reference(db, tmp_path, monkeypatch) -> Path:
+    """Give the SIMULATED test event (the development seed) a ready reference: a 1 s stand-in video."""
+    monkeypatch.setattr(events, "METADATA_DIR", tmp_path / "events")    # metadata_for() writes there, not in runs/
+    events.seed_development()                     # the event (its own reference too, when the footage is here)
+    stand_in = tmp_path / "reference" / "stage_cam.mp4"
+    stand_in.parent.mkdir()
+    make_clip(stand_in)
+    db.execute("DELETE FROM event_references WHERE event_id = ?", (SEED,))
+    db.execute("INSERT INTO event_references (id, event_id, path, kind, recording_started_at, status, created_at) "
+               "VALUES ('ref_test', ?, ?, 'video', ?, 'ready', ?)", (SEED, str(stand_in), events.SEED_EVENT["starts_at"],
+                                                                      events.SEED_EVENT["starts_at"]))
+    return stand_in
+
+
+def reference_status(status: str) -> None:
+    from glow import db
+    db.connect().execute("UPDATE event_references SET status = ? WHERE id = 'ref_test'", (status,))
 
 
 def test_the_simulated_event_comes_from_the_metadata(reference):
     [e] = festivals.events_for("beachplease")
-    meta = json.loads(reference.read_text())
-    assert (e.name, e.stage, e.night, e.reference) == (meta["event"], meta["sets"][0]["stage"], "Noaptea 4", "ready")
+    meta = json.loads(events.SEED_METADATA.read_text())
+    assert (e.id, e.name, e.stage, e.night, e.reference) == (SEED, meta["event"], meta["sets"][0]["stage"], "Noaptea 4",
+                                                             "ready")
+    assert (e.simulated, e.reference_id, e.covers) == (True, "ref_test", None)
     assert e.around(t(FAN_01_TIME))
-    assert festivals.metadata_for(e) == reference
+    assert json.loads(festivals.metadata_for(e).read_text())["reference_audio"] == str(reference)
     assert all(festivals.events_for(f.id) == [] for f in festivals.FESTIVALS[1:])
 
 
-def test_the_simulated_events_reference_is_ready_only_when_its_file_is_there(reference):
-    (Path(json.loads(reference.read_text())["reference_audio"])).unlink()
-    assert [e.reference for e in festivals.events_for("beachplease")] == ["none"]
+@pytest.mark.parametrize("status,state", [("processing", "processing"), ("uploading", "processing"), ("failed", "none")])
+def test_the_simulated_events_reference_is_ready_only_when_processed(reference, status, state):
+    reference_status(status)
+    assert [(e.reference, e.reference_id) for e in festivals.events_for("beachplease")] == [(state, None)]
 
 
 # --------------------------------------------------------------- POST /api/runs and GET /api/festivals
@@ -270,7 +348,7 @@ def test_no_reference_is_409_before_anything_is_stored(client, reference, clip, 
 
 
 def test_no_ready_reference_is_409_before_anything_is_stored(client, reference, clip):
-    Path(json.loads(reference.read_text())["reference_audio"]).unlink()      # the reference is not there (yet)
+    reference_status("processing")                                           # the reference is not ready (yet)
     r = upload(client, clip, festival="beachplease")
     assert r.json() == {"detail": "Beach, Please! has no event with an official recording yet: try again later",
                         "code": "no_reference"}
@@ -284,7 +362,7 @@ def test_upload_with_the_fans_time(client, reference, clip):
     body = r.json()
     assert body == {"id": body["id"], "festival": "beachplease",
                     "event": {"id": "beachplease-2026-n4-main", "name": "Beach, Please! 2026 (test mini-event)",
-                              "stage": "Main Stage", "night": "Noaptea 4"},
+                              "stage": "Main Stage", "night": "Noaptea 4", "simulated": True},
                     "candidates": 1, "recorded_at": "2026-07-09T21:41:00Z", "recorded_at_source": "fan"}
     [clip_id] = client.queued
     row = clips.get(clip_id)
@@ -308,6 +386,34 @@ def test_a_file_time_outside_the_event_is_ignored(client, reference, tmp_path):
     body = r.json()
     assert (body["event"]["id"], body["candidates"], body["recorded_at"], body["recorded_at_source"]) == \
         ("beachplease-2026-n4-main", 1, None, None)                    # the only candidate, chosen without a time
+
+
+def test_a_file_time_outside_the_recording_still_gets_the_clip_in(client, reference, tmp_path):
+    """Review of PR #37, finding 5: a 26 s reference, a phone clock 1 h 40 min behind: 201 (it was 409 after the
+    whole upload), the event chosen as without a time."""
+    from glow import db
+    db.connect().execute("UPDATE event_references SET duration_s = 26, recording_started_at = '2026-07-09T21:40:59Z' "
+                         "WHERE id = 'ref_test'")
+    body = make_clip(tmp_path / "tagged.mp4", creation_time="2026-07-09T20:00:00Z")    # inside the night, not the span
+    r = upload(client, body, festival="beachplease")
+    assert r.status_code == 201, r.json()
+    assert (r.json()["event"]["id"], r.json()["recorded_at"], r.json()["recorded_at_source"]) == (SEED, None, None)
+
+
+def test_a_file_time_inside_an_event_not_ready_is_409_and_the_upload_is_deleted(client, reference, tmp_path):
+    """Review of BE-03, finding 1, through the API: night 3 is ready, so the upload is stored; its file says night 4,
+    whose recording is not ready, so it is refused after all, deleted and never queued."""
+    from glow import db
+    n3 = events.create_event({"festival": "beachplease", "stage": "Main Stage", "night": "Noaptea 3",
+                              "starts_at": "2026-07-08T17:00:00Z", "ends_at": "2026-07-09T01:00:00Z"}, None)
+    db.connect().execute("INSERT INTO event_references (id, event_id, path, kind, status, created_at) "
+                         "VALUES ('ref_n3', ?, ?, 'video', 'ready', '2026-07-08T17:00:00Z')", (n3["id"], str(reference)))
+    reference_status("processing")
+    body = make_clip(tmp_path / "tagged.mp4", creation_time="2026-07-09T21:41:00Z")
+    r = upload(client, body, festival="beachplease")
+    assert (r.status_code, r.json()["code"]) == (409, "no_reference")
+    assert "not ready yet" in r.json()["detail"]
+    assert nothing_stored() and client.queued == []
 
 
 def test_upload_without_any_time(client, reference, clip):
@@ -337,10 +443,12 @@ def test_get_festivals(client, reference):
     assert [(f["id"], f["name"], f["family"]) for f in fests] == [(f.id, f.name, f.family) for f in festivals.FESTIVALS]
     assert fests[0]["events"] == [{"id": "beachplease-2026-n4-main", "name": "Beach, Please! 2026 (test mini-event)",
                                    "stage": "Main Stage", "night": "Noaptea 4", "starts_at": "2026-07-09T17:00:00Z",
-                                   "ends_at": "2026-07-10T01:00:00Z", "reference": "ready"}]
+                                   "ends_at": "2026-07-10T01:00:00Z", "reference": "ready", "simulated": True}]
     assert all(f["events"] == [] for f in fests[1:])
 
-    Path(json.loads(reference.read_text())["reference_audio"]).unlink()
+    reference_status("processing")
+    assert client.get("/api/festivals").json()["festivals"][0]["events"][0]["reference"] == "processing"
+    reference_status("failed")
     assert client.get("/api/festivals").json()["festivals"][0]["events"][0]["reference"] == "none"
 
 
@@ -363,6 +471,12 @@ def test_process_reports_the_event_first_and_passes_the_context(client, referenc
     assert events[0] == {"step": "event", "state": "done", "line": EVENT_LINE}
     assert events[1] == {"step": "sync", "state": "started"}
     assert calls[0]["context"] == {k: v for k, v in body.items() if k != "id"}
+    # review of BE-03, finding 11: the agents get the event's metadata, kept with the clip when it was uploaded
+    metadata = Path(calls[0]["metadata_path"])
+    assert metadata == Path(clips.get(clip_id)["run_dir"]) / festivals.CLIP_METADATA
+    meta = json.loads(metadata.read_text())
+    assert (meta["reference_audio"], meta["festival_id"], meta["event"]) == (str(reference), "beachplease",
+                                                                            "Beach, Please! 2026 (test mini-event)")
 
 
 def test_the_sse_stream_names_the_event_first(client, reference, clip, monkeypatch):

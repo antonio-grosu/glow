@@ -3,22 +3,36 @@ import { Universe, type Shot } from './universe';
 import { CoreWorld } from './core/world';
 import { useRoute, go } from '../shared/router';
 import { useStore, setState } from '../shared/store';
-import { USER, type FestivalId } from '../shared/data';
+import { type FestivalId } from '../shared/data';
+import { canOpen, initialsOf, redirectFor, restoreSession, signOut } from '../shared/auth';
 import { Login } from './screens/Login';
+import { ResetPassword } from './screens/ResetPassword';
+import { screenFor } from '../shared/auth';
+import { Terms } from './screens/Terms';
+import { mustAcceptTerms } from '../shared/terms';
 import { Clips } from './screens/Clips';
 import { Upload } from './screens/Upload';
 import { Studio } from './screens/Studio';
+import { Crew } from './screens/Crew';
+import { Join } from './screens/Join';
+import { Perks } from './screens/Perks';
+import { CelebrationHost } from './Celebration';
+import { Insights } from './screens/staff/Insights';
+import { Events } from './screens/staff/Events';
+import { Queue } from './screens/staff/Queue';
 
 const Ctx = createContext<Universe | null>(null);
 export const useUniverse = () => useContext(Ctx);
 const CoreCtx = createContext<CoreWorld | null>(null);
 /** GLOW's core: the living planet where clips are edited (from concept A). */
 export const useCore = () => useContext(CoreCtx);
+const CELEBRATE_ON = new Set(['clips', 'upload', 'crew', 'perks']);
 export const skinOf = (f: FestivalId) => (f === 'beachplease' ? 'bp' : 'nibiru');
 
 export function App() {
   const route = useRoute();
-  const signedIn = useStore((s) => s.signedIn);
+  const user = useStore((s) => s.user);
+  const authChecked = useStore((s) => s.authChecked);
   const festival = useStore((s) => s.festival);
   const canvas = useRef<HTMLCanvasElement>(null);
   const labels = useRef<HTMLDivElement>(null);
@@ -39,15 +53,21 @@ export function App() {
     return () => { window.clearTimeout(id); u.dispose(); c.dispose(); };
   }, []);
 
-  const screen = !signedIn ? 'login' : route.name === 'login' ? 'clips' : route.name;
-  useEffect(() => { if (signedIn && route.name === 'login') go('/clips'); }, [signedIn, route.name]);
+  useEffect(() => { void restoreSession(); }, []);
+  useEffect(() => {
+    const target = user && redirectFor(user, route);
+    if (target) go(target);
+  }, [user, route]);
+  const screen = screenFor(user, authChecked, route);
+  // the terms first (screenFor): without the top bar, so nothing else opens until they are accepted (US-17)
+  const termsFirst = mustAcceptTerms(user);
   useEffect(() => { uni?.setSkin(skinOf(festival)); core?.setSkin(skinOf(festival)); }, [uni, core, festival]);
   useEffect(() => {
     if (!uni) return;
     void festival;
-    const map: Record<string, Shot> = { login: 'login', clips: 'clips', upload: 'upload', studio: 'studio', result: 'result' };
+    const map: Record<string, Shot> = { login: 'login', reset: 'login', terms: 'overview', clips: 'clips', upload: 'upload', studio: 'studio', result: 'result', crew: 'clips', join: 'clips', perks: 'overview', staff: 'overview' };
     if (screen === 'result') uni.setShot('result'); else if (screen !== 'upload' && screen !== 'studio') uni.setShot(map[screen] ?? 'overview');
-    if (screen !== 'studio') uni.setLabelMode(screen === 'result' ? 'none' : 'all');
+    if (screen !== 'studio') uni.setLabelMode(screen === 'result' || screen === 'staff' || screen === 'perks' || screen === 'terms' ? 'none' : 'all');
     if (screen !== 'studio') { uni.setActive(null); uni.setBusy(false); uni.setPanelRect(null); }
     if (screen !== 'login') uni.onBodyClick = null;
   }, [uni, screen, resultMode, festival]);
@@ -59,13 +79,22 @@ export function App() {
       <div className="core-stage" aria-hidden={!coreOn}><canvas ref={coreCanvas} /><div className="core-labels" ref={coreLabels} /></div>
       <div className="e-vignette" />
       <Ctx.Provider value={uni}><CoreCtx.Provider value={core}>
-        {screen !== 'login' && <TopBar screen={screen} />}
-        <main className="e-screen" key={screen + (route.param ?? '')}>
+        {user && !termsFirst && screen !== 'login' && screen !== 'reset' && screen !== 'boot' && <TopBar screen={screen} page={route.param} />}
+        <main className="e-screen" key={screen === 'terms' ? screen : screen + (route.param ?? '')}>
           {screen === 'login' && <Login />}
+          {screen === 'reset' && <ResetPassword token={route.param} />}
+          {screen === 'terms' && <Terms gate={termsFirst} />}
           {screen === 'clips' && <Clips />}
           {screen === 'upload' && <Upload />}
           {(screen === 'studio' || screen === 'result') && <Studio clipId={route.param ?? 'fan_01'} startInResult={screen === 'result'} onResult={setResultMode} onCore={setCoreOn} />}
+          {screen === 'crew' && <Crew crewId={route.param} />}
+          {screen === 'join' && <Join code={route.param} />}
+          {screen === 'perks' && <Perks perkId={route.param} />}
+          {screen === 'staff' && route.param === 'insights' && <Insights />}
+          {screen === 'staff' && route.param === 'events' && <Events />}
+          {screen === 'staff' && route.param === 'clips' && <Queue />}
         </main>
+        <CelebrationHost userId={user?.role === 'fan' && CELEBRATE_ON.has(screen) ? user.id : null} />
       </CoreCtx.Provider></Ctx.Provider>
     </div>
   );
@@ -87,8 +116,13 @@ export function SkinSwitch() {
   );
 }
 
-function TopBar({ screen }: { screen: string }) {
+const STAFF_NAV = [['clips', 'De revizuit'], ['insights', 'Ce funcționează'], ['events', 'Evenimente']] as const;
+
+function TopBar({ screen, page }: { screen: string; page?: string }) {
   const festival = useStore((s) => s.festival);
+  const user = useStore((s) => s.user);
+  const demo = useStore((s) => s.demo);
+  const leave = () => signOut(demo).then(() => go('/login'), () => go('/login'));
   return (
     <header className="bar">
       <button className="brand" onClick={() => go('/clips')} aria-label="GLOW, clipurile mele">
@@ -97,13 +131,20 @@ function TopBar({ screen }: { screen: string }) {
         <span className="brand-sub">univers · {festival === 'beachplease' ? 'Beach, Please! 2027' : 'NIBIRU 2027'}</span>
       </button>
       <nav className="nav">
-        {([['clips', 'Clipurile mele', '/clips'], ['upload', 'Clip nou', '/upload'], ['studio', 'Studio', '/studio/fan_01']] as const).map(([k, l, p]) => (
-          <button key={k} className={screen === k || (k === 'studio' && screen === 'result') ? 'on' : ''} onClick={() => go(p)}>{l}</button>
-        ))}
+        {user?.role === 'staff'
+          ? STAFF_NAV.map(([k, l]) => <button key={k} className={page === k ? 'on' : ''} onClick={() => go(`/staff/${k}`)}>{l}</button>)
+          : ([['clips', 'Clipurile mele', '/clips'], ['upload', 'Clip nou', '/upload'], ['crew', 'Crew', '/crew'], ['perks', 'Perks', '/perks'], ['studio', 'Studio', '/studio/fan_01']] as const).map(([k, l, p]) => (
+            <button key={k} className={screen === k || (k === 'studio' && screen === 'result') ? 'on' : ''} onClick={() => go(p)}>{l}</button>
+          ))}
       </nav>
       <div className="bar-right">
         <SkinSwitch />
-        <button className="avatar" title="Ieși" onClick={() => { setState({ signedIn: false }); go('/login'); }}>{USER.initials}</button>
+        {demo && <span className="demo-tag">mod demo · simulat</span>}
+        {!!user?.badges?.length && (
+          <button className="badge-chip" title={user.badges.map((b) => b.title).join(', ')} aria-label={`Insignele tale: ${user.badges.map((b) => b.title).join(', ')}`} onClick={() => go('/perks')}>★ {user.badges.length}</button>
+        )}
+        {!demo && <a className="bar-terms" href="#/terms" aria-current={screen === 'terms' ? 'page' : undefined}>Termeni</a>}
+        <button className="avatar" title="Ieși" aria-label="Ieși din cont" onClick={leave}>{user && initialsOf(user)}</button>
       </div>
     </header>
   );
