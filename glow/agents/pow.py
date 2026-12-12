@@ -286,7 +286,7 @@ def build_edl(clip: Path, sync: dict, sent: dict, metadata: dict, window: tuple[
             t_in = fan_src["master_offset_s"] + s["a"] / FPS - cam["master_offset_s"]
             seg = {"source": key, "in_s": round(t_in, 6), "out_s": round(t_in + (s["b"] - s["a"]) / FPS, 6), "speed": 1.0,
                    "layout": LAYOUT[s["role"]], "reason": s["reason"]}
-        segments.extend(_split_at_mix_changes(seg, s, sent))
+        segments.extend(split_at_mix_changes(seg, s, sent))
     edl = {"version": 1, "output": dict(OUTPUT), "sources": sources,
            "audio": {"source": fan_key, "loudness_lufs": LOUDNESS_LUFS}, "segments": segments, "overlays": []}
     duration = E.compute_metrics(E.parse(edl))["duration_s"]
@@ -316,7 +316,7 @@ def _end_on_the_fan(A: int, B: int, n: int, beats: list[int], beat_len: int, sho
     return A, B, [s for s in shots if s is not last]
 
 
-def _split_at_mix_changes(seg: dict, item: dict, sent: dict) -> list[dict]:
+def split_at_mix_changes(seg: dict, item: dict, sent: dict) -> list[dict]:
     """Split a shot (picture unchanged) where SENT's mix plan starts or stops raising/lowering the sound near the
     phone, so the gain changes exactly at the scream / the singing, not at the nearest cut. Not inside slow motion
     (its picture would split between frames); not closer than the validator's minimum segment to an edge."""

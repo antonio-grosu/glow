@@ -20,7 +20,7 @@ from glow.media import decode_frames, probe
 from glow.music import music_map
 from glow.render import sound_runs
 from tests import look_cases as C
-from tests.conftest import HAVE_FOOTAGE, ROOT, needs_footage
+from tests.conftest import ROOT, needs_footage
 
 TRUTH = ROOT / "footage" / "ground_truth.json"
 REF = ROOT / "footage" / "official" / "stage_cam.mp4"
@@ -175,23 +175,6 @@ def test_never_longer_than_a_short():
 
 
 # ------------------------------------------------------------------ POW on the 6 phones
-@pytest.fixture(scope="session")
-def pow_runs(tmp_path_factory):
-    """SYNC + SENT + POW once per phone."""
-    if not HAVE_FOOTAGE:
-        pytest.skip("no test footage")
-    from glow.agents import sent as SENT
-    from glow.agents import sync as SYNC
-
-    out = {}
-    for fan in FANS:
-        d = tmp_path_factory.mktemp(fan)
-        sync = SYNC.run(clip(fan), run_dir=d, plot=False)
-        sent = SENT.run(clip(fan), sync=sync, run_dir=d, plot=False)
-        out[fan] = (sync, sent, POW.run(clip(fan), sync=sync, sent=sent, run_dir=d, plot=False))
-    return out
-
-
 def _segments(res: dict) -> tuple[E.EDL, list[dict]]:
     """The EDL and, per segment, its sound interval in clip time and its picture."""
     edl = E.parse(res["_edl"])
@@ -354,6 +337,7 @@ def _end_to_end(fan: str, tmp_path: Path) -> dict:
 
     report = orchestrator.run(clip(fan), run_dir=tmp_path, log=lambda *_: None)
     assert report["problems"] == []
+    assert any(line.startswith("HOOK: ") and "first" in line for line in report["lines"])    # the hook is in
     failed = [c for c in report["checks"] if not c["ok"]]
     assert report["ok"], failed
     return report

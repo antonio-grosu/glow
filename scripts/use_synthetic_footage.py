@@ -59,6 +59,8 @@ def main() -> None:
     metadata = {
         "_note": SIMULATED,
         "event": "Beach, Please! 2026 (test mini-event)",
+        "festival": "Beach, Please!",          # facts HOOK may put in a caption
+        "place": "Costinești",
         "master_timeline": "seconds from the start of the official recording (the stage feed); every source is placed on it",
         "sets": [{
             "artist": "Yeat", "song": "Talk", "stage": "Main Stage",
