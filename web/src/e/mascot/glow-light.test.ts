@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LEVELS } from '../../shared/glow';
-import { GLOW_LIGHT, glowLight } from './stage';
+import { DESIGNED_GLOW, GLOW_LIGHT, glowLight } from './stage';
 
 describe('the sea glow follows the glow level', () => {
   it('has one brightness per FE-19 level', () => {
@@ -8,7 +8,8 @@ describe('the sea glow follows the glow level', () => {
   });
 
   it('shines at level 1 exactly as the crab was designed, so a Mascot without `glow` looks as before', () => {
-    expect(glowLight(1)).toEqual({ dim: 1, white: 0, puddle: 1 });
+    expect(DESIGNED_GLOW).toBe(1);
+    expect(glowLight(DESIGNED_GLOW)).toEqual({ dim: 1, white: 0, puddle: 1 });
   });
 
   it('gets brighter with every level and never dimmer', () => {

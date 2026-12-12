@@ -43,6 +43,8 @@ export const GLOW_LIGHT = [
   { dim: 1, white: 0.5, puddle: 2.2 },
 ] as const;
 export const glowLight = (level: number) => GLOW_LIGHT[Math.min(3, Math.max(0, Math.round(level) || 0))];
+/** The level of the crab as designed: what it shows when no level is given. */
+export const DESIGNED_GLOW = 1;
 
 interface Extras { glow_walk_speed: number; glow_height: number; glow_stride: number; glow_feet?: string }
 const DEFAULT_EXTRAS: Extras = { glow_walk_speed: 0.55, glow_height: 1, glow_stride: 0.24 };
@@ -109,7 +111,7 @@ export class MascotStage {
   private printNext = 0;
   private feet: { x: number; z: number; set: number }[] = [];
   private lastPhase = -1;
-  private light: (typeof GLOW_LIGHT)[number] = GLOW_LIGHT[1];
+  private light: (typeof GLOW_LIGHT)[number] = GLOW_LIGHT[DESIGNED_GLOW];
 
   private size: number;
   private scale = 1;          // px per model unit

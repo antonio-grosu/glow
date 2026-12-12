@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { CRAB_PNG, groundPx, MascotStage, type MascotMood } from './stage';
+import { CRAB_PNG, DESIGNED_GLOW, groundPx, MascotStage, type MascotMood } from './stage';
 
 export type { MascotMood };
 
@@ -64,7 +64,7 @@ export function Mascot({ mood = 'walk', size = 80, bottom = 0, tappable = true, 
 
   useEffect(() => { stage.current?.setMood(mood); }, [mood]);
   useEffect(() => { stage.current?.setSize(size); }, [size]);
-  useEffect(() => { if (glow !== undefined) stage.current?.setGlow(glow); }, [glow]);
+  useEffect(() => { stage.current?.setGlow(glow ?? DESIGNED_GLOW); }, [glow]);   // left out again: as designed
 
   const strip: CSSProperties = {
     position: 'fixed', left: 0, right: 0, bottom: `calc(${bottom}px + env(safe-area-inset-bottom, 0px))`,
