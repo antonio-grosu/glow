@@ -3,7 +3,7 @@ import { Hud } from '../../App';
 import { AGENT, FESTIVALS, type FestivalId } from '../../../shared/data';
 import { errorCopy } from '../../../shared/errors';
 import { count, fmtViews } from '../../../shared/format';
-import { fetchEditInsights, formatRatio, headlineText, medianOf, type EditInsights, type InsightsDimension, type InsightsMetric, type InsightsSource } from '../../../shared/insights';
+import { fetchEditInsights, headlineText, ratioText, medianOf, type EditInsights, type InsightsDimension, type InsightsMetric, type InsightsSource } from '../../../shared/insights';
 
 type Load = { state: 'loading' } | { state: 'ready'; insights: EditInsights } | { state: 'failed'; message: string };
 type Layout = 'charts' | 'table';
@@ -134,7 +134,7 @@ function InsightsTable({ insights }: { insights: EditInsights }) {
             <td className="num">{exact(g.n)}{g.low_sample && ' · prea puține'}</td>
             <td className="num">{exact(g.median_views)}</td>
             <td className="num">{exact(g.median_shares)}</td>
-            <td className="num">{formatRatio(g.vs_overall)}×</td>
+            <td className="num">{ratioText(g.vs_overall)}</td>
           </tr>
         )))}
       </tbody>
