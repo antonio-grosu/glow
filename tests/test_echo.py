@@ -94,12 +94,46 @@ def test_more_than_40_percent_official_is_not_a_finished_edit():
         echo.official_bucket(0.41)
 
 
+def finished_run(folder, edl: dict, report: dict | None = None):
+    """A run folder as the orchestrator leaves it: edit.edl.json, hook.json, and glow.json if it rendered."""
+    folder.mkdir(exist_ok=True)
+    (folder / "edit.edl.json").write_text(json.dumps(edl))
+    (folder / "hook.json").write_text(json.dumps(hook_json(), ensure_ascii=False))
+    if report is not None:
+        (folder / "glow.json").write_text(json.dumps(report))
+    return folder
+
+
 def test_features_from_a_run_folder_and_echo_json(tmp_path, demo_edl):
-    (tmp_path / "edit.edl.json").write_text(json.dumps(demo_edl))
-    (tmp_path / "hook.json").write_text(json.dumps(hook_json(), ensure_ascii=False))
-    res = echo.run(tmp_path)
+    run_dir = finished_run(tmp_path / "run", demo_edl, {"ok": True})
+    res = echo.run(run_dir)
     assert res["edit_features"] == echo.edit_features(demo_edl, hook_json())
-    assert json.loads((tmp_path / "echo.json").read_text())["edit_features"] == res["edit_features"]
+    assert json.loads((run_dir / "echo.json").read_text())["edit_features"] == res["edit_features"]
+    assert echo.features_from_run(finished_run(tmp_path / "not_rendered", demo_edl)) == res["edit_features"]
+
+
+@pytest.mark.parametrize("missing", ["edit.edl.json", "hook.json"])
+def test_a_run_that_stopped_before_its_edit_has_no_features(tmp_path, demo_edl, missing):
+    run_dir = finished_run(tmp_path / "run", demo_edl)
+    (run_dir / missing).unlink()
+    assert echo.features_from_run(run_dir) is None
+    assert echo.run(run_dir)["edit_features"] is None
+
+
+def test_an_invalid_or_failed_edit_has_no_features(tmp_path, demo_edl):
+    """The orchestrator writes edit.edl.json before it validates, so a run that broke the 60% rule still has one."""
+    bad = copy.deepcopy(demo_edl)
+    bad["segments"] = [s for s in bad["segments"] if s["source"].startswith("official:")] + bad["segments"][:1]
+    bad["overlays"] = []
+    assert E.validate(bad, check_files=False) == ["fan footage is 33% of the clip; it must be at least 60% (CLAUDE.md 4.2)"]
+    assert echo.features_from_run(finished_run(tmp_path / "invalid", bad)) is None
+    assert echo.features_from_run(finished_run(tmp_path / "failed", demo_edl, {"ok": False, "problems": []})) is None
+
+
+def test_features_cli_on_a_run_that_is_not_finished(tmp_path, capsys):
+    echo.main(["features", str(tmp_path)])
+    out = capsys.readouterr()
+    assert json.loads(out.out) is None and "not a finished edit" in out.err
 
 
 @needs_footage

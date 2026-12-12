@@ -113,17 +113,29 @@ def edit_features(edl: dict | E.EDL, hook: dict | None) -> dict:
     }
 
 
-def features_from_run(run_dir: str | Path) -> dict:
-    """edit_features from a run folder's edit.edl.json and hook.json (what the finish hook and the backfill read)."""
+def features_from_run(run_dir: str | Path) -> dict | None:
+    """edit_features of a run folder's finished edit (edit.edl.json + hook.json): what storing at finish and the
+    backfill (BE-04) will read. None when the run is not a finished edit, so a loop over runs/ can skip it:
+    edit.edl.json or hook.json is missing (the run stopped before HOOK), glow.json exists and does not say ok (the
+    render or its checks failed), or the EDL breaks an edit rule (E.validate without opening the videos: the
+    orchestrator writes edit.edl.json before it validates)."""
     run_dir = Path(run_dir)
-    edl = json.loads((run_dir / "edit.edl.json").read_text())
-    hook_path = run_dir / "hook.json"
-    hook = json.loads(hook_path.read_text()) if hook_path.exists() else None
-    return edit_features(edl, hook)
+    edl_path, hook_path, report_path = (run_dir / name for name in ("edit.edl.json", "hook.json", "glow.json"))
+    if not (edl_path.exists() and hook_path.exists()):
+        return None
+    if report_path.exists() and json.loads(report_path.read_text()).get("ok") is not True:
+        return None
+    edl = json.loads(edl_path.read_text())
+    if E.validate(edl, check_files=False):
+        return None
+    return edit_features(edl, json.loads(hook_path.read_text()))
 
 
 def run(run_dir: str | Path) -> dict:
-    """Entry point for the GLOW orchestrator, after the edit is made: writes the edit's features to echo.json."""
+    """Writes a run's edit features to echo.json (edit_features null if it is not a finished edit).
+
+    Not called yet: nothing in the orchestrator runs ECHO. Storing the features when a run finishes, in
+    clips.edit_features, comes with BE-04's clips table, and will call features_from_run."""
     run_dir = Path(run_dir)
     res = {"agent": "ECHO", "run_dir": show_path(run_dir), "edit_features": features_from_run(run_dir)}
     (run_dir / "echo.json").write_text(json.dumps(res, indent=2, ensure_ascii=False) + "\n")
@@ -244,6 +256,8 @@ def main(argv: list[str] | None = None) -> None:
 
     if a.cmd == "features":
         out = features_from_run(a.run_dir)
+        if out is None:
+            print(f"{a.run_dir} is not a finished edit (see features_from_run): no features", file=sys.stderr)
     elif a.source == "simulated":
         out = insights(load_simulated(a.csv), "simulated", a.festival, a.min_n)
     else:
