@@ -61,6 +61,13 @@ def master_spans(res: dict) -> list[tuple[str, float, float]]:
              edl["sources"][s["source"]]["master_offset_s"] + s["out_s"]) for s in edl["segments"]]
 
 
+def cuts(edl: dict) -> list[tuple[str, float]]:
+    """(source, master second) where the picture changes: not where a shot is only split (e.g. HOOK's at a gain change)."""
+    parsed = E.parse(edl)
+    return [(s.source, parsed.sources[s.source].master_offset_s + s.in_s) for i, s in enumerate(parsed.segments)
+            if i == 0 or not E.picture_runs_on(parsed.segments[i - 1], s)]
+
+
 def failure(phones: list[tuple], **kw) -> CHOIR.ChoirError:
     with pytest.raises(CHOIR.ChoirError) as err:
         plan(phones, **kw)
@@ -320,12 +327,10 @@ def test_standin_blocked_view_never_shown_and_cuts_on_the_true_beat(standin):
     edl = json.loads((run_dir / "edit.edl.json").read_text())
     a, b = case["blocked_clip_s"]
     for s in edl["segments"]:
-        src = edl["sources"][s["source"]]
         if s["source"] == case["blocked_key"]:
             assert s["out_s"] <= a + 1e-6 or s["in_s"] >= b - 1e-6, s
-        if s["reason"].startswith("CHOIR"):
-            t = src["master_offset_s"] + s["in_s"]
-            assert abs(t - round(t / BEAT) * BEAT) <= 1 / FPS, (t, "the true beat grid")
+    for src, t in cuts(edl):
+        assert abs(t - round(t / BEAT) * BEAT) <= 1 / FPS, (src, t, "the true beat grid")
     assert choir["_edl"]["segments"] and (run_dir / "choir.png").exists()
 
 
@@ -365,9 +370,8 @@ def test_footage_cuts_on_the_true_beat_grid(chorus):
     _, edl, _ = chorus
     grid = json.loads((ROOT / "footage" / "ground_truth.json").read_text())["music"]
     period, first = 60.0 / grid["bpm"], grid["first_beat_s"]
-    for s in edl["segments"]:
-        t = edl["sources"][s["source"]]["master_offset_s"] + s["in_s"]
-        assert abs((t - first) - round((t - first) / period) * period) <= 1 / FPS, (s["source"], t)
+    for src, t in cuts(edl):
+        assert abs((t - first) - round((t - first) / period) * period) <= 1 / FPS, (src, t)
 
 
 @needs_footage
