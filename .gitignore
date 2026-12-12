@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.env
+
+# Large media stays local
+footage/**/*.mp4
+footage/**/*.mov
+footage/**/*.wav
+footage/**/*.mp3
+demo/*.mp4
+runs/
+
+# Web
+node_modules/
+dist/
+.DS_Store
