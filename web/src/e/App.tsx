@@ -14,6 +14,7 @@ import { Join } from './screens/Join';
 import { Perks } from './screens/Perks';
 import { Insights } from './screens/staff/Insights';
 import { Events } from './screens/staff/Events';
+import { Queue } from './screens/staff/Queue';
 
 const Ctx = createContext<Universe | null>(null);
 export const useUniverse = () => useContext(Ctx);
@@ -81,6 +82,7 @@ export function App() {
           {screen === 'perks' && <Perks perkId={route.param} />}
           {screen === 'staff' && route.param === 'insights' && <Insights />}
           {screen === 'staff' && route.param === 'events' && <Events />}
+          {screen === 'staff' && route.param === 'clips' && <Queue />}
         </main>
       </CoreCtx.Provider></Ctx.Provider>
     </div>
@@ -103,7 +105,7 @@ export function SkinSwitch() {
   );
 }
 
-const STAFF_NAV = [['insights', 'Ce funcționează'], ['events', 'Evenimente']] as const;
+const STAFF_NAV = [['clips', 'De revizuit'], ['insights', 'Ce funcționează'], ['events', 'Evenimente']] as const;
 
 function TopBar({ screen, page }: { screen: string; page?: string }) {
   const festival = useStore((s) => s.festival);
