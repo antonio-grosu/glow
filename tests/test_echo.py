@@ -1,4 +1,5 @@
-"""ECHO, data side: features of one edit, the SIMULATED dataset, and the staff panel's medians per kind of edit."""
+"""ECHO, data side: features of one edit (and storing them per clip), the SIMULATED dataset, and the staff panel's
+medians per kind of edit."""
 from __future__ import annotations
 
 import copy
@@ -7,6 +8,7 @@ import json
 
 import pytest
 
+from glow import clips, users
 from glow import edl as E
 from glow.agents import echo
 from glow.agents import hook as HOOK
@@ -159,6 +161,96 @@ def test_fan_01_features_match_its_edl_and_hook(tmp_path):
     assert f["duration_bucket"] == "15–30 s"
     assert f["official_bucket"] == "1–20%"
     assert f["caption_template"] in [template for template, _ in HOOK.TEMPLATES["scream_drop"]]
+
+
+# ------------------------------------------------------------------ stored per clip: clips.finish and the backfill
+OK_REPORT = {"ok": True, "problems": [], "checks": [{"name": "loudness", "ok": True}], "seconds": {"total": 0.1}}
+CONTEXT = {"festival": "beachplease", "event": None, "recorded_at": None, "recorded_at_source": None, "candidates": 1}
+EVENT_STEP = {"step": "event", "state": "done", "line": "Beach, Please! · Main Stage · Noaptea 4"}
+
+
+@pytest.fixture
+def fan(db) -> str:
+    """A fan who owns the clips, on this test's migrated database."""
+    return users.create_user("ana.popescu@gmail.com", "Costinesti-2026 drop")["id"]
+
+
+def with_metrics(edl: dict) -> dict:
+    """edit.edl.json as the orchestrator writes it: with compute_metrics in it."""
+    return {**edl, "metrics": E.compute_metrics(E.parse(edl))}
+
+
+def finished_clip(clip_id: str, user_id: str, run_dir, report: dict = OK_REPORT) -> dict:
+    """A clip uploaded, then finished by the API with this report (clips.finish, as glow/api.py process() does)."""
+    run_dir.mkdir(exist_ok=True)
+    clips.create(clip_id, user_id, "clip.mp4", run_dir, CONTEXT, EVENT_STEP)
+    clips.finish(clip_id, run_dir, report)
+    return clips.get(clip_id)
+
+
+def stored_features(db, clip_id: str):
+    """edit_features as the database holds it: JSON text, or None for NULL."""
+    raw = db.execute("SELECT edit_features FROM clips WHERE id = ?", (clip_id,)).fetchone()["edit_features"]
+    return None if raw is None else json.loads(raw)
+
+
+def test_finish_stores_the_features_of_an_ok_edit(db, fan, tmp_path, demo_edl):
+    run_dir = finished_run(tmp_path / "c1", with_metrics(demo_edl), {"ok": True})
+    clip = finished_clip("c1", fan, run_dir)
+    expected = echo.edit_features(demo_edl, hook_json())
+    assert (clip["status"], clip["ok"], clip["duration_s"]) == ("finished", True, 17.4)
+    assert clip["edit_features"] == stored_features(db, "c1") == expected
+    assert expected["hook_type"] == "scream_drop" and expected["official_bucket"] == "1–20%"
+
+
+def test_a_failed_or_invalid_run_stores_null(db, fan, tmp_path, demo_edl, caplog):
+    good = with_metrics(demo_edl)
+    failed = {**OK_REPORT, "ok": False, "checks": [{"name": "loudness", "ok": False}]}
+    finished_clip("not_ok", fan, finished_run(tmp_path / "not_ok", good), failed)              # the report says failed
+    finished_clip("glow_not_ok", fan, finished_run(tmp_path / "glow_not_ok", good, {"ok": False}))
+    bad = copy.deepcopy(demo_edl)                                                              # 33% fan
+    bad["segments"] = [s for s in bad["segments"] if s["source"].startswith("official:")] + bad["segments"][:1]
+    bad["overlays"] = []
+    finished_clip("invalid", fan, finished_run(tmp_path / "invalid", with_metrics(bad)))
+    broken = finished_run(tmp_path / "broken", good)                                          # features raise
+    (broken / "hook.json").write_text(json.dumps({"hook": {"in_s": 1.0}}))                     # no "moment"
+    finished_clip("broken", fan, broken)
+    for clip_id in ("not_ok", "glow_not_ok", "invalid", "broken"):
+        assert clips.get(clip_id)["status"] == "finished"                                    # the finish still happened
+        assert stored_features(db, clip_id) is None, clip_id
+    assert "edit features of" in caplog.text and "KeyError" in caplog.text                 # the error is logged
+
+
+def test_backfill_fills_only_finished_ok_clips_without_features_and_is_idempotent(db, fan, tmp_path, demo_edl, capsys):
+    good = with_metrics(demo_edl)
+    # clips that finished before features were stored: their folders get the edit after the finish
+    finished_clip("old_ok", fan, tmp_path / "old_ok")
+    finished_run(tmp_path / "old_ok", good, {"ok": True})
+    finished_clip("old_not_ok", fan, tmp_path / "old_not_ok", {**OK_REPORT, "ok": False})
+    finished_run(tmp_path / "old_not_ok", good, {"ok": True})
+    clips.create("failed", fan, "clip.mp4", finished_run(tmp_path / "failed", good), CONTEXT, EVENT_STEP)
+    clips.fail("failed", "RuntimeError: boom")
+    finished_clip("has_features", fan, tmp_path / "has_features")
+    finished_run(tmp_path / "has_features", good)
+    db.execute("UPDATE clips SET edit_features = '{\"kept\": true}' WHERE id = 'has_features'")
+    finished_clip("old_invalid", fan, tmp_path / "old_invalid")                               # not a finished edit
+    (tmp_path / "old_invalid" / "edit.edl.json").write_text(json.dumps(good))
+    finished_clip("gone", fan, tmp_path / "gone")
+    (tmp_path / "gone").rmdir()                                                              # its run folder is gone
+    finished_clip("corrupt", fan, tmp_path / "corrupt")
+    finished_run(tmp_path / "corrupt", good)
+    (tmp_path / "corrupt" / "edit.edl.json").write_text("{not json")
+    assert all(stored_features(db, c) is None for c in ("old_ok", "old_not_ok", "failed", "old_invalid", "gone", "corrupt"))
+
+    assert echo.backfill() == {"filled": 1, "skipped": 1, "unreadable": 2}
+    assert stored_features(db, "old_ok") == echo.edit_features(demo_edl, hook_json())
+    assert stored_features(db, "has_features") == {"kept": True}
+    assert all(stored_features(db, c) is None for c in ("old_not_ok", "failed", "old_invalid", "gone", "corrupt"))
+    assert "clip gone: FileNotFoundError" in capsys.readouterr().err
+
+    echo.main(["backfill"])                                                                   # again: nothing new
+    assert capsys.readouterr().out == "backfill: 0 filled, 1 skipped (not a finished edit), 2 unreadable\n"
+    assert stored_features(db, "old_ok") == echo.edit_features(demo_edl, hook_json())
 
 
 # ------------------------------------------------------------------ 2. the simulated dataset
