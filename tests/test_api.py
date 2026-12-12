@@ -52,7 +52,7 @@ def test_health_stays_ok_with_a_migration_added_after_startup(tmp_path, monkeypa
 
 
 # --------------------------------------------------------------- BE-04: runs are clips owned by their user
-EVENT_STEP = {"step": "event", "state": "done", "line": "Beach, Please! · Main Stage · Noaptea 4"}
+EVENT_STEP = {"step": "event", "state": "done", "line": "Beach, Please! · Main Stage · Noaptea 4 (simulat)"}
 
 
 @pytest.fixture

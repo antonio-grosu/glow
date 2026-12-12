@@ -18,7 +18,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from glow import api, db, events, events_api, festivals, media, orchestrator, refcache, users
-from tests.conftest import ROOT, needs_footage
+from tests.conftest import ROOT, needs_footage, sign_up_fan
 
 PASSWORD = "Costinesti-2026 drop"
 EVENT = {"festival": "beachplease", "stage": "Main Stage", "night": "Noaptea 2",
@@ -114,7 +114,7 @@ def test_012_applies_on_an_empty_database_and_on_top_of_the_others(tmp_path):
     assert db.migrate(folder) == ["001_auth.sql", "014_terms.sql", "015_password_resets.sql"]
     shutil.copy(db.MIGRATIONS / "012_events.sql", folder)           # 012 merged after 014 and 015 were applied
     assert db.migrate(folder) == ["012_events.sql"]
-    assert db.pending() == []
+    assert db.pending(folder) == []
 
 
 # --------------------------------------------------------------- who may call
@@ -451,6 +451,7 @@ def test_incomplete_metadata_never_breaks_the_api(tmp_path, monkeypatch, content
     monkeypatch.setattr(events, "SEED_METADATA", tmp_path / "metadata.json")
     with TestClient(api.app) as c:
         assert c.get("/api/festivals").status_code == 200
+        sign_up_fan(c)
         r = c.post("/api/runs", params={"name": "clip.mp4", "festival": "beachplease"}, content=b"x")
         assert error(r) == (409, "no_reference")
 
