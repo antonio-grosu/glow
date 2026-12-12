@@ -11,9 +11,12 @@
    (team decision Q7). Groups with fewer than min_n clips are marked low_sample and never make the headline;
    the headline is a group that beats the average clip, or none.
 
-ECHO learning from this data (changing POW / HOOK's parameters) is a later story.
+The features are stored per clip: clips.finish (glow/clips.py) saves them in clips.edit_features when a run finishes,
+and the backfill fills the finished clips that have none. ECHO learning from this data (changing POW / HOOK's
+parameters) is a later story.
 
     python -m glow.agents.echo features runs/<run>/
+    python -m glow.agents.echo backfill
     python -m glow.agents.echo insights --source simulated [--festival beachplease]
 """
 from __future__ import annotations
@@ -27,8 +30,8 @@ import sys
 from fractions import Fraction
 from pathlib import Path
 
+from glow import db, festivals
 from glow import edl as E
-from glow import festivals
 from glow.media import show_path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -114,8 +117,8 @@ def edit_features(edl: dict | E.EDL, hook: dict | None) -> dict:
 
 
 def features_from_run(run_dir: str | Path) -> dict | None:
-    """edit_features of a run folder's finished edit (edit.edl.json + hook.json): what storing at finish and the
-    backfill (BE-04) will read. None when the run is not a finished edit, so a loop over runs/ can skip it:
+    """edit_features of a run folder's finished edit (edit.edl.json + hook.json): what clips.finish stores and the
+    backfill fills. None when the run is not a finished edit, so a loop over runs/ can skip it:
     edit.edl.json or hook.json is missing (the run stopped before HOOK), glow.json exists and does not say ok (the
     render or its checks failed), or the EDL breaks an edit rule (E.validate without opening the videos: the
     orchestrator writes edit.edl.json before it validates)."""
@@ -132,14 +135,43 @@ def features_from_run(run_dir: str | Path) -> dict | None:
 
 
 def run(run_dir: str | Path) -> dict:
-    """Writes a run's edit features to echo.json (edit_features null if it is not a finished edit).
+    """Writes a run's edit features to echo.json (edit_features null if it is not a finished edit), for debugging.
 
-    Not called yet: nothing in the orchestrator runs ECHO. Storing the features when a run finishes, in
-    clips.edit_features, comes with BE-04's clips table, and will call features_from_run."""
+    The orchestrator does not call it: the features are stored per clip by clips.finish (glow/clips.py) when a run
+    finishes, and backfill() fills the clips that finished before that."""
     run_dir = Path(run_dir)
     res = {"agent": "ECHO", "run_dir": show_path(run_dir), "edit_features": features_from_run(run_dir)}
     (run_dir / "echo.json").write_text(json.dumps(res, indent=2, ensure_ascii=False) + "\n")
     return res
+
+
+def backfill() -> dict[str, int]:
+    """Fill clips.edit_features from the run folders of finished, ok clips that have none (clips that finished before
+    clips.finish stored them). Idempotent: a filled clip is not read again. Counts:
+    - filled;
+    - skipped: the run folder is not a finished edit (features_from_run gives None), so the clip stays NULL;
+    - unreadable: the run folder is gone, or a file in it cannot be read (the reason goes to stderr)."""
+    counts = {"filled": 0, "skipped": 0, "unreadable": 0}
+    conn = db.connect()
+    rows = conn.execute("SELECT id, run_dir FROM clips WHERE status = 'finished' AND ok = 1 AND edit_features IS NULL"
+                        " ORDER BY created_at, id").fetchall()
+    for row in rows:
+        run_dir = Path(row["run_dir"]) if Path(row["run_dir"]).is_absolute() else ROOT / row["run_dir"]
+        try:
+            if not run_dir.is_dir():
+                raise FileNotFoundError(f"no run folder {show_path(run_dir)}")
+            features = features_from_run(run_dir)
+        except Exception as e:      # one broken folder must not stop the others
+            print(f"clip {row['id']}: {type(e).__name__}: {e}", file=sys.stderr)
+            counts["unreadable"] += 1
+            continue
+        if features is None:
+            counts["skipped"] += 1
+            continue
+        conn.execute("UPDATE clips SET edit_features = ? WHERE id = ? AND edit_features IS NULL",
+                     (json.dumps(features, ensure_ascii=False), row["id"]))
+        counts["filled"] += 1
+    return counts
 
 
 # ------------------------------------------------------------------ 2. rows
@@ -247,6 +279,7 @@ def main(argv: list[str] | None = None) -> None:
     sub = ap.add_subparsers(dest="cmd", required=True)
     f = sub.add_parser("features", help="the edit features of a finished run")
     f.add_argument("run_dir", type=Path)
+    sub.add_parser("backfill", help="store the edit features of finished, ok clips that have none")
     i = sub.add_parser("insights", help="median views and shares per kind of edit (the staff endpoint's JSON)")
     i.add_argument("--source", choices=SOURCES, default="simulated")
     i.add_argument("--festival", choices=FESTIVALS)
@@ -254,6 +287,11 @@ def main(argv: list[str] | None = None) -> None:
     i.add_argument("--csv", type=Path, default=MOCK_CSV, help="the simulated dataset")
     a = ap.parse_args(argv)
 
+    if a.cmd == "backfill":
+        db.migrate()   # the tables exist even if the API never ran (as python -m glow.users does)
+        n = backfill()
+        print(f"backfill: {n['filled']} filled, {n['skipped']} skipped (not a finished edit), {n['unreadable']} unreadable")
+        return
     if a.cmd == "features":
         out = features_from_run(a.run_dir)
         if out is None:
