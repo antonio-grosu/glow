@@ -558,6 +558,22 @@ a.btn-o { display: inline-flex; align-items: center; justify-content: center; co
 @media (prefers-reduced-motion: reduce) { .celebration-star, .celebration-panel { animation: none; } }
 @media (max-width: 720px) { .quests-panel { position: relative; left: auto; top: auto; width: auto; margin: 12px; } }
 
+/* FE-06: TikTok connect */
+.tiktok-wrap { position: relative; }
+.tiktok-chip { height: 32px; padding: 0 10px; border: 1px solid var(--line2); border-radius: 3px; font: 600 12px/1 var(--ui); color: var(--ink); white-space: nowrap; }
+.tiktok-chip.on { border-color: var(--acc); }
+.tiktok-chip.warn { border-color: #ffd36b; color: #ffd36b; }
+.tiktok-chip em { margin-left: 6px; font: 500 9px/1 var(--mono); letter-spacing: 0.1em; font-style: normal; color: #ffd36b; }
+.tiktok-menu { position: absolute; right: 0; top: 40px; z-index: 50; width: 280px; padding: 14px; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; border: 1px solid var(--line2); border-radius: 4px; background: var(--hud); backdrop-filter: blur(16px); font-size: 13px; color: var(--mute); }
+.tiktok-menu p { margin: 0; line-height: 1.45; }
+.tiktok-menu b { color: var(--ink); }
+.post-verification { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.post-verification small { font-size: 11px; color: var(--mute); }
+.post-tag.ok { color: var(--acc); border-color: var(--acc); }
+.toast { position: fixed; left: 50%; top: 76px; transform: translateX(-50%); z-index: 70; display: flex; align-items: center; gap: 12px; padding: 10px 14px; border: 1px solid var(--line2); border-radius: 4px; background: var(--hud); backdrop-filter: blur(16px); font-size: 13.5px; animation: rise 0.4s var(--ease) both; }
+.toast.ok { border-color: var(--acc); } .toast.error { border-color: #ff7a7a; }
+@media (max-width: 720px) { .tiktok-chip { padding: 0 6px; font-size: 11px; } }
+
 /* FE-15: staff redeem perk codes (one hand, at the gate) */
 .redeem-panel { left: 22px; right: 22px; max-width: 560px; margin: 0 auto; gap: 18px; }
 .redeem-form { display: flex; flex-direction: column; gap: 10px; }

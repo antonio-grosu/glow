@@ -2,13 +2,17 @@
  * Accounts (BE-02): sign up, sign in, the session restored on load, sign out, and where each role may go. When the
  * backend cannot be reached, sign-in is a local demo labelled "mod demo · simulat" and no real account is involved.
  */
+import type { TikTokConnection } from './tiktok';
 import type { Badge } from './perks';
 import { ApiError, apiFetch, getJson, RETURN_ROUTE_KEY } from './api';
 import { USER } from './data';
 import { isPublic, parse, type Route } from './router';
 import { setState } from './store';
+import { mustAcceptTerms } from './terms';
 
-export interface User { id: string; role: 'fan' | 'staff'; display_name: string | null; email_masked: string; badges?: Badge[] }
+/** `terms` (BE-20): the current version and the newest one this user accepted. The demo user has none. */
+export interface UserTerms { current_version: string; accepted_version: string | null }
+export interface User { id: string; role: 'fan' | 'staff'; display_name: string | null; email_masked: string; badges?: Badge[]; terms?: UserTerms; tiktok?: TikTokConnection }
 
 export const MIN_PASSWORD_CHARS = 8;
 export const MAX_PASSWORD_CHARS = 128;
@@ -29,14 +33,16 @@ export async function signIn(email: string, password: string): Promise<User> {
   return (await (await apiFetch('/api/auth/login', postJson({ email, password }))).json()).user;
 }
 
-export async function signUp(email: string, password: string, displayName: string): Promise<User> {
-  return (await (await apiFetch('/api/auth/signup', postJson({ email, password, display_name: displayName.trim() || null }))).json()).user;
+/** A new fan account that accepts `termsVersion`, the current terms (409 not_current_version if they changed). */
+export async function signUp(email: string, password: string, displayName: string, termsVersion: string): Promise<User> {
+  const body = { email, password, display_name: displayName.trim() || null, terms_version: termsVersion };
+  return (await (await apiFetch('/api/auth/signup', postJson(body))).json()).user;
 }
 
 export async function restoreSession(): Promise<void> {
   try {
-    const { user, badges } = await getJson<{ user: User; badges?: Badge[] }>('/api/me');
-    setState({ user: badges ? { ...user, badges } : user, authChecked: true, demo: false });
+    const { user, badges, tiktok } = await getJson<{ user: User; badges?: Badge[]; tiktok?: TikTokConnection }>('/api/me');
+    setState({ user: { ...user, ...(badges && { badges }), ...(tiktok && { tiktok }) }, authChecked: true, demo: false });
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) return setState({ user: null, authChecked: true, demo: false });
     setState({ user: sessionStorage.getItem(DEMO_KEY) === '1' ? DEMO_USER : null, authChecked: true, demo: true });
@@ -83,10 +89,13 @@ export function canOpen(role: User['role'], route: Route): boolean {
 }
 
 /** The screen App shows: 'boot' until the session is known; for a signed-out visitor the route if it is public, else
- * sign-in; for a signed-in user the route if their role may open it, else 'boot' while redirectFor moves them on. */
+ * sign-in; for a fan who has not accepted the current terms, the terms before anything else (US-17), except a reset
+ * link: it signs this browser in to the link's account, whose own terms block then applies; for a signed-in user the
+ * route if their role may open it, else 'boot' while redirectFor moves them on. */
 export function screenFor(user: User | null, authChecked: boolean, route: Route): Route['name'] | 'boot' {
   if (!authChecked) return 'boot';
   if (!user) return isPublic(route) ? route.name : 'login';
+  if (mustAcceptTerms(user) && route.name !== 'reset') return 'terms';
   return canOpen(user.role, route) ? route.name : 'boot';
 }
 

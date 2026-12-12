@@ -80,8 +80,8 @@ const STYLE_GLSL: Record<Style, string> = {
     emis = base * 0.35;
   `,
   zilelemarii: `
-    float c = snoise(p*1.9 + vec3(uTime*0.03, 0.0, 0.0));
-    base = mix(vec3(0.98,0.45,0.75), vec3(1.0,0.86,0.94), smoothstep(-0.2, 0.7, c));
+    float cloud = snoise(p*1.9 + vec3(uTime*0.03, 0.0, 0.0));
+    base = mix(vec3(0.98,0.45,0.75), vec3(1.0,0.86,0.94), smoothstep(-0.2, 0.7, cloud));
   `,
   retrograde: `
     base = mix(vec3(0.32,0.06,0.62), vec3(1.0,0.25,0.82), smoothstep(-1.0, 0.9, p.y));

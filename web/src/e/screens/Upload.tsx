@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useUniverse, Hud } from '../App';
 import { GALLERY, type FestivalId } from '../../shared/data';
 import { isBackendReady, readClip, startRun, type ClipUpload, type RunStart } from '../../shared/backend';
-import { errorCopy, codeCopy } from '../../shared/errors';
+import { errorCopy } from '../../shared/errors';
 import { acceptsUploads, checkClipFile, checkRecordedAt, CLIP_ACCEPT, fallbackFestivals, fanTime, fetchFestivals, fileTime, noReferenceFor, readyEventAt, type FestivalOption } from '../../shared/festivals';
 import { mediaUrl, posterUrl } from '../../shared/media';
 import { go } from '../../shared/router';
@@ -81,7 +81,7 @@ export function Upload() {
   };
 
   const launch = async () => {
-    if (!picked || noReference || 'error' in time || sending) return;
+    if (!picked || 'error' in time || sending) return;   // a missing reference is the server's call (it may accept a DEMO upload)
     abort.current = new AbortController();
     const signal = abort.current.signal;
     setPhase({ kind: 'sending', sent: 0, total: picked.file?.size ?? 0 });
@@ -153,7 +153,7 @@ export function Upload() {
                 <dt><label htmlFor="up-festival">Festival</label></dt>
                 <dd>
                   <select id="up-festival" className="up-select" value={festival} disabled={sending} onChange={(e) => { setPhase({ kind: 'idle' }); setState({ festival: e.target.value as FestivalId }); }}>
-                    {festivals.map((f) => <option key={f.id} value={f.id} disabled={!acceptsUploads(f)}>{f.family === 'NIBIRU' ? `NIBIRU · ${f.name}` : f.name}{acceptsUploads(f) ? '' : ' · în curând'}</option>)}
+                    {festivals.map((f) => <option key={f.id} value={f.id}>{f.family === 'NIBIRU' ? `NIBIRU · ${f.name}` : f.name}{acceptsUploads(f) ? '' : ' · fără înregistrare oficială'}</option>)}
                   </select>
                 </dd>
               </div>
@@ -177,13 +177,13 @@ export function Upload() {
           <div className="launch">
             <button className="lnk" disabled={sending} onClick={() => { reset(); setPicked(null); }}>Alt clip</button>
             <div className="up-go">
-              <button className="btn launch-btn" onClick={launch} disabled={noReference || 'error' in time || sending}>
+              <button className="btn launch-btn" onClick={launch} disabled={'error' in time || sending}>
                 {phase.kind === 'sending' ? `Se încarcă · ${Math.round(fraction * 100)}%` : phase.kind === 'sent' ? 'Intră în nucleu…' : phase.kind === 'failed' ? 'Încearcă din nou' : 'GLOW it'}
               </button>
               {phase.kind === 'sending' && (
                 <span className="up-progress" role="progressbar" aria-label="Încărcarea clipului" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(fraction * 100)}><i style={{ width: `${fraction * 100}%` }} /></span>
               )}
-              {noReference && <p className="up-problem" role="alert">{codeCopy('no_reference')}</p>}
+              {noReference && phase.kind !== 'failed' && <p className="up-problem">Nu avem încă înregistrarea oficială pentru acest moment · GLOW încearcă oricum</p>}
               {phase.kind === 'failed' && <p className="up-problem" role="alert">{phase.message}</p>}
             </div>
             <span className="kicker">~25 s · 4 sonde</span>
