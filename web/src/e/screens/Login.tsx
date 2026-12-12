@@ -3,7 +3,7 @@ import { useUniverse, Hud } from '../App';
 import { setState, useStore } from '../../shared/store';
 import { AGENTS, FESTIVAL, type FestivalId } from '../../shared/data';
 import { ApiError } from '../../shared/api';
-import { enterDemo, looksLikeEmail, MAX_DISPLAY_NAME_CHARS, minutesToWait, passwordRules, signIn, signUp, type User } from '../../shared/auth';
+import { currentTerms, enterDemo, looksLikeEmail, MAX_DISPLAY_NAME_CHARS, minutesToWait, passwordRules, signIn, signUp, type Terms, type User } from '../../shared/auth';
 import { errorCopy } from '../../shared/errors';
 import { ForgotPassword } from './ForgotPassword';
 import { takeEmailForSignIn } from '../../shared/passwordReset';
@@ -82,6 +82,9 @@ function AccountForm({ leaving, onSignedIn }: { leaving: boolean; onSignedIn: (u
   const [email, setEmail] = useState(takeEmailForSignIn);
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
+  const [terms, setTerms] = useState<Terms | null>(null);
+  const [termsFailed, setTermsFailed] = useState(false);
+  const [accepted, setAccepted] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [busy, setBusy] = useState(false);
@@ -93,7 +96,13 @@ function AccountForm({ leaving, onSignedIn }: { leaving: boolean; onSignedIn: (u
   const signup = mode === 'signup';
   const waitS = lock?.mode === mode && (signup || lock.email === email.trim().toLowerCase()) ? lockLeftS : 0;
   const rules = passwordRules(password);
-  const ready = looksLikeEmail(email) && password.length > 0 && (!signup || rules.every((r) => r.ok));
+  const ready = looksLikeEmail(email) && password.length > 0 && (!signup || (rules.every((r) => r.ok) && !!terms && accepted));
+  // sign-up accepts the current terms in the same call (BE-20): load them when the fan opens "Creează cont"
+  useEffect(() => {
+    if (!signup || terms) return;
+    setTermsFailed(false);
+    currentTerms().then(setTerms, () => setTermsFailed(true));
+  }, [signup, terms]);
 
   const edit = (apply: () => void) => { setProblem(null); apply(); };
   const switchTo = (next: Mode) => { setMode(next); setProblem(null); setShowPassword(false); };
@@ -104,9 +113,10 @@ function AccountForm({ leaving, onSignedIn }: { leaving: boolean; onSignedIn: (u
     setBusy(true);
     setProblem(null);
     try {
-      onSignedIn(signup ? await signUp(email, password, name) : await signIn(email, password));
+      onSignedIn(signup ? await signUp(email, password, name, terms!.version) : await signIn(email, password));
     } catch (error) {
       setBusy(false);
+      if (error instanceof ApiError && error.code === 'not_current_version') { setTerms(null); setAccepted(false); }
       if (error instanceof ApiError && error.code === 'too_many_attempts') {
         setLock({ mode, email: email.trim().toLowerCase(), until: Date.now() + Number(error.extra.retry_after_s ?? 60) * 1000 });
         return;
@@ -143,6 +153,11 @@ function AccountForm({ leaving, onSignedIn }: { leaving: boolean; onSignedIn: (u
           <div className="field plain">
             <input id="login-name" name="nickname" autoComplete="nickname" maxLength={MAX_DISPLAY_NAME_CHARS} value={name} onChange={(e) => edit(() => setName(e.target.value))} />
           </div>
+          <label className="tg login-terms">
+            <input type="checkbox" checked={accepted} disabled={!terms} onChange={(e) => edit(() => setAccepted(e.target.checked))} />
+            <span />
+            {terms ? <>Accept {terms.title}: {terms.summary}.</> : termsFailed ? 'Termenii nu s-au încărcat · reîncarcă pagina' : 'Se încarcă termenii…'}
+          </label>
         </>
       )}
       {waitS > 0 && <p className="login-error" role="alert">Prea multe încercări · încearcă peste {minutesToWait(waitS)} min</p>}

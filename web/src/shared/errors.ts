@@ -16,6 +16,7 @@ const COPY: Record<string, string> = {
   weak_password: 'Parola nu e destul de sigură.',
   reset_link_expired: 'Linkul a expirat · cere altul',
   email_taken: 'Există deja un cont cu acest email.',
+  not_current_version: 'Termenii s-au schimbat între timp · citește-i și acceptă-i din nou.',
   bad_credentials: 'Email sau parolă greșită.',
   too_many_attempts: 'Prea multe încercări.',
   no_reference: 'Nu avem încă înregistrarea oficială pentru acest moment · încearcă mai târziu',
