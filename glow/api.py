@@ -6,7 +6,8 @@
     GET  /api/runs/<id>/files/<name>  final.mp4, sync.json, sent.json, hook.json, edit.edl.json, glow.json
 
 Runs are processed one at a time, in the order they arrive, and are kept in memory: a restarted server forgets them
-(their files stay in runs/web/).
+(their files stay in runs/web/). At startup the database is brought up to date (glow/db.py). Errors answer
+{"detail": ..., "code": ...} (glow/errors.py).
 Run: docker compose up   ->   http://127.0.0.1:8000/health
 """
 import asyncio
@@ -14,15 +15,17 @@ import json
 import logging
 import shutil
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, StreamingResponse
 
-from glow import doctor, orchestrator
+from glow import db, doctor, errors, orchestrator
+from glow.errors import ApiError
 from glow.media import FFmpegError, probe
 
 RUNS_DIR = orchestrator.ROOT / "runs" / "web"
@@ -34,7 +37,18 @@ EVENT_POLL_S = 0.2
 HEARTBEAT_S = 2.0
 
 logger = logging.getLogger("glow.api")
-app = FastAPI(title="GLOW")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """At startup: apply the database migrations that are missing."""
+    applied = db.migrate()
+    logger.info("database %s: %s", db.path(), f"applied {', '.join(applied)}" if applied else "up to date")
+    yield
+
+
+app = FastAPI(title="GLOW", lifespan=lifespan)
+errors.install(app)
 worker = ThreadPoolExecutor(max_workers=1)
 
 
@@ -60,7 +74,7 @@ async def create_run(request: Request, name: str) -> dict:
     """Store the uploaded clip and queue it for the agents."""
     clip_name = Path(name).name
     if Path(clip_name).suffix.lower() not in VIDEO_SUFFIXES or clip_name.startswith("."):
-        raise HTTPException(400, f"GLOW takes {', '.join(sorted(VIDEO_SUFFIXES))} videos, not '{name}'")
+        raise ApiError(400, "bad_type", f"GLOW takes {', '.join(sorted(VIDEO_SUFFIXES))} videos, not '{name}'")
     run_id = f"{Path(clip_name).stem}_{datetime.now():%Y%m%d-%H%M%S}_{uuid4().hex[:6]}"
     run_dir = RUNS_DIR / run_id
     clip = run_dir / "upload" / clip_name
@@ -83,19 +97,20 @@ async def save_upload(request: Request, path: Path) -> None:
         async for chunk in request.stream():
             size += len(chunk)
             if size > MAX_UPLOAD_BYTES:
-                raise HTTPException(413, f"the clip is larger than {MAX_UPLOAD_BYTES // 1024 ** 2} MB")
+                raise ApiError(413, "too_large", f"the clip is larger than {MAX_UPLOAD_BYTES // 1024 ** 2} MB")
             out.write(chunk)
     if size == 0:
-        raise HTTPException(400, "the upload is empty")
+        raise ApiError(400, "empty_upload", "the upload is empty")
 
 
 def check_video(path: Path) -> None:
     try:
         info = probe(str(path))
     except FFmpegError as e:
-        raise HTTPException(400, "the file is not a video GLOW can read") from e
+        raise ApiError(400, "unreadable_video", "the file is not a video GLOW can read") from e
     if info["video"] is None or info["audio"] is None:
-        raise HTTPException(400, "the clip needs both picture and sound: SYNC finds the moment from the sound")
+        raise ApiError(400, "needs_audio_and_video",
+                       "the clip needs both picture and sound: SYNC finds the moment from the sound")
 
 
 def process(run: Run) -> None:
@@ -113,7 +128,7 @@ def process(run: Run) -> None:
 
 def find_run(run_id: str) -> Run:
     if run_id not in runs:
-        raise HTTPException(404, f"no run '{run_id}' (runs are forgotten when the server restarts)")
+        raise ApiError(404, "not_found", f"no run '{run_id}' (runs are forgotten when the server restarts)")
     return runs[run_id]
 
 
@@ -146,5 +161,5 @@ def run_file(run_id: str, file_name: str) -> FileResponse:
     run = find_run(run_id)
     path = run.dir / file_name
     if file_name not in RESULT_FILES or not path.exists():
-        raise HTTPException(404, f"run '{run_id}' has no file '{file_name}' (yet)")
+        raise ApiError(404, "not_found", f"run '{run_id}' has no file '{file_name}' (yet)")
     return FileResponse(path)
