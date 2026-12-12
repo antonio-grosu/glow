@@ -23,6 +23,7 @@ import json
 import math
 import statistics
 import sys
+from fractions import Fraction
 from pathlib import Path
 
 from glow import edl as E
@@ -165,10 +166,16 @@ def _median(values: list[int]) -> int:
     return math.floor(statistics.median(values) + 0.5)
 
 
+def _ratio(a: int, b: int) -> float:
+    """a / b to 2 decimals, half up (as the web app's Math.round(x * 100) / 100): 45000 / 40000 -> 1.13. Exact
+    fractions, so a ratio that is exactly on a half never depends on float error."""
+    return math.floor(Fraction(a * 100, b) + Fraction(1, 2)) / 100
+
+
 def insights(rows: list[dict], source: str, festival: str | None = None, min_n: int = MIN_N) -> dict:
     """Median views and shares per kind of edit (the contract of GET /api/staff/insights/edits).
 
-    vs_overall = the group's median views / the median views of all clips, both as shown, to 2 decimals.
+    vs_overall = the group's median views / the median views of all clips, both as shown, to 2 decimals (half up).
     headline = the group with the largest vs_overall among those with n >= min_n (the first one on a tie), or None.
     Groups without clips are left out; no clips at all gives overall None, no dimensions and no headline.
     Every row's `simulated` flag must match the source (ValueError otherwise): simulated stats never count as real."""
@@ -197,7 +204,7 @@ def insights(rows: list[dict], source: str, festival: str | None = None, min_n: 
             views = _median([r["views"] for r in members])
             groups.append({"value": value, "label": group_label, "n": len(members), "median_views": views,
                            "median_shares": _median([r["shares"] for r in members]),
-                           "vs_overall": round(views / all_views, 2) if all_views else None,
+                           "vs_overall": _ratio(views, all_views) if all_views else None,
                            "low_sample": len(members) < min_n})
         out["dimensions"].append({"key": key, "label": label, "groups": groups})
 

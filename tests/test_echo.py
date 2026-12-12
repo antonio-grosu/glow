@@ -227,6 +227,12 @@ def test_dimensions_keys_and_labels_match_the_staff_panel(fixed_rows):
     assert list(out) == ["source", "simulated", "festival", "n_clips", "min_n", "overall", "dimensions", "headline"]
 
 
+@pytest.mark.parametrize("a, b, ratio", [(45000, 40000, 1.13), (40128, 30140, 1.33), (300, 350, 0.86), (1, 8, 0.13),
+                                         (1005, 1000, 1.01), (1004, 1000, 1.0)])
+def test_vs_overall_rounds_half_up(a, b, ratio):
+    assert echo._ratio(a, b) == ratio
+
+
 def test_festival_filter(fixed_rows):
     out = echo.insights(fixed_rows, "simulated", festival="galaxia")
     assert out["festival"] == "galaxia" and out["n_clips"] == 4
