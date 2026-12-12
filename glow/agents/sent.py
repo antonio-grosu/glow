@@ -156,6 +156,25 @@ def classify_rules(bins: list[dict], sound: dict) -> list[dict]:
 CLASSIFIERS = {"rules": classify_rules}
 
 
+def _yamnet(bins: list[dict], sound: dict) -> list[dict]:
+    """YAMNet on the near sound; imported here so SENT runs without ai-edge-litert or models/yamnet/."""
+    from glow.agents.sent_yamnet import classify_yamnet
+
+    return classify_yamnet(bins, sound)
+
+
+def _hybrid(bins: list[dict], sound: dict) -> list[dict]:
+    """Rules for screams and singing, YAMNet for talking and cheering (each where it scored better with --eval)."""
+    from glow.agents.sent_yamnet import classify_yamnet
+
+    return [{**rules, "speech": yamnet["speech"], "cheering": yamnet["cheering"]}
+            for rules, yamnet in zip(classify_rules(bins, sound), classify_yamnet(bins, sound), strict=True)]
+
+
+CLASSIFIERS["yamnet"] = _yamnet
+CLASSIFIERS["hybrid"] = _hybrid
+
+
 # ------------------------------------------------------------------ 4. events, peaks, plans
 def events_from(scores: list[dict], frames: dict, duration: float) -> list[dict]:
     """Merge consecutive 0.5 s bins with the same label into events; sharpen their edges to 10 ms using the level of
