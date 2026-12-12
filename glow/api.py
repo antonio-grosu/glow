@@ -27,7 +27,8 @@ from uuid import uuid4
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import FileResponse, StreamingResponse
 
-from glow import auth_api, clips, clips_api, db, doctor, errors, groups_api, orchestrator, password_reset_api, terms, terms_api
+from glow import (auth_api, clips, clips_api, db, doctor, errors, groups_api, orchestrator, password_reset_api,
+                  posts_api, terms, terms_api)
 from glow.errors import ApiError
 from glow.media import FFmpegError, probe, write_frame
 
@@ -74,6 +75,7 @@ app.include_router(terms_api.router)  # terms: /api/terms, /api/terms/accept (gl
 app.include_router(password_reset_api.router)  # /api/auth/password-reset[/confirm] (glow/password_reset_api.py)
 app.include_router(clips_api.router)  # my clips: /api/clips[/{id}[/download|/original|/poster.jpg]] (glow/clips_api.py)
 app.include_router(groups_api.router)  # crews: /api/groups/* (glow/groups_api.py)
+app.include_router(posts_api.router)   # TikTok posts: /api/clips/{id}/posts[/{post_id}] (glow/posts_api.py)
 worker = ThreadPoolExecutor(max_workers=1)
 
 
