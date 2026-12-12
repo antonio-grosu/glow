@@ -539,3 +539,21 @@ a.btn-o { display: inline-flex; align-items: center; justify-content: center; co
 .queue-decide textarea { padding: 8px 10px; border: 1px solid var(--line2); border-radius: 3px; background: rgba(0, 0, 0, 0.45); color: var(--ink); font: 500 13px/1.4 var(--ui); resize: vertical; }
 .queue-decide textarea:focus-visible { outline: none; border-color: var(--acc); box-shadow: 0 0 0 3px var(--acc-soft); }
 @media (max-width: 900px) { .queue-split { grid-template-columns: 1fr; } }
+
+/* FE-19: glow level, tonight's quests, the unlock celebration */
+.glow-level { margin: 14px 0 0; font-size: 13.5px; color: var(--mute); }
+.glow-level b { color: var(--acc); }
+.quests-panel { left: 28px; top: 210px; width: min(36vw, 460px); display: flex; flex-direction: column; gap: 14px; animation: rise 0.8s 0.2s var(--ease) both; }
+.quests { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.quests li { display: flex; flex-direction: column; gap: 3px; }
+.quests span { font-size: 11.5px; color: var(--mute); }
+.celebration { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgba(3, 5, 12, 0.72); backdrop-filter: blur(4px); }
+.celebration-panel { position: relative; width: min(92vw, 480px); padding: 26px; display: flex; flex-direction: column; gap: 16px; animation: rise 0.6s var(--ease) both; }
+.celebration-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.celebration-list li { display: grid; grid-template-columns: 22px 1fr auto auto; align-items: center; gap: 10px; font-size: 14px; }
+.celebration-list .btn-o { height: 32px; font-size: 12px; }
+.celebration-star { width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 0 10px 3px var(--acc), 0 0 28px 8px var(--acc-soft); animation: lightUp 1.2s var(--ease) both; }
+.celebration-star.demo { background: transparent; border: 1.5px dashed #ffd36b; box-shadow: 0 0 12px 2px rgba(255, 211, 107, 0.35); }
+@keyframes lightUp { from { opacity: 0.15; transform: scale(0.4); box-shadow: none; } to { opacity: 1; transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .celebration-star, .celebration-panel { animation: none; } }
+@media (max-width: 720px) { .quests-panel { position: relative; left: auto; top: auto; width: auto; margin: 12px; } }

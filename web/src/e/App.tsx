@@ -12,6 +12,7 @@ import { Studio } from './screens/Studio';
 import { Crew } from './screens/Crew';
 import { Join } from './screens/Join';
 import { Perks } from './screens/Perks';
+import { CelebrationHost } from './Celebration';
 import { Insights } from './screens/staff/Insights';
 import { Events } from './screens/staff/Events';
 import { Queue } from './screens/staff/Queue';
@@ -21,6 +22,7 @@ export const useUniverse = () => useContext(Ctx);
 const CoreCtx = createContext<CoreWorld | null>(null);
 /** GLOW's core: the living planet where clips are edited (from concept A). */
 export const useCore = () => useContext(CoreCtx);
+const CELEBRATE_ON = new Set(['clips', 'upload', 'crew', 'perks']);
 export const skinOf = (f: FestivalId) => (f === 'beachplease' ? 'bp' : 'nibiru');
 
 export function App() {
@@ -84,6 +86,7 @@ export function App() {
           {screen === 'staff' && route.param === 'events' && <Events />}
           {screen === 'staff' && route.param === 'clips' && <Queue />}
         </main>
+        <CelebrationHost active={user?.role === 'fan' && CELEBRATE_ON.has(screen)} />
       </CoreCtx.Provider></Ctx.Provider>
     </div>
   );

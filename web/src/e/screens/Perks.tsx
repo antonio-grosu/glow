@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Hud } from '../App';
-import { FESTIVAL } from '../../shared/data';
+import { FESTIVAL, type FestivalId } from '../../shared/data';
 import { errorCopy } from '../../shared/errors';
 import {
   badgesOf, fetchMyPerks, forFestival, howToUnlock, needsTikTok, progressRatio, progressText, starsOf, stateOf,
@@ -9,6 +9,8 @@ import {
 import { go } from '../../shared/router';
 import { getState, setState, useStore } from '../../shared/store';
 import { shortTime } from '../../shared/stats';
+import { highestLevelShown, levelOf, questsOf, rememberLevel, type LevelView } from '../../shared/glow';
+import { useShareCard } from '../Celebration';
 
 type Load = { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; perks: MyPerks };
 type View = 'sky' | 'list';
@@ -39,6 +41,9 @@ export function Perks({ perkId }: { perkId?: string }) {
   const unlocked = mine?.unlocked.find((p) => p.perk_id === perkId) ?? null;
   const locked = mine?.locked.find((p) => p.perk_id === perkId) ?? null;
   const open = (id: string) => go(`/perks/${id}`);
+  const level = load.kind === 'ready' ? levelOf(load.perks, highestLevelShown()) : null;
+  const levelIndex = level?.index ?? null;
+  useEffect(() => { if (levelIndex !== null) rememberLevel(levelIndex); }, [levelIndex]);
 
   return (
     <div className="perks">
@@ -46,7 +51,9 @@ export function Perks({ perkId }: { perkId?: string }) {
         <span className="kicker">Perks · {FESTIVAL[festival].name}</span>
         <h1 className="title-l">Cerul tău de festival</h1>
         <p>Fiecare stea e un perk. Postezi clipuri GLOW, stelele se aprind.</p>
+        {level && <LevelLine level={level} />}
       </div>
+      {mine && stars.length > 0 && <Quests perks={load.kind === 'ready' ? load.perks : mine} festival={festival} />}
       <Hud title="Constelația ta" code={mine ? `${mine.unlocked.length} / ${stars.length}` : '…'} className="perks-panel">
         <div className="filters" role="group" aria-label="Afișare">
           {([['sky', 'Constelație'], ['list', 'Listă']] as [View, string][]).map(([k, l]) => (
@@ -66,7 +73,7 @@ export function Perks({ perkId }: { perkId?: string }) {
         )}
         {stars.length > 0 && (view === 'sky' ? <Sky stars={stars} selected={perkId} onOpen={open} /> : <PerkList perks={mine!} selected={perkId} onOpen={open} />)}
       </Hud>
-      {unlocked && <UnlockedDetail key={unlocked.perk_id} perk={unlocked} />}
+      {unlocked && <UnlockedDetail key={unlocked.perk_id} perk={unlocked} level={level?.level.name ?? ''} />}
       {locked && <LockedDetail key={locked.perk_id} perk={locked} />}
     </div>
   );
@@ -114,8 +121,9 @@ const EFFECT_LINE: Record<NonNullable<UnlockedPerk['effect']>, string> = {
   staff_pick_credit: 'Activ: clipul ales poartă eticheta „Ales de festival”.',
 };
 
-function UnlockedDetail({ perk }: { perk: UnlockedPerk }) {
+function UnlockedDetail({ perk, level }: { perk: UnlockedPerk; level: string }) {
   const [copied, setCopied] = useState<'idle' | 'copied' | 'manual'>('idle');
+  const { share, state: sharing } = useShareCard(level);
   const copy = () => { if (perk.code) navigator.clipboard.writeText(perk.code).then(() => setCopied('copied'), () => setCopied('manual')); };
   return (
     <Hud title={perk.title} code={STATE_WORD[stateOf(perk)].toUpperCase()} className="perk-detail">
@@ -132,6 +140,8 @@ function UnlockedDetail({ perk }: { perk: UnlockedPerk }) {
           {copied === 'manual' && <p role="status">Copiază codul de mai sus.</p>}
         </div>
       )}
+      <button className="btn-o" disabled={sharing === 'working'} onClick={() => void share(perk)}>{sharing === 'working' ? 'Se pregătește poza…' : 'Distribuie'}</button>
+      {sharing !== 'idle' && sharing !== 'working' && <p className="post-note" role="status">{sharing}</p>}
       {perk.from_clip_id && <button className="lnk" onClick={() => go(`/result/${perk.from_clip_id}`)}>Clipul care l-a deblocat</button>}
     </Hud>
   );
@@ -149,6 +159,28 @@ function LockedDetail({ perk }: { perk: LockedPerk }) {
         </div>
       )}
       {needsTikTok(perk.rule) && <p className="perk-tag demo">necesită TikTok conectat · până atunci se deblochează doar ca DEMO</p>}
+    </Hud>
+  );
+}
+
+function LevelLine({ level }: { level: LevelView }) {
+  return (
+    <p className="glow-level">
+      Nivelul tău: <b>{level.level.name}</b>
+      {level.next ? <span> · încă {level.toNext} {level.toNext === 1 ? 'perk' : 'perks'} până la {level.next.name}</span> : <span> · cel mai înalt nivel</span>}
+    </p>
+  );
+}
+
+function Quests({ perks, festival }: { perks: MyPerks; festival: FestivalId }) {
+  const { quests, surprise } = questsOf(perks, festival, { tiktokConnected: false });
+  if (!quests.length && !surprise) return null;
+  return (
+    <Hud title="Misiunile serii" code={`${quests.length}`} className="quests-panel">
+      <ol className="quests">
+        {quests.map((quest) => <li key={quest.key}><b>{quest.text}</b><span>Deblochează: {quest.unlocks.join(', ')}</span></li>)}
+      </ol>
+      {surprise && <p className="post-note">Și o surpriză: echipa festivalului alege clipurile pe care le repostează.</p>}
     </Hud>
   );
 }
