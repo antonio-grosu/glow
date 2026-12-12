@@ -67,6 +67,8 @@ You only install Docker.
    `pow.png` shows why POW cut where it did; `final.mp4` and `contact_sheet.jpg` are the result.
    `--backup` copies the clip to `demo/backup_render.mp4` if every check passed (watch it first).
 10. **Start the API:** `docker compose up`, then open http://127.0.0.1:8000/health. Stop it with Ctrl+C.
+    At startup it creates the database `runs/glow.sqlite3` and applies the migrations in `glow/migrations/` that are
+    missing. By hand: `docker compose run --rm glow python -m glow.db migrate`.
 
 ### Good to know
 
@@ -74,4 +76,6 @@ You only install Docker.
   The repo folder is shared with the container, so it reads your files and writes results next to them.
 - Linux: if `id -u` is not 1000, run `export UID; export GID=$(id -g)` first, so the files the container writes
   belong to you.
+- The database file is `runs/glow.sqlite3` (not in git). The `GLOW_DB` environment variable puts it elsewhere, e.g.
+  `docker compose run --rm -e GLOW_DB=runs/try.sqlite3 glow python -m glow.db migrate`; the tests use a temporary file.
 - Is the EDL right? `docker compose run --rm glow python -m glow.edl check <edl.json>` lists every problem in plain words.
