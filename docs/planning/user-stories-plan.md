@@ -9,9 +9,9 @@ How to read this file:
 
 1. [System map](#1-system-map): what the code is today
 2. [Gap analysis](#2-gap-analysis-per-story): what each story already has and what is missing
-3. [Enhanced user stories](#3-enhanced-user-stories) US-01 … US-26
+3. [Enhanced user stories](#3-enhanced-user-stories) US-01 … US-28
 4. [Backend tickets](#4-backend-tickets) BE-01 … BE-31, API contract first
-5. [Frontend tickets](#5-frontend-tickets) FE-01 … FE-24
+5. [Frontend tickets](#5-frontend-tickets) FE-01 … FE-27
 6. [Assignments and Planka placement](#6-assignments-and-planka-placement)
 7. [Assumptions, open questions and risks](#7-assumptions-open-questions-and-risks)
 
@@ -45,11 +45,12 @@ How they map to the stories below:
 | 12. *(added 2026-12-12)* GLOW's LLM planning step (CLAUDE.md §5, milestone 6), left out of the first plan | **US-21** GLOW plans the edit with an LLM, inside the rules |
 | 13. *(added 2026-12-13)* The remaining milestones 7, 9 and 10 (CLAUDE.md §9) | **US-22** CHOIR in the app · **US-23** DIRECTOR highlights · **US-24** ECHO applies edit settings · **US-25** Backups and timings for the demo |
 | 14. *(added 2026-12-13)* CI/CD: no workflows existed, deploys were manual | **US-26** Every change tested before it merges, one-click deploy with a smoke test |
+| 15. *(team request, 2026-12-13)* The UI should look professional, not generated | **US-27** Design system and the fan's demo path · **US-28** The staff screens on the same design system |
 
 Stories were split wherever a team story was over 8 points (INVEST). US-01 is the only story the team did not write. It is
 a technical enabler (accounts and roles) that five of the team's stories need, and it is marked as such.
 
-> **Timing.** The hackathon is today and tomorrow (12–13 Dec 2026, 24 h). The whole plan is 162 ticket points; the
+> **Timing.** The hackathon is today and tomorrow (12–13 Dec 2026, 24 h). The whole plan is 173 ticket points; the
 > **Must** stories are 66. Section 6 proposes the cut line. Every milestone of CLAUDE.md §9 now has cards: CHOIR (US-20,
 > US-22), the LLM planning step (US-21), DIRECTOR (US-23), ECHO's learning (US-24) and the demo hardening (US-25).
 
@@ -1374,6 +1375,90 @@ checked right after, so that nothing broken reaches `main` or the demo server.
 **Out of scope:** deploying every merge automatically (the team decides, Q22), preview servers per PR, rolling back with one click.
 
 **Dependencies:** none. External: an SSH deploy key for the server, added as a GitHub secret (Q22).
+
+---
+
+### US-27 · GLOW looks like a real product: a design system and the fan's demo path
+
+**Where it comes from:** the team (2026-12-13): the current UI "screams AI slop". An audit of `web/src` on 2026-12-13 found:
+- sci-fi HUD frames with corner brackets on 22 panels, with uppercase mono "kicker" labels above them (34 uppercase rules, 62 letter-spacing rules);
+- 98 distinct colours, of which only about 15 are tokens, and 91 separate `font-size` declarations in `e.css`, so there is no type scale;
+- 56 box shadows, 11 text glows, 20 gradients, 11 blurred-glass panels and 48 animations;
+- space metaphors in the copy ("Orbita ta", "Misiune încheiată", "univers") and a 3D universe behind every screen;
+- placeholder numbers that look invented ("214 telefoane", 1.2M views), and the "simulat" label written 219 times in different styles.
+
+The jury includes the festival's own web developer, so the app must look built, not generated.
+
+**Story:** As a **fan** (and as the jury watching the demo), I want GLOW to look like a calm, confident festival product,
+with clear type, few colours and the festival's brand where it counts, so that I trust it with my videos and the demo
+reads as a real product.
+
+**Priority:** Should (stage impression; do it after the Must work) · **Estimate:** 8 (8) · **Tickets:** FE-25, FE-26
+
+**Design direction (proposal, Q23)**
+
+- **Restraint:** one display font and one text font (the current mono only for numbers and times), a 6-step type scale, an 8-px spacing grid, and a small palette as tokens: background, surface, line, text, muted, one accent per festival skin, plus success, warning and error.
+- **The festival's brand where it counts:** the skin's accent (Beach, Please!'s green triangle, NIBIRU's planets) on the primary action and the brand mark, not on every border and glow.
+- **No decoration for its own sake:**
+  - plain panels instead of HUD frames with corner brackets;
+  - no text glows, no glass blur;
+  - shadows only where something floats (menus, dialogs);
+  - motion only where it means something (the GLOW it moment, progress, a perk unlocking).
+- **Plain copy:** say what things are ("Clipurile mele", "Clip nou", "Gata"), not space metaphors. Romanian, short, sentence case; no all-caps labels.
+- **One honest "simulat" badge:** one component, one style, used everywhere something is simulated (CLAUDE.md §4.5), instead of 219 hand-written labels.
+- **The 3D universe:** keep it for the moments it serves (sign-in, and the "GLOW it" dive into the core), and use a calm, flat surface on the other screens (Q23).
+
+**Acceptance criteria**
+
+1. **Given** the app, **then** every colour, font size, spacing and radius comes from the design tokens. A check in CI (or a test) finds no raw hex colours or pixel font sizes outside the token file.
+2. **Given** the screens of the stage demo (sign-in, Clipurile mele, Clip nou, the studio, the result), **then** they use the shared components (button, input, card, badge, tabs, empty state, the "simulat" badge) and no HUD frames.
+3. **Given** a simulated value anywhere, **then** it carries the one "simulat" badge, the same everywhere.
+4. **Given** the copy on those screens, **then** it is plain Romanian: no space metaphors, no all-caps labels, no invented-looking numbers (placeholder figures are clearly placeholder or removed).
+5. **Given** a phone (390 px) and a desktop (1440 px), **then** every demo screen fits without horizontal scrolling, and touch targets are at least 44 px.
+6. **Given** a keyboard or a screen reader, **then** every demo screen can be used, with visible focus and colour contrast at WCAG AA.
+7. **Given** reduced motion, **then** only the essential motion remains.
+
+**Edge cases and validation**
+
+- Both festival skins (Beach, Please! and NIBIRU) work with the same tokens.
+- Existing tests keep passing; behaviour does not change, only the look.
+
+**Non-functional**
+
+- Performance: fewer effects and no universe behind the plain screens make them lighter on phones; measure the first load before and after.
+- Review: before/after screenshots of every demo screen go to the team for a short design review before merging.
+
+**Out of scope:** new features, the staff screens (US-28), Licu's look (US-19), the 3D core's look in the studio, a new logo.
+
+**Dependencies:** none. Coordinate with the open frontend PRs (FE-01, FE-09, FE-10, FE-20): land the tokens and components first, then each screen in its own PR.
+
+---
+
+### US-28 · The staff screens on the same design system
+
+**Story:** As a **festival staff member**, I want the staff screens to be as clear and calm as the fan's, dense where I
+work (lists, numbers) and plain everywhere, so that I can review clips and read the dashboard fast.
+
+**Priority:** Should · **Estimate:** 3 (3) · **Tickets:** FE-27
+
+**Acceptance criteria**
+
+1. **Given** the staff screens (the review queue, "Ce funcționează", events and references, perk codes, CHOIR), **then** they use the design tokens and shared components from US-27, with no HUD frames or glows.
+2. **Given** lists and tables, **then** they are compact and aligned, with numbers in tabular figures and clear empty, loading and error states.
+3. **Given** the dashboard's charts, **then** they use the same palette and keep their values in text (CLAUDE.md §4.5, the "simulat" badge).
+4. **Given** a laptop (1280 px) and a phone (390 px), **then** the staff screens work at both.
+
+**Edge cases and validation**
+
+- Behaviour does not change; the existing staff tests keep passing.
+
+**Non-functional**
+
+- Accessibility: keyboard use, visible focus, contrast at WCAG AA.
+
+**Out of scope:** new staff features.
+
+**Dependencies:** US-27 (FE-25's tokens and components).
 
 ---
 
@@ -2783,6 +2868,50 @@ checked right after, so that nothing broken reaches `main` or the demo server.
   - [ ] Branch protection: also require the `web` check (with BE-30's)
 - **Done when:** a test PR with a TypeScript error is red and cannot be merged; fixed, it goes green.
 
+### FE-25 · Design system: tokens, type scale and the shared components
+
+- **Parent:** US-27 · **Assignee:** Steze Stez · **Estimate:** 3 · **API:** none
+- **Description:** the foundation every screen will use: tokens for colour, type, spacing, radius and motion, a small
+  set of components, and one "simulat" badge, documented on one page.
+- **Start from:** `web/src/e/e.css` (603 lines, today's tokens `--bg`, `--ink`, `--acc`…), `web/src/e/core/core.css`, `web/src/main.tsx` (font imports: Archivo, Space Grotesk, JetBrains Mono), `web/src/e/App.tsx` (`Hud`, `SkinSwitch`), `web/src/design/` (new: `tokens.css`, components), `web/package.json`
+- **Subtasks:**
+  - [ ] Audit with screenshots: every demo screen at 390 px and 1440 px, before any change (kept for the before/after review)
+  - [ ] `tokens.css`: palette (background, surface, line, text, muted, accent per skin, success, warning, error), a 6-step type scale, 8-px spacing, radii, motion durations; both festival skins
+  - [ ] Two fonts at most (one display, one text; mono only for numbers and times); drop the unused imports
+  - [ ] Components: Button (primary, secondary, quiet), Input, Card, Badge, Tabs, EmptyState, Dialog, and the one `SimulatedBadge`
+  - [ ] A check (a Vitest test, or a lint script in FE-24's CI) that fails on raw hex colours or pixel font sizes outside `tokens.css`
+  - [ ] A short `web/src/design/README.md` with the tokens and components, and when to use each
+- **Done when:** the tokens and components are merged with their docs, the check runs, and both skins render the component page correctly in Chrome (screenshots in the PR).
+
+### FE-26 · The fan's demo screens on the design system: sign-in, my clips, upload, studio, result
+
+- **Parent:** US-27 · **Assignee:** Steze Stez · **Estimate:** 5 · **API:** none
+- **Description:** rework the screens of the stage demo with the tokens and components: plain panels instead of HUD
+  frames, plain copy, one "simulat" badge, the universe only where it serves.
+- **Start from:** `web/src/e/screens/Login.tsx`, `Clips.tsx`, `Upload.tsx`, `Studio.tsx`, `Result.tsx`, `Perks.tsx`, `web/src/e/App.tsx` (`TopBar`, `Hud`), `web/src/e/universe.ts` (which screens show it), `web/src/shared/data.ts` (placeholder numbers and ambient lines), `web/src/e/e.css`
+- **Subtasks:**
+  - [ ] Replace `Hud` frames and kickers with Card and plain headings on these screens; remove text glows, glass blur and decorative gradients
+  - [ ] Copy pass in Romanian: no space metaphors ("Orbita ta", "Misiune încheiată"), no all-caps labels, sentence case; placeholder numbers removed or clearly marked
+  - [ ] The universe only behind sign-in and the "GLOW it" moment (Q23); a calm surface elsewhere
+  - [ ] Every simulated value through `SimulatedBadge`
+  - [ ] Layout at 390 px and 1440 px; 44-px touch targets; visible focus; contrast at WCAG AA; reduced motion
+  - [ ] Before/after screenshots of each screen for the team's design review
+- **Done when:** the five demo screens match the design system in real Chrome at 390 px and 1440 px, the team approved the before/after screenshots, and every existing test still passes.
+
+### FE-27 · The staff screens on the design system
+
+- **Parent:** US-28 · **Assignee:** Steze Stez · **Estimate:** 3 · **API:** none
+- **Description:** the staff screens with the same tokens and components: compact lists, tabular numbers, calm charts,
+  one "simulat" badge.
+- **Start from:** `web/src/e/screens/staff/` (`Queue.tsx`, `Insights.tsx`, `Events.tsx`, `EventForm.tsx`, `ReferenceUpload.tsx`, `Redeem.tsx`, and the CHOIR screen from FE-21), `web/src/design/` (from FE-25)
+- **Subtasks:**
+  - [ ] Replace HUD frames with Card and Table; tabular figures for numbers; compact rows
+  - [ ] Dashboard charts on the token palette, with values in text and the `SimulatedBadge`
+  - [ ] Empty, loading and error states with the shared EmptyState
+  - [ ] Layout at 1280 px and 390 px; keyboard use, focus, contrast
+  - [ ] Before/after screenshots for the team's review
+- **Done when:** every staff screen uses the design system in Chrome at 1280 px and 390 px, the team approved the screenshots, and the staff tests still pass.
+
 ---
 
 ## 6. Assignments and Planka placement
@@ -2853,16 +2982,19 @@ Each person owns one coherent area, so nobody alternates between unrelated ticke
 | FE-22 "ECHO recomandă" on the dashboard | 3 | | | | ✔ |
 | FE-23 Backup playback on stage | 2 | | | | ✔ |
 | FE-24 CI for the web app | 1 | | | | ✔ |
-| **Total** | **162** | **49** | **49** | **26** | **38** |
+| FE-25 Design system: tokens, type, components | 3 | | | | ✔ |
+| FE-26 Fan demo screens on the design system | 5 | | | | ✔ |
+| FE-27 Staff screens on the design system | 3 | | | | ✔ |
+| **Total** | **173** | **49** | **49** | **26** | **49** |
 
-Backend 98 points, frontend 64. Antonio and Razvan have 49 each: most milestone 7–10 and CI/CD backend cards went to Razvan to close the gap. Frontend cards are Steze's since 12 Dec, so Steze has 12 more than David.
+Backend 98 points, frontend 75. Antonio and Razvan have 49 each. Frontend cards are Steze's since 12 Dec, so Steze has 23 more than David; FE-26 (the fan's demo screens, David's area) can move to David if he is free.
 
 ### Priority and the cut line (24-hour hackathon)
 
 | Order | Stories | Points | Why |
 | --- | --- | --- | --- |
 | **1 · Must** | US-01, US-17, US-14, US-02, US-03, US-11, US-20, US-21, US-25, US-26 | 66 | The demo flow (CLAUDE.md §10: upload → live agents → before/after) on real accounts. Fans accept the terms, and a staff member uploads the event's reference first, because no fan upload works without one. Plus the ECHO panel the demo script requires. |
-| **2 · Should** | US-04, US-05 (simulated provider), US-13, US-15, US-18, US-08, US-09, US-10, US-12, US-22, US-24 | 64 | Measurable reach on stage (link + stats, GLOW vs posts without GLOW), speed at scale (cache), CREW (milestone 7), and the staff queue the festival can use right away |
+| **2 · Should** | US-04, US-05 (simulated provider), US-13, US-15, US-18, US-08, US-09, US-10, US-12, US-22, US-24, US-27, US-28 | 75 | Measurable reach on stage (link + stats, GLOW vs posts without GLOW), speed at scale (cache), CREW (milestone 7), and the staff queue the festival can use right away |
 | **3 · Could** | US-06, US-07, US-19, US-16, US-23 | 32 | Need TikTok's sandbox or review (US-06), and the festival's approval of real perks (US-07, US-16). US-19 (Licu) builds on US-07, but Licu alone is a good pitch moment: worth a slot if the Must work is done early. |
 
 - **Must work per person:** Antonio 16 (BE-03, BE-04, BE-05, BE-14, BE-17), Razvan 6 (BE-01, BE-02, BE-20), David 11 (FE-01, FE-02, FE-03, FE-16), Steze 8 (FE-11, FE-14).
@@ -2874,9 +3006,9 @@ Backend 98 points, frontend 64. Antonio and Razvan have 49 each: most milestone 
 
 | Board | Cards | List |
 | --- | --- | --- |
-| **User Stories** | US-01 … US-26 (26 cards, unassigned) | **Backlog** |
+| **User Stories** | US-01 … US-28 (28 cards, unassigned) | **Backlog** |
 | **Backend** | BE-01 … BE-31 (31 cards) | **Backlog** |
-| **Frontend** | FE-01 … FE-24 (24 cards) | **Backlog** |
+| **Frontend** | FE-01 … FE-27 (27 cards) | **Backlog** |
 
 - Story cards hold: the story, acceptance criteria (also as card tasks), edge cases, non-functional requirements, out of scope, assumptions and open questions, and a "Tickets" section linking the BE/FE cards.
 - Ticket cards hold: the parent story link, priority, estimate, assignee, description, contract, start-from paths, and the common and specific Definition of Done; subtasks as card tasks.
@@ -2887,7 +3019,7 @@ Backend 98 points, frontend 64. Antonio and Razvan have 49 each: most milestone 
 
 Planka was synced with this plan on 2026-12-12 (all story and ticket cards checked one by one against this file).
 The team's own additions on the boards (the "In progress", "In Review" and "Done" lists, and notes) are left alone.
-US-19, FE-18 and FE-19 (Licu and the gamified perks), the new FE-07, US-20 with BE-22 (CHOIR), and US-21 with BE-23 and FE-20 (the LLM planning step) were added after that sync, the same day; US-22 … US-25 (milestones 7, 9 and 10) and US-26 (CI/CD) on 2026-12-13.
+US-19, FE-18 and FE-19 (Licu and the gamified perks), the new FE-07, US-20 with BE-22 (CHOIR), and US-21 with BE-23 and FE-20 (the LLM planning step) were added after that sync, the same day; US-22 … US-25 (milestones 7, 9 and 10) US-26 (CI/CD) and US-27 … US-28 (the UI redesign) on 2026-12-13.
 
 ---
 
@@ -2945,6 +3077,7 @@ US-19, FE-18 and FE-19 (Licu and the gamified perks), the new FE-07, US-20 with 
 | Q19 | Who writes the terms' legal text, including the usage clause? | US-17 |
 | Q21 | CHOIR shows many fans' clips on the festival's accounts. Do the terms (US-17) cover using the uploaded clips, not only GLOW's edits, in a CHOIR montage? | US-20 |
 | Q22 | CI/CD: who creates the server's deploy user and SSH key and adds it as a GitHub secret? Should deploys stay a manual button during the hackathon (the plan's default), or run on every merge to `main`? | US-26 |
+| Q23 | UI redesign: keep the 3D universe behind every screen, or only behind sign-in and the "GLOW it" moment (the plan's proposal)? Who approves the before/after screenshots? | US-27 |
 | Q20 | Licu the firefly: does the team like the name and the look (US-19)? Does the festival allow its name and colours on the share cards? | US-19 |
 
 ### Risks
