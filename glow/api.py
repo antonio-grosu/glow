@@ -27,13 +27,15 @@ from uuid import uuid4
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import FileResponse, StreamingResponse
 
-from glow import auth_api, clips, db, doctor, errors, orchestrator, password_reset_api, terms, terms_api
+from glow import auth_api, clips, clips_api, db, doctor, errors, orchestrator, password_reset_api, terms, terms_api
 from glow.errors import ApiError
-from glow.media import FFmpegError, probe
+from glow.media import FFmpegError, probe, write_frame
 
 RUNS_DIR = orchestrator.ROOT / "runs" / "web"
 VIDEO_SUFFIXES = {".mp4", ".mov", ".m4v"}
 MAX_UPLOAD_BYTES = 1024 ** 3
+POSTER_WIDTH = 540
+POSTER_FALLBACK_S = 1.0
 RESULT_FILES = {"final.mp4", "sync.json", "sent.json", "hook.json", "edit.edl.json", "glow.json"}
 END_STATES = {"finished", "failed"}
 EVENT_POLL_S = 0.2
@@ -70,6 +72,7 @@ errors.install(app)
 app.include_router(auth_api.router)   # accounts: /api/auth/*, /api/me (glow/auth_api.py)
 app.include_router(terms_api.router)  # terms: /api/terms, /api/terms/accept (glow/terms_api.py)
 app.include_router(password_reset_api.router)  # /api/auth/password-reset[/confirm] (glow/password_reset_api.py)
+app.include_router(clips_api.router)  # my clips: /api/clips[/{id}[/download|/original|/poster.jpg]] (glow/clips_api.py)
 worker = ThreadPoolExecutor(max_workers=1)
 
 
@@ -170,7 +173,20 @@ def process(clip_id: str) -> None:
         logger.exception("run %s failed", clip_id)
         clips.fail(clip_id, f"{type(e).__name__}: {e}")
         return
+    write_poster(run_dir, run_dir / "upload" / clip["original_name"])
     clips.finish(clip_id, run_dir, report)
+
+
+def write_poster(run_dir: Path, upload: Path) -> None:
+    """poster.jpg for the list of clips: the upload's frame at HOOK's moment, else at 1 s. A clip without a poster is
+    still finished, so a failure is logged, not raised."""
+    hook_path = run_dir / "hook.json"
+    hook = json.loads(hook_path.read_text()) if hook_path.exists() else {}
+    at = hook["moment"]["t"] if hook.get("hook") else POSTER_FALLBACK_S
+    try:
+        write_frame(upload, at, run_dir / clips_api.POSTER, POSTER_WIDTH)
+    except FFmpegError:
+        logger.exception("run %s: no poster", run_dir.name)
 
 
 def find_run(run_id: str, user: dict) -> dict:
