@@ -84,6 +84,8 @@ so a teammate sends them as one archive.
   ```bash
   tar czf ~/glow-footage.tgz footage/fans/*.mp4 footage/official/*.mp4
   ```
+  or `scripts/package_footage.sh` (checks the cameras `footage/metadata.json` names are there, writes
+  `~/glow-footage-<date>.tgz` and lists it). A server needs the same archive, unpacked in its repo folder.
 - **You** copy `glow-footage.tgz` into your repo folder and unpack it there:
   ```bash
   tar xzf glow-footage.tgz
