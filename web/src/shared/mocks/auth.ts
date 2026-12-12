@@ -1,10 +1,13 @@
 /**
  * Accounts from the BE-02 contract, kept in memory. Two seeded accounts: fan@glow.ro / festival2027 (fan) and
  * staff@glow.ro / staff-glow-2027 (staff). The session lives in sessionStorage so a reload keeps it, like the cookie.
+ * Every User carries its `terms` block, and sign-up needs the current `terms_version` (BE-20, mocks/terms.ts).
  */
 import type { User } from '../auth';
 import { mockBadges } from './perks';
+import { mockTikTok } from './tiktok';
 import type { MockAnswer, MockRoute } from '.';
+import { acceptTermsFor, isCurrentTerms, termsMocks, termsOf } from './terms';
 
 const SESSION_KEY = 'glow.mockSession';
 const WINDOW_MS = 15 * 60 * 1000;
@@ -20,7 +23,8 @@ const accounts: Account[] = [account('u_fan001', 'fan@glow.ro', 'festival2027', 
 const failures = new Map<string, number[]>();
 
 const error = (status: number, code: string, detail: string, extra: object = {}): MockAnswer => ({ status, body: { ...extra, detail, code } });
-const signedIn = (user: User, status = 200): MockAnswer => { sessionStorage.setItem(SESSION_KEY, user.id); return { status, body: { user } }; };
+const withTerms = (user: User): User => ({ ...user, terms: termsOf(user.id) });
+const signedIn = (user: User, status = 200): MockAnswer => { sessionStorage.setItem(SESSION_KEY, user.id); return { status, body: { user: withTerms(user) } }; };
 const field = (body: unknown, name: string) => { const value = (body as Record<string, unknown> | null)?.[name]; return typeof value === 'string' ? value : ''; };
 const emailOk = (email: string) => /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(email);
 
@@ -32,6 +36,8 @@ function weakness(password: string): string | null {
 }
 
 function signup(body: unknown): MockAnswer {
+  const termsVersion = field(body, 'terms_version');
+  if (!isCurrentTerms(termsVersion)) return error(409, 'not_current_version', 'accept the current terms to create an account');
   const email = field(body, 'email').trim().toLowerCase();
   const password = field(body, 'password');
   if (!emailOk(email)) return error(400, 'invalid_email', 'this is not an email address');
@@ -40,6 +46,7 @@ function signup(body: unknown): MockAnswer {
   if (accounts.some((a) => a.email === email)) return error(409, 'email_taken', 'there is already an account with this email');
   const created = account(`u_${Math.random().toString(36).slice(2, 8)}`, email, password, 'fan', field(body, 'display_name').trim().slice(0, 40) || null);
   accounts.push(created);
+  acceptTermsFor(created.user.id, termsVersion);
   return signedIn(created.user, 201);
 }
 
@@ -60,9 +67,11 @@ function login(body: unknown): MockAnswer {
   return signedIn(found.user);
 }
 
+const sessionAccount = () => accounts.find((a) => a.user.id === sessionStorage.getItem(SESSION_KEY));
+
 function me(): MockAnswer {
-  const found = accounts.find((a) => a.user.id === sessionStorage.getItem(SESSION_KEY));
-  return found ? { body: { user: found.user, badges: mockBadges() } } : error(401, 'not_signed_in', 'sign in first');
+  const found = sessionAccount();
+  return found ? { body: { user: withTerms(found.user), badges: mockBadges(), tiktok: mockTikTok() } } : error(401, 'not_signed_in', 'sign in first');
 }
 
 /**
@@ -100,11 +109,11 @@ function confirmReset(body: unknown): MockAnswer {
 }
 
 export const authMocks: MockRoute[] = [
-  { method: 'GET', path: '/api/terms', answer: () => ({ status: 200, body: { version: '2026-12-12', title: 'Termenii și condițiile GLOW', summary: 'Orice clip făcut de GLOW poate fi folosit de festival', text_md: '' } }) },
   { method: 'POST', path: '/api/auth/signup', answer: ({ body }) => signup(body) },
   { method: 'POST', path: '/api/auth/login', answer: ({ body }) => login(body) },
   { method: 'GET', path: '/api/me', answer: () => me() },
   { method: 'POST', path: '/api/auth/logout', answer: () => { sessionStorage.removeItem(SESSION_KEY); return { status: 204 }; } },
   { method: 'POST', path: '/api/auth/password-reset', answer: ({ body }) => requestReset(body) },
   { method: 'POST', path: '/api/auth/password-reset/confirm', answer: ({ body }) => confirmReset(body) },
+  ...termsMocks(() => sessionAccount()?.user.id ?? null),
 ];

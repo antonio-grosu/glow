@@ -3,8 +3,10 @@ import { fetchClip } from '../../shared/clips';
 import { errorCopy } from '../../shared/errors';
 import { fmtViews } from '../../shared/format';
 import type { Post } from '../../shared/posts';
+import { useStore } from '../../shared/store';
+import { startConnect } from '../../shared/tiktok';
 import {
-  fetchPostStats, refreshPostStats, REFETCH_MS, shortTime, sourceLabel, trendPath, updatedAgo, type PostStats as Stats, type Snapshot,
+  fetchPostStats, panelSourceLabel, refreshPostStats, REFETCH_MS, shortTime, trendPath, updatedAgo, type PostStats as Stats, type Snapshot,
 } from '../../shared/stats';
 
 type Load = { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; stats: Stats; gone: boolean };
@@ -12,17 +14,18 @@ const TREND_W = 120;
 const TREND_H = 28;
 const NUMBERS: [keyof Pick<Snapshot, 'views' | 'likes' | 'comments' | 'shares'>, string][] = [['views', 'vizualizări'], ['likes', 'aprecieri'], ['comments', 'comentarii'], ['shares', 'distribuiri']];
 
-/** The linked post's numbers (US-05): refetched every minute while open, "Reîmprospătează" at most once a minute. */
-export function PostStats({ clipId, post, onLatest }: { clipId: string; post: Post; onLatest: (latest: Snapshot | null) => void }) {
+/** A followed post's numbers (US-05, US-13): refetched every minute while open, "Reîmprospătează" at most once a minute. A post made without GLOW has no clip (clipId null). */
+export function PostStats({ clipId, post, onLatest }: { clipId: string | null; post: Post; onLatest: (latest: Snapshot | null) => void }) {
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [waitS, setWaitS] = useState(0);
   const [refreshing, setRefreshing] = useState<'idle' | 'sending' | string>('idle');
   const [now, setNow] = useState(Date.now());
 
   const fetchAll = useCallback(async () => {
+    if (!clipId) return { stats: await fetchPostStats(null, post.id), gone: post.status !== 'active' };
     const [stats, clip] = await Promise.all([fetchPostStats(clipId, post.id), fetchClip(clipId)]);
     return { stats, gone: clip.posts.find((p) => p.id === post.id)?.status !== 'active' };
-  }, [clipId, post.id]);
+  }, [clipId, post.id, post.status]);
 
   useEffect(() => {
     let active = true;
@@ -58,13 +61,13 @@ export function PostStats({ clipId, post, onLatest }: { clipId: string; post: Po
   if (load.kind === 'loading') return <p className="post-note" role="status">Se încarcă statisticile…</p>;
   if (load.kind === 'error') return <p className="post-note" role="alert">Nu am putut încărca statisticile. {load.message}</p>;
   const { stats, gone } = load;
-  const label = stats.source && sourceLabel(stats.source);
+  const label = panelSourceLabel(stats);
   const trend = trendPath(stats.history, TREND_W, TREND_H);
   return (
     <section className="post-stats" aria-label="Statisticile postării">
       <header>
         <span>Statistici</span>
-        {label && <em className={`stats-source ${stats.source}`}>{label}</em>}
+        {label && <em className={`stats-source ${stats.demo_tiktok ? 'simulated' : stats.source}`}>{label}</em>}
       </header>
       {!stats.latest && <p className="post-note">{gone ? 'Postarea nu mai există.' : 'Așteptăm primele cifre…'}</p>}
       {stats.latest && (
@@ -85,6 +88,7 @@ export function PostStats({ clipId, post, onLatest }: { clipId: string; post: Po
           </p>
         </>
       )}
+      {stats.source === 'simulated' && <RealNumbersHint />}
       {!gone && (
         <div className="stats-refresh">
           <button className="btn-o" disabled={refreshing === 'sending' || waitS > 0} onClick={() => void refresh()}>{refreshing === 'sending' ? 'Se actualizează…' : 'Reîmprospătează'}</button>
@@ -94,4 +98,13 @@ export function PostStats({ clipId, post, onLatest }: { clipId: string; post: Po
       )}
     </section>
   );
+}
+
+/** Simulated numbers: invite to connect TikTok for real ones, or say why a demo connection keeps them simulated. */
+function RealNumbersHint() {
+  const connection = useStore((s) => s.user?.tiktok ?? null);
+  if (!connection?.available) return null;
+  if (connection.connected && connection.demo) return <p className="post-note">TikTok conectat în modul DEMO: cifrele sunt simulate.</p>;
+  if (connection.connected) return null;
+  return <p className="post-note">Cifrele sunt simulate. <button className="lnk" onClick={startConnect}>Conectează TikTok</button> ca să vezi cifrele reale.</p>;
 }

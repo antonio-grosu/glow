@@ -18,8 +18,8 @@ from tests.test_posts import FakeTikTok, ok_json
 from tests.test_stats_api import T0, add_clip, add_post, add_user, post_row, snapshots
 
 POST_KEYS = {"id", "clip_id", "origin", "festival", "platform", "url", "video_id", "author_name", "title",
-             "thumbnail_url", "checked", "verified", "status", "linked_at"}
-STATS_KEYS = {"source", "latest", "history", "last_error", "next_refresh_at"}
+             "thumbnail_url", "checked", "verified", "status", "linked_at", "demo_verified"}
+STATS_KEYS = {"source", "latest", "history", "last_error", "next_refresh_at", "demo_tiktok"}
 
 
 @pytest.fixture(autouse=True)
@@ -143,7 +143,7 @@ def test_a_tiktok_made_without_glow_is_followed_with_its_first_snapshot(fan, tik
     assert {k: v for k, v in post.items() if k not in ("id", "linked_at")} == {
         "clip_id": None, "origin": "external", "festival": "galaxia", "platform": "tiktok", "url": CANONICAL,
         "video_id": VIDEO_ID, "author_name": "Ana Pop", "title": OEMBED_ANSWER["title"],
-        "thumbnail_url": OEMBED_ANSWER["thumbnail_url"], "checked": True, "verified": False, "status": "active"}
+        "thumbnail_url": OEMBED_ANSWER["thumbnail_url"], "checked": True, "verified": False, "status": "active", "demo_verified": False}
     assert tiktok.urls == [SHORT, OEMBED_OF_CANONICAL, CANONICAL]       # BE-06's checks, unchanged
     row, = all_posts()
     assert (row["user_id"], row["clip_id"], row["origin"], row["festival"]) == (ana.user["id"], None, "external",

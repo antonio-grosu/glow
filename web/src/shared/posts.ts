@@ -4,9 +4,13 @@
  * that cannot be a TikTok video is refused before anything is sent; the server still has the last word.
  */
 import { apiFetch } from './api';
+import type { FestivalId } from './data';
 
 export interface Post {
   id: string;
+  clip_id: string | null;
+  origin: 'glow' | 'external';
+  festival: FestivalId;
   platform: 'tiktok';
   url: string;
   video_id: string;
@@ -14,6 +18,7 @@ export interface Post {
   title: string | null;
   thumbnail_url: string | null;
   verified: boolean;
+  demo_verified: boolean;
   checked: boolean;
   status: 'active' | 'gone';
   linked_at: string;

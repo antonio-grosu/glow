@@ -1,0 +1,92 @@
+/* ============================================================
+   Glow, GLOW's mascot crab, in a place of the app (MascotSpot.tsx): its lane and its speech bubble.
+   The lane is a small fixed box; its transform makes it the containing block of Mascot's own fixed strip,
+   so the crab lives inside the lane and cannot walk away from the bubble. MascotSpot measures and sets the
+   geometry: --lane-w, --strip-h, --ground, --crab-top, --bubble-x / -w, --tail-x, and data-side.
+   ============================================================ */
+.glow-spot {
+  position: fixed; z-index: 30; right: 12px; bottom: 0;
+  width: var(--lane-w, 138px); height: var(--strip-h, 168px);
+  transform: translateZ(0);
+}
+/* fallback corners, when there is nothing to stand on */
+.glow-spot--clips, .glow-spot--result, .glow-spot--perks, .glow-spot--crew { left: 16px; right: auto; }
+
+.glow-crab { position: absolute; inset: 0; }
+
+/* ---------- the speech bubble ---------- */
+/* above Mascot's strip (z-index 30), so the crab's tap area never takes a tap meant for the bubble mid-hop */
+.glow-says-live { position: absolute; bottom: var(--crab-top, 106px); left: var(--bubble-x, 0px); width: var(--bubble-w, min(300px, calc(100vw - 24px))); z-index: 31; }
+.is-blocked .glow-says-live { visibility: hidden; }
+
+.glow-says {
+  position: relative; pointer-events: auto;
+  padding: 8px 8px 8px 14px; border-radius: 10px;
+  background: rgba(6, 8, 17, 0.96); color: var(--ink, #eef0f7);
+  border: 1px solid rgba(92, 240, 255, 0.45);
+  box-shadow: 0 18px 44px -18px #000, 0 0 34px -16px rgba(92, 240, 255, 0.9);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  animation: glowSaysIn 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+/* the tail points down at the crab, in the middle of the lane */
+.glow-says::after {
+  content: ''; position: absolute; bottom: -7px; left: var(--tail-x, calc(var(--lane-w, 138px) / 2 - 7px)); width: 12px; height: 12px;
+  background: rgb(6, 8, 17); border: solid rgba(92, 240, 255, 0.45); border-width: 0 1px 1px 0; transform: rotate(45deg);
+}
+/* beside the crab, towards the middle of the screen; the tail points sideways at the crab */
+.glow-beside .glow-says-live { bottom: var(--ground, 16px); }
+.glow-beside .glow-says::after { bottom: 30px; left: -7px; right: auto; transform: rotate(135deg); }
+.glow-beside[data-side='right'] .glow-says::after { left: auto; right: -7px; transform: rotate(-45deg); }
+@keyframes glowSaysIn { from { opacity: 0; transform: translateY(8px) scale(0.97); } to { opacity: 1; transform: none; } }
+
+/* the head wraps on a narrow bubble; the × keeps its corner */
+.glow-says-head { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-height: 32px; padding-right: 34px; font: 600 10px/1 var(--mono, monospace); letter-spacing: 0.16em; text-transform: uppercase; color: var(--mute, #aab); }
+.glow-name { color: #5cf0ff; font-weight: 600; }
+/* the "simulat" sign: a word, not a colour */
+.glow-sim { padding: 4px 6px 3px; border: 1px dashed currentColor; border-radius: 3px; color: #ffd36b; letter-spacing: 0.14em; }
+.glow-step { color: var(--mute, #aab); letter-spacing: 0.1em; }
+.glow-x { position: absolute; top: 0; right: 0; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 6px; color: var(--mute, #aab); transition: background 0.2s, color 0.2s; }
+.glow-x:hover { color: var(--ink, #fff); background: rgba(255, 255, 255, 0.08); }
+
+.glow-line { margin: 2px 6px 8px 0; font: 500 14.5px/1.42 var(--ui, system-ui), system-ui, sans-serif; text-wrap: pretty; }
+
+.glow-says-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; }
+.glow-says-foot button { white-space: nowrap; }
+.glow-hide { min-height: 32px; padding: 0; font-size: 12px; color: var(--mute, #aab); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(255, 255, 255, 0.3); }
+.glow-hide:hover { color: var(--ink, #fff); }
+.glow-next { height: 34px; padding: 0 12px; margin-left: auto; border-radius: 6px; background: #5cf0ff; color: #04121a; font: 700 12.5px/1 var(--ui, system-ui), system-ui, sans-serif; letter-spacing: 0.02em; }
+.glow-next:hover { background: #8af5ff; }
+
+.glow-says button:focus-visible, .glow-show:focus-visible { outline: 2px solid #fff; outline-offset: 2px; box-shadow: 0 0 0 5px rgba(92, 240, 255, 0.55); }
+
+/* ---------- hidden: a small way back ---------- */
+.glow-show {
+  position: absolute; left: 0; bottom: var(--ground, 16px); pointer-events: auto;
+  display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 3px 12px 3px 6px; white-space: nowrap;
+  border-radius: 999px; border: 1px solid var(--line2, rgba(170, 190, 255, 0.26)); background: rgba(6, 8, 17, 0.8);
+  color: var(--mute, #aab); font-size: 12.5px; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+}
+[data-side='right'] .glow-show { left: auto; right: 0; }
+.glow-show:hover { color: var(--ink, #fff); border-color: rgba(92, 240, 255, 0.6); }
+.glow-show img { width: 22px; height: 22px; object-fit: contain; }
+
+/* a narrow bubble (the result's small layout): tighter type and buttons, the footer on one row */
+.glow-spot[data-compact] .glow-line { font-size: 13.5px; line-height: 1.38; margin-bottom: 6px; }
+.glow-spot[data-compact] .glow-hide { font-size: 11px; }
+.glow-spot[data-compact] .glow-next { height: 30px; padding: 0 9px; font-size: 12px; }
+
+/* where the keyboard goes when the bubble closes and there is nowhere better: the screen itself (MascotSpot) */
+.e-screen[data-glow-focus]:focus { outline: none; }
+
+/* phones: bigger targets, the text still large enough to read */
+@media (max-width: 600px) {
+  .glow-x { width: 40px; height: 40px; }
+  .glow-says-head { min-height: 40px; padding-right: 42px; }
+  .glow-hide { min-height: 40px; }
+  .glow-next { height: 40px; }
+  .glow-show { min-height: 40px; }
+  .glow-line { font-size: 15px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .glow-says { animation: none; }
+}

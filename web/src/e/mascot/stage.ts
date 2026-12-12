@@ -28,7 +28,23 @@ const STEP_YAW = 0.14;      // a slight turn towards where it is going; it alway
 const OUTLINE_PX = 1.3;     // night-ink outline, keeps it readable on light screens
 /** The ground line above the strip's bottom: room for the glow puddle and the near feet (the ground is tilted). */
 export const groundPx = (size: number) => Math.round(6 + 0.12 * size);
+/** The crab keeps EDGE_PX from the strip's ends, and walks only with at least WALK_ROOM_PX between them. */
+export const EDGE_PX = 6;
+export const WALK_ROOM_PX = 24;
 const CELEBRATE_STILL_S = 31 / 30; // reduced motion: the frame just after landing, claws still up
+
+/** How the sea glow (Licu's tail light) shines at each FE-19 glow level, 0 Scânteie to 3 Supernova. Level 1 is the
+ *  look the crab was designed with, and the default: `dim` scales the glow's colour, `white` heats it towards white,
+ *  `puddle` scales the light on the sand (its opacity, and a tenth as much its size, so it stays inside a narrow strip). */
+export const GLOW_LIGHT = [
+  { dim: 0.45, white: 0, puddle: 0.35 },
+  { dim: 1, white: 0, puddle: 1 },
+  { dim: 1, white: 0.25, puddle: 1.6 },
+  { dim: 1, white: 0.5, puddle: 2.2 },
+] as const;
+export const glowLight = (level: number) => GLOW_LIGHT[Math.min(3, Math.max(0, Math.round(level) || 0))];
+/** The level of the crab as designed: what it shows when no level is given. */
+export const DESIGNED_GLOW = 1;
 
 interface Extras { glow_walk_speed: number; glow_height: number; glow_stride: number; glow_feet?: string }
 const DEFAULT_EXTRAS: Extras = { glow_walk_speed: 0.55, glow_height: 1, glow_stride: 0.24 };
@@ -95,6 +111,7 @@ export class MascotStage {
   private printNext = 0;
   private feet: { x: number; z: number; set: number }[] = [];
   private lastPhase = -1;
+  private light: (typeof GLOW_LIGHT)[number] = GLOW_LIGHT[DESIGNED_GLOW];
 
   private size: number;
   private scale = 1;          // px per model unit
@@ -195,6 +212,12 @@ export class MascotStage {
   celebrate() {
     if (!this.ready || this.reduced.matches || this.state === 'celebrate') return;
     this.startCelebrate();
+  }
+
+  /** The fan's glow level (0..3, clamped): how bright the sea glow and its puddle shine. */
+  setGlow(level: number) {
+    this.light = glowLight(level);
+    if (this.ready && this.reduced.matches) this.still();   // the still pose, at the new brightness
   }
 
   setSize(size: number) {
@@ -318,8 +341,8 @@ export class MascotStage {
   }
 
   // ------------------------------------------------------------------ behaviour
-  private get minX() { return this.halfWidth + 6; }
-  private get maxX() { return this.w - this.halfWidth - 6; }
+  private get minX() { return this.halfWidth + EDGE_PX; }
+  private get maxX() { return this.w - this.halfWidth - EDGE_PX; }
 
   private followMood() {
     if (this.mood === 'celebrate') this.startCelebrate();
@@ -330,7 +353,7 @@ export class MascotStage {
   private enter(state: 'walk' | 'pause' | 'idle', seconds = 0) {
     this.state = state;
     if (state === 'walk') {
-      if (this.maxX - this.minX < 24) { this.enter('idle'); return; }   // no room to walk
+      if (this.maxX - this.minX < WALK_ROOM_PX) { this.enter('idle'); return; }   // no room to walk
       this.timeLeft = rand(4, 9);
       this.actions.walk!.timeScale = this.dir;                            // the same walk, backwards, goes left
       this.play('walk', 0.25);
@@ -435,13 +458,14 @@ export class MascotStage {
     let flare = 0;
     if (cel && cel.enabled && cel.getEffectiveWeight() > 0) flare = (smooth(0.33, 0.5, cel.time) - smooth(0.85, 1.15, cel.time)) * cel.getEffectiveWeight();
     k = Math.max(k, 0.85 + 0.75 * flare);
-    this.glowMat.color.copy(CYAN).multiplyScalar(Math.min(1, 0.45 + 0.55 * k)).lerp(WHITE, Math.max(0, k - 1) * 0.8);
+    const light = this.light;
+    this.glowMat.color.copy(CYAN).multiplyScalar(Math.min(1, 0.45 + 0.55 * k) * light.dim).lerp(WHITE, Math.min(1, Math.max(0, k - 1) * 0.8 + light.white));
 
     const hop = this.hopUnits();
-    const pw = this.halfWidth * 2.1 * (1 - Math.min(0.5, hop * 1.2));
+    const pw = this.halfWidth * 2.1 * (1 - Math.min(0.5, hop * 1.2)) * (1 + (light.puddle - 1) / 10);
     this.puddle.scale.set(pw, pw * 0.42, 1);
     this.puddle.position.set(this.x, 0.5, 0);
-    this.puddle.material.opacity = (0.16 + 0.2 * k) * (1 - Math.min(0.6, hop * 1.5));
+    this.puddle.material.opacity = Math.min(0.9, (0.16 + 0.2 * k) * (1 - Math.min(0.6, hop * 1.5)) * light.puddle);
 
     if (this.halo) {
       const m = this.halo.material;

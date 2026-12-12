@@ -14,6 +14,7 @@ export interface PostStats {
   history: Snapshot[];
   last_error: string | null;
   next_refresh_at: string | null;
+  demo_tiktok: boolean;
 }
 
 export interface MyTotals { posts: number; views: number; likes: number; comments: number; shares: number; simulated: boolean }
@@ -22,12 +23,15 @@ export type Refreshed = { kind: 'stats'; stats: PostStats } | { kind: 'too_soon'
 
 export const REFETCH_MS = 60_000;
 
-const postPath = (clipId: string, postId: string) => `/api/clips/${encodeURIComponent(clipId)}/posts/${encodeURIComponent(postId)}`;
+/** A post of a GLOW clip lives under its clip; a TikTok made without GLOW (BE-16) has none. */
+const postPath = (clipId: string | null, postId: string) => (clipId
+  ? `/api/clips/${encodeURIComponent(clipId)}/posts/${encodeURIComponent(postId)}`
+  : `/api/posts/${encodeURIComponent(postId)}`);
 
-export const fetchPostStats = (clipId: string, postId: string) => getJson<PostStats>(`${postPath(clipId, postId)}/stats`);
+export const fetchPostStats = (clipId: string | null, postId: string) => getJson<PostStats>(`${postPath(clipId, postId)}/stats`);
 
 /** "Reîmprospătează": the numbers fetched now, or how long to wait (at most once a minute per post). */
-export async function refreshPostStats(clipId: string, postId: string): Promise<Refreshed> {
+export async function refreshPostStats(clipId: string | null, postId: string): Promise<Refreshed> {
   try {
     return { kind: 'stats', stats: await (await apiFetch(`${postPath(clipId, postId)}/refresh`, { method: 'POST' })).json() };
   } catch (error) {
@@ -41,6 +45,10 @@ export async function refreshPostStats(clipId: string, postId: string): Promise<
 export const fetchMyTotals = () => getJson<MyTotals>('/api/me/stats');
 
 export const sourceLabel = (source: StatsSource) => (source === 'tiktok' ? 'TikTok' : 'simulat');
+
+/** The panel's source: "TikTok · DEMO" while the fan has the demo connection (the numbers stay simulated and say so). */
+export const panelSourceLabel = (stats: Pick<PostStats, 'source' | 'demo_tiktok'>) =>
+  stats.demo_tiktok ? 'TikTok · DEMO' : stats.source && sourceLabel(stats.source);
 
 /** "actualizat acum 3 min", in whole minutes, then hours, then days. */
 export function updatedAgo(fetchedAt: string, now: number = Date.now()): string {

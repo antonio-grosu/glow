@@ -43,8 +43,8 @@ def _decoded(row: dict | None) -> dict | None:
 
 
 def _check_room(conn, user_id: str) -> None:
-    in_progress = conn.execute("SELECT count(*) AS n FROM clips WHERE user_id = ? AND status IN ('queued', 'processing')",
-                               (user_id,)).fetchone()["n"]
+    in_progress = conn.execute("SELECT count(*) AS n FROM clips WHERE user_id = ? AND kind = 'solo'"  # BE-13: solo only
+                               " AND status IN ('queued', 'processing')", (user_id,)).fetchone()["n"]
     if in_progress >= MAX_IN_PROGRESS:
         raise ApiError(429, "too_many_in_progress",
                        f"you already have {MAX_IN_PROGRESS} clips being edited: wait until one is ready")
@@ -84,7 +84,8 @@ def page(user_id: str, limit: int, before: str | None = None) -> tuple[list[dict
     """The user's clips, newest first, `limit` of them, after the clip whose id is `before`; and the next page's cursor
     (the last clip's id), or None on the last page. A cursor that is not one of the user's clips gives an empty page."""
     rows = db.connect().execute(
-        "SELECT * FROM clips WHERE user_id = :user AND (:before IS NULL OR (created_at, id) <"
+        "SELECT * FROM clips WHERE user_id = :user AND kind = 'solo'"     # BE-13: crew edits are on the crew page (A8)
+        " AND (:before IS NULL OR (created_at, id) <"
         " (SELECT created_at, id FROM clips WHERE id = :before AND user_id = :user))"
         " ORDER BY created_at DESC, id DESC LIMIT :limit",
         {"user": user_id, "before": before, "limit": limit + 1}).fetchall()
