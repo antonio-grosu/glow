@@ -67,3 +67,19 @@ export function withReview(queue: Queue, clipId: string, decision: Decision, not
 
 /** The server's copy of a reviewed clip replaces the optimistic one. */
 export const withSaved = (queue: Queue, saved: StaffClip): Queue => ({ ...queue, clips: queue.clips.map((c) => (c.id === saved.id ? saved : c)) });
+
+/** A failed save undone for that clip only: its version from before comes back, in its place, and counts as open again. */
+export function withRollback(queue: Queue, original: StaffClip, index: number): Queue {
+  const current = queue.clips.find((c) => c.id === original.id);
+  const clips = current
+    ? queue.clips.map((c) => (c.id === original.id ? original : c))
+    : [...queue.clips.slice(0, index), original, ...queue.clips.slice(index)];
+  const counted = statusOf(original) === 'new' && (!current || statusOf(current) !== 'new');
+  return { ...queue, clips, open_count: counted ? queue.open_count + 1 : queue.open_count };
+}
+
+/** The next page after the clips shown; a clip already shown is kept once. The counter and cursor come from the page. */
+export function withPage(queue: Queue, page: Queue): Queue {
+  const known = new Set(queue.clips.map((c) => c.id));
+  return { ...page, clips: [...queue.clips, ...page.clips.filter((c) => !known.has(c.id))] };
+}
