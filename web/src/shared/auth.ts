@@ -7,8 +7,11 @@ import { ApiError, apiFetch, getJson, RETURN_ROUTE_KEY } from './api';
 import { USER } from './data';
 import { isPublic, parse, type Route } from './router';
 import { setState } from './store';
+import { mustAcceptTerms } from './terms';
 
-export interface User { id: string; role: 'fan' | 'staff'; display_name: string | null; email_masked: string; badges?: Badge[] }
+/** `terms` (BE-20): the current version and the newest one this user accepted. The demo user has none. */
+export interface UserTerms { current_version: string; accepted_version: string | null }
+export interface User { id: string; role: 'fan' | 'staff'; display_name: string | null; email_masked: string; badges?: Badge[]; terms?: UserTerms }
 
 export const MIN_PASSWORD_CHARS = 8;
 export const MAX_PASSWORD_CHARS = 128;
@@ -29,12 +32,10 @@ export async function signIn(email: string, password: string): Promise<User> {
   return (await (await apiFetch('/api/auth/login', postJson({ email, password }))).json()).user;
 }
 
-/** The current terms (BE-20, GET /api/terms): a new fan accepts this version in the sign-up call itself. */
-export interface Terms { version: string; title: string; summary: string }
-export const currentTerms = () => getJson<Terms>('/api/terms');
-
+/** A new fan account that accepts `termsVersion`, the current terms (409 not_current_version if they changed). */
 export async function signUp(email: string, password: string, displayName: string, termsVersion: string): Promise<User> {
-  return (await (await apiFetch('/api/auth/signup', postJson({ email, password, display_name: displayName.trim() || null, terms_version: termsVersion }))).json()).user;
+  const body = { email, password, display_name: displayName.trim() || null, terms_version: termsVersion };
+  return (await (await apiFetch('/api/auth/signup', postJson(body))).json()).user;
 }
 
 export async function restoreSession(): Promise<void> {
@@ -87,10 +88,13 @@ export function canOpen(role: User['role'], route: Route): boolean {
 }
 
 /** The screen App shows: 'boot' until the session is known; for a signed-out visitor the route if it is public, else
- * sign-in; for a signed-in user the route if their role may open it, else 'boot' while redirectFor moves them on. */
+ * sign-in; for a fan who has not accepted the current terms, the terms before anything else (US-17), except a reset
+ * link: it signs this browser in to the link's account, whose own terms block then applies; for a signed-in user the
+ * route if their role may open it, else 'boot' while redirectFor moves them on. */
 export function screenFor(user: User | null, authChecked: boolean, route: Route): Route['name'] | 'boot' {
   if (!authChecked) return 'boot';
   if (!user) return isPublic(route) ? route.name : 'login';
+  if (mustAcceptTerms(user) && route.name !== 'reset') return 'terms';
   return canOpen(user.role, route) ? route.name : 'boot';
 }
 
