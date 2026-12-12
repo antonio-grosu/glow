@@ -15,7 +15,7 @@ function usePage(): OnScreen {
     const check = () => { raf = 0; const p = readPage(); setPage((prev) => (sameScreen(prev, p) ? prev : p)); };
     const later = () => { if (!raf) raf = requestAnimationFrame(check); };
     const mo = new MutationObserver(later);
-    mo.observe(document.getElementById('root') ?? document.body, {
+    mo.observe(document.body, {                         // the body: dialogs may be portals outside #root
       subtree: true, childList: true, attributes: true, attributeFilter: ['data-screen', 'data-result', 'data-core'],
     });
     check();
