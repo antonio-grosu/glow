@@ -22,6 +22,10 @@ RUN pip install -r requirements.txt
 # Our code. In development docker-compose mounts the repo over /app, so edits show up without a rebuild.
 COPY glow/ glow/
 COPY scripts/ scripts/
+# Files the code reads at run time, e.g. data/common_passwords.txt: without it every sign-up fails.
+COPY data/ data/
 
 EXPOSE 8000
-CMD ["uvicorn", "glow.api:app", "--host", "0.0.0.0", "--port", "8000"]
+# The client's IP comes from X-Forwarded-For, from any forwarder: publish the port on 127.0.0.1 only, behind a reverse
+# proxy that overwrites X-Forwarded-For (docker-compose.yml, README.md "Accounts").
+CMD ["uvicorn", "glow.api:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
