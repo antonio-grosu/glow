@@ -259,3 +259,5 @@ from glow import origin_insights_api  # noqa: E402
 app.include_router(origin_insights_api.router)  # staff: GET /api/staff/insights/origin, with vs without GLOW (BE-16)
 from glow import perk_codes_api  # noqa: E402
 app.include_router(perk_codes_api.router)  # staff: GET /api/staff/perks/{code}, POST .../redeem (BE-19)
+from glow import tiktok_api  # noqa: E402
+app.include_router(tiktok_api.router)  # /api/tiktok/connect|callback, DELETE /api/tiktok: DEMO stand-in (BE-08)
