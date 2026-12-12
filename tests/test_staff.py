@@ -96,10 +96,11 @@ def link_post(clip_id: str, owner: dict, video_id: str, snapshots=()) -> str:
     these (fetched_at, views, shares, source) stats snapshots."""
     post_id = f"p_{video_id[-6:]}"
     db.connect().execute(
-        "INSERT INTO clip_posts (id, clip_id, user_id, platform, url, video_id, author_name, author_url, title,"
-        " checked, linked_at) VALUES (?, ?, ?, 'tiktok', ?, ?, ?, ?, ?, 1, '2026-07-10T02:00:00Z')",
-        (post_id, clip_id, owner["id"], f"https://www.tiktok.com/@{HANDLE}/video/{video_id}", video_id, TIKTOK_NAME,
-         f"https://www.tiktok.com/@{HANDLE}", TITLE))
+        "INSERT INTO clip_posts (id, clip_id, user_id, festival, platform, url, video_id, author_name, author_url,"
+        " title, checked, linked_at) VALUES (?, ?, ?, (SELECT festival FROM clips WHERE id = ?), 'tiktok', ?, ?, ?, ?,"
+        " ?, 1, '2026-07-10T02:00:00Z')",
+        (post_id, clip_id, owner["id"], clip_id, f"https://www.tiktok.com/@{HANDLE}/video/{video_id}", video_id,
+         TIKTOK_NAME, f"https://www.tiktok.com/@{HANDLE}", TITLE))
     for fetched_at, views, shares, source in snapshots:
         db.connect().execute("INSERT INTO post_stats (post_id, fetched_at, views, likes, comments, shares, source)"
                              " VALUES (?, ?, ?, 0, 0, ?, ?)", (post_id, fetched_at, views, shares, source))
