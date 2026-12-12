@@ -33,11 +33,11 @@ export function Insights() {
   const load = useEditInsights(source, festival, attempt);
 
   return (
-    <div className="insights">
-      <Hud title="Ce funcționează" code="ECHO · staff" className="ins-panel" style={{ ['--c' as string]: AGENT.echo.color }}>
-        <div className="ins-controls">
+    <div className="staff-screen">
+      <Hud title="Ce funcționează" code="ECHO · staff" className="staff-panel" style={{ ['--c' as string]: AGENT.echo.color }}>
+        <div className="staff-controls">
           <Choice label="Sursa datelor" value={source} onChange={setSource} options={[['simulated', 'Date simulate'], ['real', 'Date reale']]} />
-          <label className="ins-select">
+          <label className="staff-select">
             <span>Festival</span>
             <select value={festival ?? ''} onChange={(e) => setFestival((e.target.value || null) as FestivalId | null)}>
               <option value="">Toate festivalurile</option>
@@ -47,10 +47,10 @@ export function Insights() {
           <Choice label="Măsura" value={metric} onChange={setMetric} options={[['views', 'Vizualizări'], ['shares', 'Distribuiri']]} />
           <Choice label="Afișare" value={layout} onChange={setLayout} options={[['charts', 'Grafice'], ['table', 'Tabel']]} />
         </div>
-        <div className="ins-body">
-          {load.state === 'loading' && <p className="ins-note" role="status">Se încarcă…</p>}
+        <div className="staff-body">
+          {load.state === 'loading' && <p className="staff-note" role="status">Se încarcă…</p>}
           {load.state === 'failed' && (
-            <div className="ins-note" role="alert">
+            <div className="staff-note" role="alert">
               <p>{load.message}</p>
               <button className="btn-o" onClick={() => setAttempt((a) => a + 1)}>Încearcă din nou</button>
             </div>
@@ -76,9 +76,9 @@ const SimulatedBadge = () => <span className="sim-badge">SIMULAT</span>;
 
 function Findings({ insights, metric, layout, onShowSimulated }: { insights: EditInsights; metric: InsightsMetric; layout: Layout; onShowSimulated: () => void }) {
   if (insights.n_clips === 0 && !insights.simulated) {
-    return <p className="ins-note">Încă nu sunt postări legate · <button className="lnk" onClick={onShowSimulated}>vezi datele simulate</button></p>;
+    return <p className="staff-note">Încă nu sunt postări legate · <button className="lnk" onClick={onShowSimulated}>vezi datele simulate</button></p>;
   }
-  if (insights.n_clips === 0) return <p className="ins-note">Nu sunt clipuri pentru acest festival.</p>;
+  if (insights.n_clips === 0) return <p className="staff-note">Nu sunt clipuri pentru acest festival.</p>;
   return (
     <>
       <p className="ins-headline">{headlineText(insights)}{insights.simulated && <SimulatedBadge />}</p>

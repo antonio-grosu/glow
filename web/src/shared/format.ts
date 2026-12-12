@@ -7,3 +7,4 @@ export function count(n: number, one: string, many: string) {
   const lastTwo = n % 100;
   return n >= 20 && (lastTwo === 0 || lastTwo >= 20) ? `${n} de ${many}` : `${n} ${many}`;
 }
+export const fmtBytes = (n: number) => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1).replace('.', ',')} GB` : `${Math.round(n / 1024 ** 2)} MB`);
