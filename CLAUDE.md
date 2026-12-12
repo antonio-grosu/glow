@@ -133,6 +133,8 @@ glow/
   mail.py           # sending email: console provider (development) or SMTP (GLOW_SMTP_*), one retry, masked logs
   password_reset.py # reset rules, no database: token + hash, 30-minute expiry, 3 links per hour, the Romanian email
   password_reset_api.py  # POST /api/auth/password-reset (always 202) and /confirm (410 reset_link_expired)
+  groups.py         # crews, no HTTP: create, 8-character invite codes, join (8 members max, BEGIN IMMEDIATE), leave
+  groups_api.py     # /api/groups: create, list, detail, invite preview, join, leave (BE-10)
 tests/              # pytest, run in Docker; sync_cases.py / look_cases.py build the hard cases
 docs/               # onboarding.md (start here), sent-yamnet.md (adding a model to SENT), tiktok-app-setup.md,
                     # planning/user-stories-plan.md (stories + tickets of the platform, section 12)
