@@ -59,6 +59,7 @@ async def lifespan(app: FastAPI):
         logger.info("queued again after a restart: %s", ", ".join(unfinished))
     for clip_id in unfinished:
         queue(clip_id)
+    await group_clips_api.requeue_at_startup()   # BE-11: crew videos left waiting or syncing
     stats_job = asyncio.create_task(stats.refresh_loop())
     yield
     stats_job.cancel()
@@ -78,6 +79,8 @@ app = FastAPI(title="GLOW", lifespan=lifespan)
 errors.install(app)
 app.include_router(auth_api.router)   # accounts: /api/auth/*, /api/me (glow/auth_api.py)
 app.include_router(terms_api.router)  # terms: /api/terms, /api/terms/accept (glow/terms_api.py)
+from glow import group_clips_api  # noqa: E402
+app.include_router(group_clips_api.router)  # crew videos: /api/groups/{id}/clips, /timeline (glow/group_clips_api.py)
 app.include_router(password_reset_api.router)  # /api/auth/password-reset[/confirm] (glow/password_reset_api.py)
 app.include_router(clips_api.router)  # my clips: /api/clips[/{id}[/download|/original|/poster.jpg]] (glow/clips_api.py)
 app.include_router(groups_api.router)  # crews: /api/groups/* (glow/groups_api.py)

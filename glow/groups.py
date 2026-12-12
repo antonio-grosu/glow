@@ -212,6 +212,9 @@ def remove_clips(group_id: str, user_id: str | None = None) -> None:
 
     Crews have no clips until BE-11 adds them (008_group_clips.sql): it deletes their rows here, and their files once
     the transaction is saved."""
+    from glow import group_clips   # imported here: group_clips imports this module
+
+    group_clips.remove_from_crew(group_id, user_id)
 
 
 def leave(group_id: str, user_id: str) -> None:
