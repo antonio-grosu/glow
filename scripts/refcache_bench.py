@@ -9,12 +9,15 @@ on its own line.
   empty    an empty cache: this clip computes the chunks it needs and stores them
   warm     the same clip again: everything read from the cache
 Best of 3 each. --full then runs the whole chain (python -m glow.run) on the clips twice with one fresh cache and
-prints each glow.json's cache line (misses the first time, only hits the second) and whether every glow.verify check
-passed; the renders are kept in runs/refcache_bench_<time>/ to watch. runs/cache/ref is never touched.
+prints each glow.json's cache line (hits = entries from before the run, misses = computed now, reused = computed in this
+run and read again: pass 2 must have no misses) and whether every glow.verify check passed; the renders are kept in
+runs/refcache_bench_<time>/ to watch. Every cache lives in a temporary folder, removed at the end: runs/cache/ref is
+never touched.
 """
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 import tempfile
 import time
@@ -31,6 +34,12 @@ from glow.media import decode_audio, probe, show_path  # noqa: E402
 from glow.music import music_map  # noqa: E402
 
 REPEAT = 3
+TEMP: list[Path] = []                    # removed at the end
+
+
+def temp_dir() -> Path:
+    TEMP.append(Path(tempfile.mkdtemp(prefix="refcache_bench_")))
+    return TEMP[-1]
 
 
 def reference_side(clip: Path, sync: dict, cached: bool) -> float:
@@ -44,7 +53,7 @@ def reference_side(clip: Path, sync: dict, cached: bool) -> float:
 
 
 def fresh_cache() -> Path:
-    refcache.CACHE_DIR = Path(tempfile.mkdtemp(prefix="refcache_bench_"))
+    refcache.CACHE_DIR = temp_dir()
     return refcache.CACHE_DIR
 
 
@@ -52,7 +61,7 @@ def timings(fans: list[str]) -> None:
     print(f"{'clip':<8} {'before':>8} {'empty':>8} {'warm':>8}   seconds on the reference side, best of {REPEAT}")
     for fan in fans:
         clip = ROOT / "footage" / "fans" / f"{fan}.mp4"
-        sync = SYNC.run(clip, run_dir=Path(tempfile.mkdtemp()), plot=False)
+        sync = SYNC.run(clip, run_dir=temp_dir(), plot=False)
         if sync["status"] != "ok":
             print(f"{fan:<8} SYNC {sync['status']}: no reference side")
             continue
@@ -82,9 +91,10 @@ def full(fans: list[str]) -> None:
         for fan in fans:
             report = orchestrator.run(ROOT / "footage" / "fans" / f"{fan}.mp4", run_dir=out / f"pass{n}" / fan, log=lambda _: None)
             c = report["cache"]
-            kinds = ", ".join(f"{k} {v['hits']}h/{v['misses']}m" for k, v in c["by_kind"].items())
-            failed = [c["name"] for c in report.get("checks", []) if not c["ok"]]
-            print(f"  {fan}: cache hits {c['hits']}, misses {c['misses']}, saved {c['seconds_saved']:.2f} s ({kinds}); "
+            kinds = ", ".join(f"{k} {v['hits']}h/{v['misses']}m/{v['reused']}r" for k, v in c["by_kind"].items())
+            failed = [check["name"] for check in report.get("checks", []) if not check["ok"]]
+            print(f"  {fan}: cache hits {c['hits']}, misses {c['misses']}, reused {c['reused']}, "
+                  f"saved {c['seconds_saved']:.2f} s ({kinds}); "
                   f"every glow.verify check passed: {report.get('ok')}" + (f", failed: {failed}" if failed else "")
                   + f"; sent {report['seconds'].get('sent')} s, pow {report['seconds'].get('pow')} s")
             edl = json.loads((ROOT / report["edl"]).read_text())
@@ -101,9 +111,14 @@ def main() -> None:
     missing = [f for f in fans if not (ROOT / "footage" / "fans" / f"{f}.mp4").exists()]
     if missing:
         sys.exit(f"no footage for {', '.join(missing)}: see README.md (scripts/use_synthetic_footage.py)")
-    timings(fans)
-    if "--full" in args:
-        full(fans)
+    fresh_cache()                        # before anything reads the reference (SYNC's fingerprint included)
+    try:
+        timings(fans)
+        if "--full" in args:
+            full(fans)
+    finally:
+        for d in TEMP:
+            shutil.rmtree(d, ignore_errors=True)
 
 
 if __name__ == "__main__":

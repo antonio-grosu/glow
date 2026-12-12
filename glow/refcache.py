@@ -8,8 +8,10 @@ same things from the part of the reference it covers, so they are stored per kin
   kinds       fingerprint (SYNC, whole file), audio48k (SENT, decoded sound per chunk), music (POW, the sound the music
               map listens to, per chunk). A new kind is one more @kind function; the others are not touched.
   chunks      30 s each. A chunk is computed from MARGIN_S before its start to MARGIN_S after its end and keeps only
-              its own 30 s, so the chunks join without seams (a decoder needs a little run-up).
-  key         the file's sha256 (a replaced reference never hits) + the kind's version (changed code never hits).
+              its own 30 s, so the chunks join without seams (a decoder needs a little run-up). Every chunk is on the
+              file's time axis, the one ffmpeg -ss uses (chunk 0 too, when the sound starts after the picture).
+  key         the file's sha256 (a replaced reference never hits) + the kind's version, chunk length, margin and rates
+              in the folder name (changed code or settings never hit), e.g. music-v1-chunk30s-margin1s-onsets12000-bass4000.
   safe        written under a temporary name, then renamed: a half-written entry is never read, a corrupt one is
               computed again. A lock file per entry (flock: threads and processes) makes two clips that need the
               same missing chunk compute it once; the second waits and reads it.
@@ -32,7 +34,7 @@ from pathlib import Path
 
 import numpy as np
 
-from glow.media import decode_audio, probe
+from glow.media import audio_delay, decode_audio, probe
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE_DIR = ROOT / "runs" / "cache" / "ref"
@@ -70,10 +72,11 @@ _HASHES: dict[tuple, str] = {}
 
 
 def file_hash(path: str | Path) -> str:
-    """sha256 of the file's bytes, computed once per version of the file (same path, inode, size and mtime)."""
+    """sha256 of the file's bytes, computed once per version of the file (same path, inode, size, mtime and ctime:
+    a rewrite that puts the old mtime back still changes the ctime)."""
     p = Path(path).resolve()
     st = p.stat()
-    key = (str(p), st.st_ino, st.st_size, st.st_mtime_ns)
+    key = (str(p), st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
     if key not in _HASHES:
         h = hashlib.sha256()
         with open(p, "rb") as f:
@@ -84,28 +87,35 @@ def file_hash(path: str | Path) -> str:
 
 
 # ------------------------------------------------------------------ stats per run
-_STATS: ContextVar[dict | None] = ContextVar("refcache_stats", default=None)
+_STATS: ContextVar[tuple[dict, set] | None] = ContextVar("refcache_stats", default=None)
 
 
 @contextmanager
 def counting():
-    """Count hits and misses of everything that runs inside (one clip): {hits, misses, seconds_saved, by_kind}."""
-    stats = {"hits": 0, "misses": 0, "seconds_saved": 0.0, "by_kind": {}}
-    token = _STATS.set(stats)
+    """Count what everything inside (one clip) got from the cache: {hits, misses, reused, seconds_saved, by_kind}.
+    hits: entries that were there before (another clip, an earlier run); misses: computed now; reused: computed in
+    this run and read again (SENT stores a chunk, POW reads it). So "another clip's work was reused" is hits > 0, and
+    "nothing was computed" is misses == 0."""
+    stats = {"hits": 0, "misses": 0, "reused": 0, "seconds_saved": 0.0, "by_kind": {}}
+    token = _STATS.set((stats, set()))
     try:
         yield stats
     finally:
         _STATS.reset(token)
 
 
-def _count(kind_name: str, hit: bool, seconds: float) -> None:
-    stats = _STATS.get()
-    if stats is None:
+def _count(kind_name: str, file: Path, hit: bool, seconds: float) -> None:
+    ctx = _STATS.get()
+    if ctx is None:
         return
-    one = stats["by_kind"].setdefault(kind_name, {"hits": 0, "misses": 0})
-    one["hits" if hit else "misses"] += 1
-    stats["hits" if hit else "misses"] += 1
-    if hit:
+    stats, computed_now = ctx
+    if not hit:
+        computed_now.add(file)
+    outcome = "misses" if not hit else "reused" if file in computed_now else "hits"
+    one = stats["by_kind"].setdefault(kind_name, {"hits": 0, "misses": 0, "reused": 0})
+    one[outcome] += 1
+    stats[outcome] += 1
+    if outcome == "hits":
         stats["seconds_saved"] = round(stats["seconds_saved"] + seconds, 3)
 
 
@@ -155,10 +165,10 @@ def _entry(file: Path, kind_name: str, compute: Callable[[], dict[str, np.ndarra
                 arrays = compute()
                 seconds = time.perf_counter() - t0
                 _save(file, {**arrays, "_seconds": np.float64(seconds)})
-                _count(kind_name, hit=False, seconds=seconds)
+                _count(kind_name, file, hit=False, seconds=seconds)
                 return arrays
     seconds = float(found.pop("_seconds", 0.0))
-    _count(kind_name, hit=True, seconds=seconds)
+    _count(kind_name, file, hit=True, seconds=seconds)
     return found
 
 
@@ -167,11 +177,26 @@ def _chunk(k: Kind, path: Path, i: int) -> dict[str, np.ndarray]:
     c0, c1 = i * CHUNK_S, (i + 1) * CHUNK_S
     a = max(0.0, c0 - k.margin_s)
     out = k.compute(path, a, c1 + k.margin_s)
+    # from 0, ffmpeg starts at the first audio sample; from anywhere else, at that time of the file. When the sound
+    # starts after the picture, put the gap in front: chunk 0 then has the same time axis as the others and as -ss.
+    delay = audio_delay(path) if a == 0 else 0.0
     own = {}
     for name, rate in k.rates.items():
+        y = out[name]
+        if round(delay * rate):
+            y = np.concatenate([np.zeros(round(delay * rate), y.dtype), y])
         lo = round(c0 * rate) - round(a * rate)
-        own[name] = out[name][lo:lo + round(c1 * rate) - round(c0 * rate)]
+        own[name] = y[lo:lo + round(c1 * rate) - round(c0 * rate)]
     return own
+
+
+def _folder(kind_name: str, k: Kind) -> str:
+    """Everything that decides what an entry holds is in its folder's name, so changing any of it never reads old
+    entries: the version, and for chunked kinds the chunk length, the margin and each array's rate."""
+    if k.rates is None:
+        return f"{kind_name}-v{k.version}"
+    rates = "-".join(f"{name}{rate}" for name, rate in k.rates.items())
+    return f"{kind_name}-v{k.version}-chunk{CHUNK_S:g}s-margin{k.margin_s:g}s-{rates}"
 
 
 # ------------------------------------------------------------------ the API
@@ -185,7 +210,7 @@ def get(ref: str | Path, kind_name: str, start_s: float = 0.0, end_s: float | No
         raise KeyError(f"unknown cache kind {kind_name!r} (known: {', '.join(KINDS)}); import the module that defines it")
     k = KINDS[kind_name]
     path = Path(ref)
-    folder = (root or CACHE_DIR) / file_hash(path) / f"{kind_name}-v{k.version}"
+    folder = (root or CACHE_DIR) / file_hash(path) / _folder(kind_name, k)
     if k.rates is None:
         return _entry(folder / "all.npz", kind_name, lambda: k.compute(path, 0.0, math.inf))
 

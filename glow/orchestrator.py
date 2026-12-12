@@ -28,8 +28,8 @@ def run(fan_clip: str | Path, run_dir: str | Path | None = None, render: bool = 
     report: one line per agent, the EDL problems (if any), the checks, the timings.
 
     on_step gets {"step", "state": "started"} before each step and {"step", "state": "done", "line"} after it, so
-    the web app can show every agent's progress live. report["cache"] says what the reference cache already had:
-    {hits, misses, seconds_saved, by_kind} (glow/refcache.py)."""
+    the web app can show every agent's progress live. report["cache"] says what came from the reference cache:
+    {hits (from earlier clips), misses (computed now), reused, seconds_saved, by_kind} (glow/refcache.counting)."""
     from glow.render import render as render_edl
     from glow.verify import verify
 

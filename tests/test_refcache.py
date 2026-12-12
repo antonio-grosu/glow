@@ -1,7 +1,8 @@
 """The reference cache (glow/refcache.py): every part of a reference is analysed once, and nothing changes because of it.
 
 Without footage: a synthetic 110 s concert (150 BPM, drops at 16, 60 and 92 s; the one at 60 s sits on a chunk edge)
-written as wav and as AAC, and two fake kinds ("clock", "slow") that make hits, misses and locks easy to count.
+written as wav and as AAC, the same concert as an mp4 whose sound starts after its picture, and two fake kinds
+("clock", "slow") that make hits, misses and locks easy to count.
 With footage (needs_footage): fan_01 ... fan_06 with an empty cache, then a warm one.
 """
 from __future__ import annotations
@@ -18,12 +19,12 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from scipy.signal import butter, sosfilt
+from scipy.signal import butter, correlate, sosfilt
 
 from glow import refcache
 from glow.agents import sent as SENT
 from glow.agents import sync as SYNC
-from glow.media import decode_audio, probe
+from glow.media import audio_delay, decode_audio, probe
 from glow.music import music_map
 from tests.conftest import ROOT, needs_footage
 
@@ -80,10 +81,8 @@ def refs(tmp_path_factory) -> dict[str, Path]:
 
 @pytest.fixture
 def ref(tmp_path) -> Path:
-    """A reference file for the fake kinds: only its bytes matter (its hash is the key)."""
-    p = tmp_path / "reference.bin"
-    p.write_bytes(b"reference recording v1" * 100)
-    return p
+    """A reference file for the fake kinds: a second of silence (its hash is the key)."""
+    return write(tmp_path / "reference.wav", np.zeros(SR, np.float32), "-c:a", "pcm_s16le")
 
 
 # fake kinds: "clock" gives 10 values per second, each value its own time; "slow" is the same, but takes 0.5 s
@@ -91,20 +90,25 @@ def ref(tmp_path) -> Path:
 CALLS_DIR: Path | None = None
 
 
-@refcache.kind("clock", version=1, rates={"t": 10})
 def clock(path: Path, start_s: float, end_s: float) -> dict[str, np.ndarray]:
     return {"t": np.arange(round(start_s * 10), round(end_s * 10)) / 10}
 
 
-@refcache.kind("slow", version=1, rates={"t": 10})
 def slow(path: Path, start_s: float, end_s: float) -> dict[str, np.ndarray]:
     (CALLS_DIR / uuid.uuid4().hex).touch()
     time.sleep(0.5)
     return clock(path, start_s, end_s)
 
 
-def chunk_files(cache: Path, kind: str) -> list[str]:
-    return sorted(p.name for p in cache.glob(f"*/{kind}/*.npz"))
+@pytest.fixture(autouse=True)
+def fake_kinds(monkeypatch):
+    """Registered for each test only: the real kinds are untouched afterwards."""
+    for name, fn in (("clock", clock), ("slow", slow)):
+        monkeypatch.setitem(refcache.KINDS, name, refcache.Kind(fn, version=1, rates={"t": 10}, margin_s=refcache.MARGIN_S))
+
+
+def chunk_files(cache: Path, kind: str, version: int = 1) -> list[str]:
+    return sorted(p.name for p in cache.glob(f"*/{kind}-v{version}-*/*.npz"))
 
 
 # ------------------------------------------------------------------ the cache itself
@@ -116,8 +120,22 @@ def test_miss_then_hit(ref, cache):
     assert np.array_equal(a, np.arange(123, 200) / 10) and np.array_equal(a, b)
     assert (first["misses"], first["hits"]) == (1, 0)
     assert (second["misses"], second["hits"]) == (0, 1)
-    assert second["by_kind"] == {"clock": {"hits": 1, "misses": 0}}
-    assert chunk_files(cache, "clock-v1") == ["00000.npz"]
+    assert second["by_kind"] == {"clock": {"hits": 1, "misses": 0, "reused": 0}}
+    assert chunk_files(cache, "clock") == ["00000.npz"]
+    assert [p.parent.name for p in cache.glob("*/*/00000.npz")] == ["clock-v1-chunk30s-margin1s-t10"]
+
+
+def test_a_hit_is_an_entry_from_before_the_run_not_one_this_run_computed(ref):
+    """Within one clip, SENT stores a chunk and POW reads it again: that is "reused", not a hit. A hit means another
+    clip (or an earlier run) had done the work."""
+    with refcache.counting() as cold:
+        refcache.get(ref, "clock", 0, 10)
+        refcache.get(ref, "clock", 5, 15)
+    with refcache.counting() as warm:
+        refcache.get(ref, "clock", 0, 10)
+        refcache.get(ref, "clock", 5, 15)
+    assert (cold["misses"], cold["reused"], cold["hits"]) == (1, 1, 0)
+    assert (warm["misses"], warm["reused"], warm["hits"]) == (0, 0, 2)
 
 
 def test_seconds_saved_is_the_stored_compute_time(ref, tmp_path):
@@ -136,7 +154,7 @@ def test_a_partial_overlap_computes_only_the_missing_chunks(ref, cache):
     assert (a["misses"], a["hits"]) == (2, 0)
     assert (b["misses"], b["hits"]) == (1, 1)
     assert np.array_equal(t, np.arange(350, 700) / 10)          # stitched without a gap or a repeat
-    assert chunk_files(cache, "clock-v1") == ["00000.npz", "00001.npz", "00002.npz"]
+    assert chunk_files(cache, "clock") == ["00000.npz", "00001.npz", "00002.npz"]
 
 
 def test_windows_on_and_across_chunk_edges(ref):
@@ -153,7 +171,25 @@ def test_a_version_bump_is_never_served_old_entries(ref, cache, monkeypatch):
     with refcache.counting() as v2:
         refcache.get(ref, "clock", 0, 10)
     assert (v2["misses"], v2["hits"]) == (1, 0)
-    assert chunk_files(cache, "clock-v1") == chunk_files(cache, "clock-v2") == ["00000.npz"]
+    assert chunk_files(cache, "clock", 1) == chunk_files(cache, "clock", 2) == ["00000.npz"]
+
+
+def test_a_new_chunk_length_or_rate_is_never_served_old_entries(refs, monkeypatch):
+    """Changing CHUNK_S, or a rate (e.g. music.ENV_SR) without a version bump, must not read entries cut differently."""
+    refcache.get(refs["wav"], "audio48k", 0, 60)
+    monkeypatch.setattr(refcache, "CHUNK_S", 20.0)
+    with refcache.counting() as shorter:
+        y = refcache.get(refs["wav"], "audio48k", 25.0, 35.0)["y"]
+    assert shorter["hits"] == 0 and np.array_equal(y, decode_audio(refs["wav"], 48000, start=25.0, dur=10.0))
+    monkeypatch.setattr(refcache, "CHUNK_S", 30.0)
+    monkeypatch.setitem(refcache.KINDS, "clock", dataclasses.replace(refcache.KINDS["clock"], rates={"t": 20}))
+    refcache.get(refs["wav"], "clock", 0, 5)
+    with refcache.counting() as faster:
+        t = refcache.get(refs["wav"], "clock", 0, 5)["t"]
+    monkeypatch.setitem(refcache.KINDS, "clock", dataclasses.replace(refcache.KINDS["clock"], rates={"t": 10}))
+    with refcache.counting() as back:
+        refcache.get(refs["wav"], "clock", 0, 5)
+    assert faster["hits"] == 1 and len(t) == 100 and back["misses"] == 1
 
 
 @pytest.mark.parametrize("how", ["renamed over", "written in place"])
@@ -166,7 +202,7 @@ def test_a_replaced_reference_never_hits(ref, tmp_path, how):
     if how == "renamed over":
         os.replace(b, target)
     else:
-        time.sleep(0.01)
+        time.sleep(0.05)                                        # file times tick every few ms
         target.write_bytes(b.read_bytes())
     with refcache.counting() as after:
         new = refcache.get(target, "audio48k", 0.5, 3.0)["y"]
@@ -217,7 +253,7 @@ def test_the_same_missing_chunk_needed_twice_at_once_is_computed_once_processes(
 @pytest.mark.parametrize("damage", ["garbage", "cut in half", "one byte flipped", "empty"])
 def test_a_corrupt_entry_is_computed_again(ref, cache, damage):
     refcache.get(ref, "clock", 0, 10)
-    (entry,) = cache.glob("*/clock-v1/00000.npz")
+    (entry,) = cache.glob("*/clock-v1-*/00000.npz")
     data = entry.read_bytes()
     if damage == "garbage":
         entry.write_bytes(b"not an npz at all")
@@ -246,7 +282,7 @@ def test_a_writer_that_dies_mid_write_leaves_no_entry(ref, cache, monkeypatch):
         m.setattr(refcache.np, "savez", dies)
         with pytest.raises(OSError):
             refcache.get(ref, "clock", 0, 10)
-    assert chunk_files(cache, "clock-v1") == []
+    assert chunk_files(cache, "clock") == []
     assert not list(cache.rglob("*.tmp"))                           # the half-written file is removed too
     with refcache.counting() as s:
         refcache.get(ref, "clock", 0, 10)
@@ -255,8 +291,23 @@ def test_a_writer_that_dies_mid_write_leaves_no_entry(ref, cache, monkeypatch):
 
 def test_the_file_hash_is_computed_once_per_version_of_the_file(ref, monkeypatch):
     first = refcache.file_hash(ref)
-    monkeypatch.setattr(refcache.hashlib, "sha256", lambda: pytest.fail("hashed again"))
-    assert refcache.file_hash(ref) == first
+    with monkeypatch.context() as m:
+        m.setattr(refcache.hashlib, "sha256", lambda: pytest.fail("hashed again"))
+        assert refcache.file_hash(ref) == first
+
+
+def test_a_rewrite_that_puts_the_old_mtime_back_is_a_new_file(ref):
+    """cp -p, tar or rsync -t can rewrite a file in place with the same size and mtime; its ctime still changes."""
+    old = refcache.file_hash(ref)
+    st = ref.stat()
+    time.sleep(0.05)
+    data = bytearray(ref.read_bytes())
+    data[-1000:] = bytes(range(256)) * 3 + bytes(232)
+    with open(ref, "r+b") as f:
+        f.write(data)
+    os.utime(ref, ns=(st.st_atime_ns, st.st_mtime_ns))
+    assert (ref.stat().st_size, ref.stat().st_mtime_ns) == (st.st_size, st.st_mtime_ns)
+    assert refcache.file_hash(ref) != old
 
 
 def test_an_unknown_kind_says_which_kinds_exist(ref):
@@ -352,7 +403,74 @@ def test_music_map_reads_only_what_it_needs(refs):
     the drops' context 30 s around the beats, about 14-101 s (chunks 0-3, two of them already there)."""
     with refcache.counting() as s:
         music_map(refs["wav"], 52.0, 64.0, cached=True)
-    assert s["by_kind"] == {"music": {"misses": 4, "hits": 2}, "audio48k": {"misses": 2, "hits": 0}}, s
+    assert s["by_kind"] == {"music": {"misses": 4, "reused": 2, "hits": 0},
+                            "audio48k": {"misses": 2, "reused": 0, "hits": 0}}, s
+
+
+# ------------------------------------------------------------------ a reference whose sound starts after its picture
+def concert_with_a_melody(seconds: float) -> np.ndarray:
+    """The concert plus a random note every 0.2 s, so that no two moments sound alike (SYNC is sure where a clip is)."""
+    y = concert(seconds).astype(np.float64)
+    rng = np.random.default_rng(7)
+    t = np.arange(int(0.2 * SR)) / SR
+    for k in range(int(seconds / 0.2) - 1):
+        i = int(k * 0.2 * SR)
+        y[i:i + len(t)] += 0.15 * np.sin(2 * np.pi * 220 * 2 ** (rng.integers(0, 24) / 12) * t) * np.exp(-8 * t)
+    return (y / np.abs(y).max() * 0.8).astype(np.float32)
+
+
+def mp4(path: Path, wav: Path, seconds: float, *audio_in: str) -> Path:
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc=size=320x240:rate=30:duration={seconds}",
+                    *audio_in, "-i", str(wav), "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-preset", "ultrafast",
+                    "-c:a", "aac", "-b:a", "160k", str(path)], check=True)
+    return path
+
+
+@pytest.fixture(scope="module")
+def late_sound(tmp_path_factory) -> tuple[Path, Path]:
+    """A 60 s mp4 reference whose sound starts about 28 ms after its picture (common in camera files and in files cut
+    with -c copy), and a phone clip of 12-24 s of the same concert."""
+    d = tmp_path_factory.mktemp("late")
+    y = concert_with_a_melody(60.0)
+    ref = mp4(d / "stage.mp4", write(d / "concert.wav", y, "-c:a", "pcm_s16le"), 60.2, "-itsoffset", "0.05")
+    phone = y[12 * SR:24 * SR] * 0.7 + 0.01 * np.random.default_rng(1).standard_normal(12 * SR).astype(np.float32)
+    clip = mp4(d / "phone.mp4", write(d / "phone.wav", phone.astype(np.float32), "-c:a", "pcm_s16le"), 12.0)
+    return ref, clip
+
+
+def lag_samples(a: np.ndarray, b: np.ndarray, max_lag: int = 4800) -> int:
+    """How many samples later b's sound comes in a (0 = aligned), searched within +-max_lag."""
+    cc = correlate(a, b, mode="full", method="fft")
+    mid = len(b) - 1
+    return int(np.argmax(cc[mid - max_lag:mid + max_lag + 1])) - max_lag
+
+
+def test_a_reference_whose_sound_starts_after_its_picture(late_sound):
+    """From 0, ffmpeg starts at the first audio sample; from anywhere else (-ss), at that time of the file. Chunk 0
+    must use the file's time like every other chunk and like the direct decodes, or SENT subtracts the wrong moment
+    and POW's beats move by the delay (measured before the fix: +28 ms lag, beats up to 29 ms off)."""
+    ref, clip = late_sound
+    assert 0.02 <= audio_delay(ref) <= 0.04
+    sync = SYNC.align(clip, ref)
+    assert sync["status"] == "ok", sync
+    off = sync["ref_offset_s"]
+    phone = decode_audio(clip, SR)
+    n = len(phone)
+    direct = SENT.reference_window(ref, off, n, cached=False)
+    cached = SENT.reference_window(ref, off, n)
+    assert lag_samples(phone, cached) == lag_samples(phone, direct)
+    for start in (off, off + 14.0):                             # inside chunk 0, then across the 30 s chunk edge
+        direct = SENT.reference_window(ref, start, n, cached=False)
+        cached = SENT.reference_window(ref, start, n)
+        for part in (slice(0, 3 * SR), slice(n - 3 * SR, n)):
+            assert abs(lag_samples(direct[part], cached[part])) <= 1, (start, part)
+    before = music_map(ref, off, off + 12.0, offset_s=-off)
+    after = music_map(ref, off, off + 12.0, offset_s=-off, cached=True)
+    assert len(after["beats"]) == len(before["beats"]) and len(after["drops"]) == len(before["drops"]) >= 1
+    assert np.abs(np.array(after["beats"]) - np.array(before["beats"])).max() <= 0.001
+    assert all(abs(a["t"] - b["t"]) <= 0.001 for a, b in zip(after["drops"], before["drops"], strict=True))
+    # the fingerprint is the whole file from its first audio sample, as before the cache: not shifted
+    assert np.array_equal(SYNC.reference_fingerprint(ref), SYNC.fingerprint(ref))
 
 
 # ------------------------------------------------------------------ the synthetic footage (fan_01 ... fan_06)
@@ -382,7 +500,8 @@ def test_footage_empty_cache_then_warm(tmp_path):
                 out[fan] = _reference_side(clip, syncs[fan], cached=True)
         passes.append((stats, out))
     (cold_stats, cold), (warm_stats, warm) = passes
-    assert sum(s["misses"] for s in cold_stats.values()) > 0
+    first = cold_stats[FANS[0]]
+    assert first["misses"] > 0 and first["hits"] == 0                  # nothing was there before the first clip
     assert all(s["misses"] == 0 and s["hits"] > 0 for s in warm_stats.values()), warm_stats
     for fan in FANS:
         assert np.array_equal(cold[fan]["sent_ref"], warm[fan]["sent_ref"])

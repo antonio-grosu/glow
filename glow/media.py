@@ -116,3 +116,18 @@ def show_path(path: str | Path) -> str:
 def command_hint(cmd: str) -> str:
     """How to type a command: with the docker prefix when we are running inside the container."""
     return f"docker compose run --rm glow {cmd}" if Path("/.dockerenv").exists() else cmd
+
+
+def audio_delay(path: str | Path) -> float:
+    """How long after the start of the file its sound starts (s, >= 0; often a few ms in camera files). ffmpeg -ss X
+    reads from time X of the file, but from 0 it starts at the first audio sample: that decode is this much early.
+    Not cached: a reference replaced at the same path must be read again."""
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=start_time:stream=codec_type,start_time",
+                          "-of", "json", str(path)], capture_output=True, text=True)
+    if out.returncode != 0:
+        raise FFmpegError(f"ffprobe cannot read {path}: {out.stderr.strip()}")
+    info = json.loads(out.stdout)
+    audio = next((s for s in info["streams"] if s["codec_type"] == "audio"), {})
+    starts = [d.get("start_time") for d in (audio, info.get("format", {}))]
+    a, f = (float(x) if x not in (None, "N/A") else 0.0 for x in starts)
+    return max(0.0, a - f)

@@ -12,10 +12,12 @@ Nothing here is read from footage/metadata.json: the beats and drops are heard, 
    4 beats before it, AND the section it starts is the loudest kind of section in the surrounding minute.
    (The bass coming in at the start of a build-up is a big rise too, but it is far quieter than the drop.)
 3. Cache. For a reference (cached=True) the sound is read from glow/refcache.py, decoded once per 30 s chunk whoever's
-   clip needs it. Tempo, grid, phase and drops are still fitted per window on the same samples, so nothing changes.
+   clip needs it. Tempo, grid, phase and drops are still fitted per window, on the same sound. The cached window starts
+   on the 12 kHz / 4 kHz sample grid, a direct decode exactly at start_s: up to half a sample apart (42 / 125 us).
+   Windows that start on the grid give exactly the same beats and drops (99 of 99 on a 130 s test reference); others
+   can move by a little (up to 1.7 ms in 1 of 30 test windows; the beats are held to 20 ms).
    (Fitting per chunk and stitching was measured and rejected: the beat tracker depends on the window it is given, and
-   on a 130 s test reference stitched beats were up to 20 ms off and lost a beat at chunk edges. Per window on the
-   cached sound, 99 of 99 windows gave exactly the same beats and drops.)
+   stitched beats were up to 20 ms off and lost a beat at chunk edges.)
 
     python -m glow.music footage/official/stage_cam.mp4 [start_s end_s]
 """
