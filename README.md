@@ -45,7 +45,15 @@ You only install Docker.
    docker compose run --rm glow python scripts/sync_demo_edl.py   # the demo edit with SYNC's offset, rendered and checked
    ```
    `sync.png` shows how it decided.
-8. **Start the API:** `docker compose up`, then open http://127.0.0.1:8000/health. Stop it with Ctrl+C.
+8. **SENT: find the emotion and plan the mix:**
+   ```bash
+   docker compose run --rm glow python -m glow.agents.sent footage/fans/fan_01.mp4
+   docker compose run --rm glow python -m glow.agents.sent --eval          # score against the ground truth
+   docker compose run --rm glow python scripts/sent_demo_edl.py            # SYNC -> SENT -> render -> checks
+   ```
+   The tests that measure the voice need the clean voice of the test footage once:
+   `docker compose run --rm glow python scripts/sent_ground_truth.py`.
+9. **Start the API:** `docker compose up`, then open http://127.0.0.1:8000/health. Stop it with Ctrl+C.
 
 ### Good to know
 

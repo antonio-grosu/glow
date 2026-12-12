@@ -23,3 +23,5 @@ web/tools/footage/out/
 
 # Python tests
 .pytest_cache/
+demo/*.jpg
+demo/verify.json

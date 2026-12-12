@@ -52,22 +52,46 @@ def _fit(layout: str, w: int, h: int) -> str:
     return f"scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black"
 
 
-def _audio_chain(edl: E.EDL, fan_input: int) -> tuple[str, list[dict]]:
-    """Filtergraph for the soundtrack (ends in [acat]) + per-segment audio plan."""
+def audio_inputs(edl: E.EDL, root: Path) -> list[Path]:
+    """The sound files the soundtrack is made of: the fan's recording, plus SENT's near sound if the EDL uses it."""
+    files = [E.resolve(edl.sources[edl.audio.source].path, root)]
+    if edl.audio.near_stem:
+        files.append(E.resolve(edl.audio.near_stem, root))
+    return files
+
+
+def near_factor(near_gain_db: float) -> float:
+    """fan + k * near raises (k > 0) or lowers (k < 0) only the sound near the phone by near_gain_db."""
+    return 10 ** (near_gain_db / 20) - 1
+
+
+def _audio_chain(edl: E.EDL, first_input: int) -> tuple[str, list[dict]]:
+    """Filtergraph for the soundtrack (ends in [acat]) + per-segment audio plan.
+    Inputs: the fan recording at first_input, SENT's near sound at first_input + 1 (if the EDL has one)."""
     fps = edl.output.fps
     n = len(edl.segments)
-    parts = [f"[{fan_input}:a]aresample={AUDIO_SR},asplit={n}" + "".join(f"[as{i}]" for i in range(n))]
+    near = edl.audio.near_stem is not None
+    mono = "aformat=channel_layouts=mono"    # a plain wav does not say it is mono; amerge needs to know
+    parts = [f"[{first_input}:a]aresample={AUDIO_SR},{mono},asplit={n}" + "".join(f"[as{i}]" for i in range(n))]
+    if near:
+        parts.append(f"[{first_input + 1}:a]aresample={AUDIO_SR},{mono},asplit={n}" + "".join(f"[ns{i}]" for i in range(n)))
     plan = []
     for i, s in enumerate(edl.segments):
         frames = E.segment_frames(s, fps)
         start = round(E.fan_audio_start(edl, s) * AUDIO_SR)
         length = frames * AUDIO_SR // fps
         dur = length / AUDIO_SR
-        parts.append(
-            f"[as{i}]atrim=start_sample={start}:end_sample={start + length},asetpts=PTS-STARTPTS,"
-            f"volume={s.audio.gain_db}dB,afade=t=in:d={FADE_S},afade=t=out:st={dur - FADE_S:.6f}:d={FADE_S}[ac{i}]"
-        )
-        plan.append({"fan_audio_start_s": start / AUDIO_SR, "samples": length, "gain_db": s.audio.gain_db})
+        trim = f"atrim=start_sample={start}:end_sample={start + length},asetpts=PTS-STARTPTS"
+        finish = f"volume={s.audio.gain_db}dB,afade=t=in:d={FADE_S},afade=t=out:st={dur - FADE_S:.6f}:d={FADE_S}[ac{i}]"
+        if near:
+            # same moment from both files, then: fan + k * near (the concert part of the recording is untouched)
+            parts.append(f"[as{i}]{trim}[af{i}]")
+            parts.append(f"[ns{i}]{trim}[nf{i}]")
+            parts.append(f"[af{i}][nf{i}]amerge=inputs=2,pan=mono|c0=c0{near_factor(s.audio.near_gain_db):+.6f}*c1,{finish}")
+        else:
+            parts.append(f"[as{i}]{trim},{finish}")
+        plan.append({"fan_audio_start_s": start / AUDIO_SR, "samples": length, "gain_db": s.audio.gain_db,
+                     "near_gain_db": s.audio.near_gain_db})
     parts.append("".join(f"[ac{i}]" for i in range(n)) + f"concat=n={n}:v=0:a=1[acat]")
     return ";".join(parts), plan
 
@@ -86,10 +110,10 @@ def _master(gain_db: float) -> str:
 
 
 def _measure(edl: E.EDL, root: Path, master: str | None) -> dict:
-    fan_path = E.resolve(edl.sources[edl.audio.source].path, root)
     graph, _ = _audio_chain(edl, 0)
     graph += f";[acat]{master + ',' if master else ''}loudnorm=I={edl.audio.loudness_lufs}:TP={TRUE_PEAK_DB}:LRA=11:print_format=json[aout]"
-    log = run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(fan_path), "-filter_complex", graph, "-map", "[aout]", "-f", "null", "-"])
+    inputs = [arg for f in audio_inputs(edl, root) for arg in ("-i", str(f))]
+    log = run(["ffmpeg", "-hide_banner", "-nostats", *inputs, "-filter_complex", graph, "-map", "[aout]", "-f", "null", "-"])
     return _last_json(log)
 
 
@@ -124,9 +148,10 @@ def build_command(edl: E.EDL, out_path: Path, overlay_pngs: list[Path], loud: di
     n = len(edl.segments)
     graph.append("".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0[vcat]")
 
-    fan_input = n
-    cmd += ["-i", str(E.resolve(edl.sources[edl.audio.source].path, root))]
-    agraph, aplan = _audio_chain(edl, fan_input)
+    sound = audio_inputs(edl, root)
+    for f in sound:
+        cmd += ["-i", str(f)]
+    agraph, aplan = _audio_chain(edl, n)
     for seg, a in zip(segs, aplan, strict=True):
         seg.update(a)
     graph.append(agraph)
@@ -136,7 +161,7 @@ def build_command(edl: E.EDL, out_path: Path, overlay_pngs: list[Path], loud: di
 
     last = "vcat"
     for j, (o, png) in enumerate(zip(edl.overlays, overlay_pngs, strict=True)):
-        k = fan_input + 1 + j
+        k = n + len(sound) + j
         cmd += ["-i", str(png)]
         graph.append(f"[{last}][{k}:v]overlay=0:0:enable='between(t,{o.start_s},{o.end_s})'[ov{j}]")
         last = f"ov{j}"
