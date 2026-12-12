@@ -219,11 +219,11 @@ def test_headline_is_the_largest_ratio_with_enough_clips(fixed_rows):
     assert echo.insights(fixed_rows, "simulated", min_n=11)["headline"] is None   # every group too small
 
 
-def rows_of(*groups: tuple[str, float, int, int]) -> list[dict]:
+def rows_of(*groups: tuple[str, float, int, int], simulated: bool = True) -> list[dict]:
     """(hook_type, cut_len_s, views, how many clips): everything else the same for every clip."""
     return [echo.insight_row({"hook_type": hook, "duration_bucket": "≤15 s", "cut_len_bucket": echo.cut_len_bucket(cut),
                               "official_bucket": "0%", "slow_motion": False}, views, views // 10, "beachplease",
-                             simulated=True)
+                             simulated=simulated)
             for hook, cut, views, n in groups for _ in range(n)]
 
 
@@ -243,6 +243,37 @@ def test_a_tie_goes_to_the_first_in_panel_order():
     # inside one dimension: scream and singing both x30 (overall median 10), scream comes first in the panel
     out = echo.insights(rows_of(("singing", 1.5, 300, 5), ("scream", 1.5, 300, 5), ("none", 1.5, 10, 11)), "simulated")
     assert out["headline"] == {"dimension": "hook_type", "value": "scream", "vs_overall": 30.0}
+
+
+def test_one_festivals_simulated_headline_needs_20_clips_in_and_out_of_the_group():
+    """10 screams at 1000 views among 40 clips: x10, but only 10 clips. Fine for all festivals and for real data; not
+    for one festival's slice of the simulated data, where groups that small headline on noise."""
+    groups_ = (("scream", 1.5, 1000, 10), ("none", 1.5, 100, 30))
+    scream = {"dimension": "hook_type", "value": "scream", "vs_overall": 10.0}
+    assert echo.insights(rows_of(*groups_), "simulated")["headline"] == scream
+    assert echo.insights(rows_of(*groups_, simulated=False), "real", "beachplease")["headline"] == scream
+    sliced = echo.insights(rows_of(*groups_), "simulated", "beachplease")
+    assert sliced["headline"] is None
+    g = groups(sliced, "hook_type")["scream"]
+    assert (g["n"], g["vs_overall"], g["low_sample"]) == (10, 10.0, False)        # still listed, not greyed
+    # 25 screams of 40 (13 at 2000, 12 at 500; overall median 500): x4, enough inside, but only 15 clips outside
+    big = rows_of(("scream", 1.5, 2000, 13), ("scream", 1.5, 500, 12), ("none", 1.5, 100, 15))
+    assert echo.insights(big, "simulated")["headline"] == {"dimension": "hook_type", "value": "scream", "vs_overall": 4.0}
+    assert echo.insights(big, "simulated", "beachplease")["headline"] is None
+    assert echo.insights(rows_of(("scream", 1.5, 1000, 20), ("none", 1.5, 100, 40)), "simulated", "beachplease")["headline"] == \
+        {"dimension": "hook_type", "value": "scream", "vs_overall": 10.0}
+
+
+@pytest.mark.parametrize("festival, headline", [
+    (None, ("hook_type", "scream_drop", 1.33)), ("beachplease", ("hook_type", "scream_drop", 1.48)),
+    ("galaxia", ("duration_bucket", "15–30 s", 1.44)), ("nebulax", ("cut_len_bucket", "1–2 s", 1.43)),
+    ("stardust", ("cut_len_bucket", "1–2 s", 1.1)), ("retrograde", ("official_bucket", "1–20%", 1.36)),
+    ("rockdays", None), ("zilelemarii", None), ("kpopdays", None),
+])
+def test_simulated_headlines_per_festival(festival, headline):
+    """Each agrees with the generator's invented effects; kpopdays no longer headlines 0% official (effect 0.85)."""
+    h = echo.insights(echo.load_simulated(), "simulated", festival)["headline"]
+    assert (h and (h["dimension"], h["value"], h["vs_overall"])) == headline
 
 
 def test_dimensions_keys_and_labels_match_the_staff_panel(fixed_rows):

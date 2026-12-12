@@ -8,7 +8,8 @@
    clips whose latest post snapshot comes from TikTok itself; simulated stats never count as real.
 3. insights(rows, source, festival, min_n): median views and shares per kind of edit, exactly the JSON of
    GET /api/staff/insights/edits. Medians, not means, so one viral clip does not decide. No completion rate anywhere
-   (team decision Q7). Groups with fewer than min_n clips are marked low_sample and never make the headline.
+   (team decision Q7). Groups with fewer than min_n clips are marked low_sample and never make the headline;
+   the headline is a group that beats the average clip, or none.
 
 ECHO learning from this data (changing POW / HOOK's parameters) is a later story.
 
@@ -33,6 +34,11 @@ from glow.media import show_path
 ROOT = Path(__file__).resolve().parent.parent.parent
 MOCK_CSV = ROOT / "data" / "echo_mock.csv"
 MIN_N = 5
+# The headline of one festival's slice of the SIMULATED data needs this many clips in the group and as many outside
+# it. The generator gives festivals no effect, so in a slice of 28-276 clips a group of 5-15 headlines on noise
+# (kpopdays: "0% official" x1.87, though the invented effect of 0% is 0.85), and a group that is nearly the whole
+# slice can only be about x1. Groups are still listed, and low_sample stays n < min_n.
+SIMULATED_FESTIVAL_MIN_N = 20
 SOURCES = ("real", "simulated")
 
 # Festival ids: the backend's one list of festivals (glow/festivals.py), in its order.
@@ -178,6 +184,8 @@ def insights(rows: list[dict], source: str, festival: str | None = None, min_n: 
     vs_overall = the group's median views / the median views of all clips, both as shown, to 2 decimals (half up).
     headline = the group with the largest vs_overall among those with n >= min_n, and only if it is above 1 (it beats
     the average clip); otherwise None. On a tie, the first in panel order wins (DIMENSIONS: dimension, then group).
+    For the simulated source filtered to one festival, the headline also needs SIMULATED_FESTIVAL_MIN_N clips in the
+    group and as many outside it.
     Groups without clips are left out; no clips at all gives overall None, no dimensions and no headline.
     Every row's `simulated` flag must match the source (ValueError otherwise): simulated stats never count as real."""
     if source not in SOURCES:
@@ -209,9 +217,12 @@ def insights(rows: list[dict], source: str, festival: str | None = None, min_n: 
                            "low_sample": len(members) < min_n})
         out["dimensions"].append({"key": key, "label": label, "groups": groups})
 
+    lo, hi = min_n, len(rows)                                  # how many clips the headline group may have
+    if source == "simulated" and festival:
+        lo, hi = max(min_n, SIMULATED_FESTIVAL_MIN_N), len(rows) - SIMULATED_FESTIVAL_MIN_N
     for d in out["dimensions"]:
         for g in d["groups"]:
-            if g["low_sample"] or g["vs_overall"] is None or g["vs_overall"] <= 1:
+            if not lo <= g["n"] <= hi or g["vs_overall"] is None or g["vs_overall"] <= 1:
                 continue
             if out["headline"] is None or g["vs_overall"] > out["headline"]["vs_overall"]:
                 out["headline"] = {"dimension": d["key"], "value": g["value"], "vs_overall": g["vs_overall"]}
