@@ -16,7 +16,7 @@ from glow.agents import hook as HOOK
 from glow.agents import pow as POW
 from glow.agents import sent as SENT
 from glow.agents import sync as SYNC
-from glow.media import show_path
+from glow.media import show_path, with_constant_frame_rate
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -49,6 +49,7 @@ def run(fan_clip: str | Path, run_dir: str | Path | None = None, render: bool = 
         on_step({"step": name, "state": "done", "line": line})
         return out
 
+    clip = step("constant_fps", lambda: with_constant_frame_rate(clip, run_dir / "constant_fps"))
     sync = step("sync", lambda: SYNC.run(clip, run_dir=run_dir), SYNC.summary)
     sent = step("sent", lambda: SENT.run(clip, sync=sync, run_dir=run_dir), SENT.summary)
     pow_ = step("pow", lambda: POW.run(clip, sync=sync, sent=sent, run_dir=run_dir), POW.summary)

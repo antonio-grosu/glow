@@ -221,12 +221,13 @@ def plan(clip: str | Path, sync: dict, sent: dict, pow_res: dict, metadata: dict
     reason = f"HOOK: the strongest moment first ({WORDS[kind]}), then the story from the start"
     edl = apply_hook(pow_edl, span, sent, caption, reason)
     text = next(o for o in edl["overlays"] if o["type"] == "text")
+    first_heard_s = max(float(peak["t"]), round(span[0] / FPS, 6))
     res.update({
         "moment": {**_brief(peak), "strength": peak.get("strength"), "kind": kind},
         "hook": {"in_s": round(span[0] / FPS, 3), "out_s": round(span[1] / FPS, 3), "seconds": round((span[1] - span[0]) / FPS, 3),
                  "beats": round((span[1] - span[0]) / (beat_s * FPS))},
         "caption": {**caption, "start_s": text["start_s"], "end_s": text["end_s"]},
-        "time_to_peak_s": {"before": time_of(pow_edl, peak["t"]), "after": time_of(edl, peak["t"])},
+        "time_to_peak_s": {"before": time_of(pow_edl, first_heard_s), "after": time_of(edl, first_heard_s)},
         "_edl": edl,
     })
     return res

@@ -38,11 +38,28 @@ def probe(path: str) -> dict:
     if video:
         num, den = video["r_frame_rate"].split("/")
         res["video"] = {"width": int(video["width"]), "height": int(video["height"]), "fps": float(num) / float(den),
+                        "frame_rate": video["r_frame_rate"],
+                        "constant_fps": video["r_frame_rate"] == video.get("avg_frame_rate"),
                         "duration": float(video.get("duration", res["duration"]))}
     if audio:
         res["audio"] = {"sample_rate": int(audio["sample_rate"]), "channels": int(audio["channels"]),
                         "duration": float(audio.get("duration", res["duration"]))}
     return res
+
+
+def with_constant_frame_rate(path: Path, out_dir: Path) -> Path:
+    """The clip itself if its frames are evenly spaced; otherwise a copy in out_dir at its nominal frame rate, so that
+    frame n is at n / fps as LOOK, the renderer and the checks assume (phones and TikTok often vary the spacing).
+    The sound is copied untouched."""
+    video = probe(str(path))["video"]
+    if video is None or video["constant_fps"]:
+        return path
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / path.name
+    run(["ffmpeg", "-y", "-v", "error", "-i", str(path), "-map", "0:v:0", "-map", "0:a?", "-fps_mode", "cfr",
+         "-r", video["frame_rate"], "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-pix_fmt", "yuv420p",
+         "-c:a", "copy", str(out)])
+    return out
 
 
 def decode_audio(path: str | Path, sr: int = 48000, start: float = 0.0, dur: float | None = None) -> np.ndarray:
