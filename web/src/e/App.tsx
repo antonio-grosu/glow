@@ -13,6 +13,7 @@ import { Crew } from './screens/Crew';
 import { Join } from './screens/Join';
 import { Perks } from './screens/Perks';
 import { CelebrationHost } from './Celebration';
+import { TikTokControl, TikTokReturn } from './TikTokControl';
 import { Insights } from './screens/staff/Insights';
 import { Events } from './screens/staff/Events';
 import { Queue } from './screens/staff/Queue';
@@ -86,6 +87,7 @@ export function App() {
           {screen === 'staff' && route.param === 'events' && <Events />}
           {screen === 'staff' && route.param === 'clips' && <Queue />}
         </main>
+        <TikTokReturn />
         <CelebrationHost userId={user?.role === 'fan' && CELEBRATE_ON.has(screen) ? user.id : null} />
       </CoreCtx.Provider></Ctx.Provider>
     </div>
@@ -132,6 +134,7 @@ function TopBar({ screen, page }: { screen: string; page?: string }) {
       <div className="bar-right">
         <SkinSwitch />
         {demo && <span className="demo-tag">mod demo · simulat</span>}
+        <TikTokControl />
         {!!user?.badges?.length && (
           <button className="badge-chip" title={user.badges.map((b) => b.title).join(', ')} aria-label={`Insignele tale: ${user.badges.map((b) => b.title).join(', ')}`} onClick={() => go('/perks')}>★ {user.badges.length}</button>
         )}

@@ -3,6 +3,8 @@ import { fetchClip } from '../../shared/clips';
 import { errorCopy } from '../../shared/errors';
 import { fmtViews } from '../../shared/format';
 import type { Post } from '../../shared/posts';
+import { useStore } from '../../shared/store';
+import { startConnect } from '../../shared/tiktok';
 import {
   fetchPostStats, refreshPostStats, REFETCH_MS, shortTime, sourceLabel, trendPath, updatedAgo, type PostStats as Stats, type Snapshot,
 } from '../../shared/stats';
@@ -85,6 +87,7 @@ export function PostStats({ clipId, post, onLatest }: { clipId: string; post: Po
           </p>
         </>
       )}
+      {stats.source === 'simulated' && <RealNumbersHint />}
       {!gone && (
         <div className="stats-refresh">
           <button className="btn-o" disabled={refreshing === 'sending' || waitS > 0} onClick={() => void refresh()}>{refreshing === 'sending' ? 'Se actualizează…' : 'Reîmprospătează'}</button>
@@ -94,4 +97,13 @@ export function PostStats({ clipId, post, onLatest }: { clipId: string; post: Po
       )}
     </section>
   );
+}
+
+/** Simulated numbers: invite to connect TikTok for real ones, or say why a demo connection keeps them simulated. */
+function RealNumbersHint() {
+  const connection = useStore((s) => s.user?.tiktok ?? null);
+  if (!connection?.available) return null;
+  if (connection.connected && connection.demo) return <p className="post-note">TikTok conectat în modul DEMO: cifrele rămân simulate.</p>;
+  if (connection.connected) return null;
+  return <p className="post-note">Cifrele sunt simulate. <button className="lnk" onClick={startConnect}>Conectează TikTok</button> ca să vezi cifrele reale.</p>;
 }
