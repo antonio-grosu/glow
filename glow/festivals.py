@@ -16,10 +16,15 @@ The events and their references are in the database (glow/events.py, BE-17): `ev
    after the upload; the API deletes it) instead of sending it to another night.
 3. No usable time: the festival's events with a ready reference are the candidates (newest first, at most 8).
    None: 409 no_reference.
+
+DEMO fallback (GLOW_DEMO_NO_REFERENCE=1, on in docker-compose.yml for the 12 Dec 2026 demo, off in the tests): instead
+of 409 no_reference the upload is accepted with no event and context "reference": "demo_none". SYNC then finds
+nothing, so the edit uses the fan's own footage only (no official cameras). Labelled in the clip's first step.
 """
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -99,6 +104,7 @@ class Resolution:
     recorded_at: datetime | None = None
     recorded_at_source: str | None = None  # "fan" | "file" | None
     certain: bool = True                   # False: another event at that time has no usable reference
+    reference: str = "ready"               # "demo_none": no event has a reference (DEMO fallback, module docstring)
 
     @property
     def event(self) -> Event | None:
@@ -106,12 +112,18 @@ class Resolution:
 
     def public(self) -> dict:
         """The upload's answer (POST /api/runs, without the id) and the context kept in glow.json."""
-        return {"festival": self.festival.id, "event": self.event.public() if self.event else None,
-                "candidates": len(self.candidates), "recorded_at": iso(self.recorded_at) if self.recorded_at else None,
-                "recorded_at_source": self.recorded_at_source}
+        answer = {"festival": self.festival.id, "event": self.event.public() if self.event else None,
+                  "candidates": len(self.candidates), "recorded_at": iso(self.recorded_at) if self.recorded_at else None,
+                  "recorded_at_source": self.recorded_at_source}
+        if self.reference != "ready":
+            answer["reference"] = self.reference
+        return answer
 
     def step(self) -> dict:
         """The run's first live step: the event, as "Beach, Please! · Main Stage · Noaptea 4"."""
+        if not self.candidates:
+            return {"step": "event", "state": "done",
+                    "line": f"{self.festival.name} · DEMO: no official recording yet, the edit uses your footage only"}
         first = self.candidates[0]
         line = f"{self.festival.name} · {first.stage} · {first.night}" + (" (simulat)" if first.simulated else "")
         if len(self.candidates) > 1:
@@ -203,10 +215,22 @@ def pick(festival: Festival, events: list[Event], recorded_at: datetime | None =
     return Resolution(festival, tuple(usable[:MAX_CANDIDATES]))
 
 
+def demo_no_reference() -> bool:
+    """GLOW_DEMO_NO_REFERENCE=1: accept uploads when no event has a reference (DEMO fallback, module docstring)."""
+    return os.environ.get("GLOW_DEMO_NO_REFERENCE") == "1"
+
+
 def resolve(festival_id: str, recorded_at: datetime | None = None, file_time: datetime | None = None) -> Resolution:
-    """The event of a clip from this festival: 400 unknown_festival, 409 no_reference (see pick)."""
+    """The event of a clip from this festival: 400 unknown_festival, 409 no_reference (see pick), or with
+    GLOW_DEMO_NO_REFERENCE no event at all ("reference": "demo_none") instead of 409."""
     festival = get(festival_id)
-    return pick(festival, events_for(festival.id), recorded_at, file_time)
+    try:
+        return pick(festival, events_for(festival.id), recorded_at, file_time)
+    except ApiError as error:
+        if error.code != "no_reference" or not demo_no_reference():
+            raise
+        logger.warning("DEMO: %s; accepted without a reference (GLOW_DEMO_NO_REFERENCE)", error.detail)
+        return Resolution(festival, (), recorded_at, "fan" if recorded_at else None, reference="demo_none")
 
 
 def catalogue() -> list[dict]:
