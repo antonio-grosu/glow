@@ -9,6 +9,8 @@ import { Login } from './screens/Login';
 import { Clips } from './screens/Clips';
 import { Upload } from './screens/Upload';
 import { Studio } from './screens/Studio';
+import { Crew } from './screens/Crew';
+import { Join } from './screens/Join';
 import { Insights } from './screens/staff/Insights';
 import { Events } from './screens/staff/Events';
 
@@ -53,7 +55,7 @@ export function App() {
   useEffect(() => {
     if (!uni) return;
     void festival;
-    const map: Record<string, Shot> = { login: 'login', clips: 'clips', upload: 'upload', studio: 'studio', result: 'result', staff: 'overview' };
+    const map: Record<string, Shot> = { login: 'login', clips: 'clips', upload: 'upload', studio: 'studio', result: 'result', crew: 'clips', join: 'clips', staff: 'overview' };
     if (screen === 'result') uni.setShot('result'); else if (screen !== 'upload' && screen !== 'studio') uni.setShot(map[screen] ?? 'overview');
     if (screen !== 'studio') uni.setLabelMode(screen === 'result' || screen === 'staff' ? 'none' : 'all');
     if (screen !== 'studio') { uni.setActive(null); uni.setBusy(false); uni.setPanelRect(null); }
@@ -73,6 +75,8 @@ export function App() {
           {screen === 'clips' && <Clips />}
           {screen === 'upload' && <Upload />}
           {(screen === 'studio' || screen === 'result') && <Studio clipId={route.param ?? 'fan_01'} startInResult={screen === 'result'} onResult={setResultMode} onCore={setCoreOn} />}
+          {screen === 'crew' && <Crew crewId={route.param} />}
+          {screen === 'join' && <Join code={route.param} />}
           {screen === 'staff' && route.param === 'insights' && <Insights />}
           {screen === 'staff' && route.param === 'events' && <Events />}
         </main>
@@ -114,7 +118,7 @@ function TopBar({ screen, page }: { screen: string; page?: string }) {
       <nav className="nav">
         {screen === 'staff'
           ? STAFF_NAV.map(([k, l]) => <button key={k} className={page === k ? 'on' : ''} onClick={() => go(`/staff/${k}`)}>{l}</button>)
-          : ([['clips', 'Clipurile mele', '/clips'], ['upload', 'Clip nou', '/upload'], ['studio', 'Studio', '/studio/fan_01']] as const).map(([k, l, p]) => (
+          : ([['clips', 'Clipurile mele', '/clips'], ['upload', 'Clip nou', '/upload'], ['crew', 'Crew', '/crew'], ['studio', 'Studio', '/studio/fan_01']] as const).map(([k, l, p]) => (
             <button key={k} className={screen === k || (k === 'studio' && screen === 'result') ? 'on' : ''} onClick={() => go(p)}>{l}</button>
           ))}
       </nav>
