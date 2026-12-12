@@ -6,8 +6,9 @@
     GET  /api/runs/<id>/files/<name>  final.mp4, sync.json, sent.json, hook.json, edit.edl.json, glow.json
 
 Runs are processed one at a time, in the order they arrive, and are kept in memory: a restarted server forgets them
-(their files stay in runs/web/). At startup the database is brought up to date (glow/db.py). Errors answer
-{"detail": ..., "code": ...} (glow/errors.py).
+(their files stay in runs/web/). At startup the database is brought up to date (glow/db.py) and the terms are loaded.
+A signed-in fan who has not accepted the current terms cannot upload: 403 terms_not_accepted (glow/terms_api.py).
+Errors answer {"detail": ..., "code": ...} (glow/errors.py).
 Run: docker compose up   ->   http://127.0.0.1:8000/health
 """
 import asyncio
@@ -21,10 +22,10 @@ from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import FileResponse, StreamingResponse
 
-from glow import auth_api, db, doctor, errors, orchestrator
+from glow import auth_api, db, doctor, errors, orchestrator, terms, terms_api
 from glow.errors import ApiError
 from glow.media import FFmpegError, probe
 
@@ -41,15 +42,17 @@ logger = logging.getLogger("glow.api")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """At startup: apply the database migrations that are missing."""
+    """At startup: apply the database migrations that are missing, then load the terms (a broken file stops GLOW)."""
     applied = await asyncio.to_thread(db.migrate)
     logger.info("database %s: %s", db.path(), f"applied {', '.join(applied)}" if applied else "up to date")
+    logger.info("terms: current version %s", terms.current().version)   # reads and checks every version
     yield
 
 
 app = FastAPI(title="GLOW", lifespan=lifespan)
 errors.install(app)
 app.include_router(auth_api.router)   # accounts: /api/auth/*, /api/me (glow/auth_api.py)
+app.include_router(terms_api.router)  # terms: /api/terms, /api/terms/accept (glow/terms_api.py)
 worker = ThreadPoolExecutor(max_workers=1)
 
 
@@ -70,7 +73,7 @@ def health() -> dict:
     return doctor.as_dict(doctor.run_checks())
 
 
-@app.post("/api/runs", status_code=201)
+@app.post("/api/runs", status_code=201, dependencies=[Depends(terms_api.require_terms)])
 async def create_run(request: Request, name: str) -> dict:
     """Store the uploaded clip and queue it for the agents."""
     clip_name = Path(name).name
