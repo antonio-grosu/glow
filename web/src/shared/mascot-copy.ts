@@ -1,0 +1,119 @@
+/**
+ * Every line Glow says, and which mood the crab shows for what happens in the app (FE-18, US-19).
+ *
+ * Glow is GLOW's mascot: Pica's 3D crab (web/src/e/mascot/). The card's moods were written for a firefly; the crab
+ * shows them with its three: happy and celebrating hop (`celebrate`); thinking, sleepy and pointing stand (`idle`);
+ * anything else roams (`walk`). Pure data and functions (no React, no three.js), so tests and copy reviews are easy.
+ *
+ * Voice: short Romanian lines, at most 80 characters, friendly and never pushy. Glow never presents simulated
+ * numbers as real, never promises views, and never points at a feature that is not built yet (US-19 guardrails).
+ */
+
+/** The crab's moods, as web/src/e/mascot/stage.ts plays them (same values as its `MascotMood`). */
+export type CrabMood = 'walk' | 'idle' | 'celebrate';
+
+/** The moods on the card (US-19). `simulat`: Glow holds up the "simulat" sign while it talks about simulated numbers. */
+export type CardMood = 'idle' | 'happy' | 'celebrating' | 'thinking' | 'sleepy' | 'pointing' | 'simulat';
+
+/** What happened in the app, i.e. why Glow is talking. */
+export type MascotEvent =
+  | 'around'             // nothing to say: Glow is just there
+  | 'first-run-tip'      // a tip the first time a screen opens
+  | 'edit-ready'         // a GLOW edit just finished
+  | 'edit-running'       // the agents are working on a clip
+  | 'perk-unlocked'      // FE-19: a perk unlocked since the last visit
+  | 'nothing-yet'        // an empty state: no clips, perks or crew yet
+  | 'perks-soon'         // FE-07: the festival has no perks catalogue yet
+  | 'link-post'          // US-04: a hint to link the TikTok post (only once that action exists)
+  | 'numbers-simulated'; // the numbers on screen are simulated
+
+/** The card's mood for every event. */
+export const EVENT_MOOD: Record<MascotEvent, CardMood> = {
+  'around': 'idle',
+  'first-run-tip': 'pointing',
+  'edit-ready': 'happy',
+  'edit-running': 'thinking',
+  'perk-unlocked': 'celebrating',
+  'nothing-yet': 'sleepy',
+  'perks-soon': 'idle',
+  'link-post': 'pointing',
+  'numbers-simulated': 'simulat',
+};
+
+/** The card's mood, shown with the crab's three. */
+export function crabMood(mood: CardMood): CrabMood {
+  if (mood === 'happy' || mood === 'celebrating') return 'celebrate';
+  if (mood === 'thinking' || mood === 'sleepy' || mood === 'pointing') return 'idle';
+  return 'walk';
+}
+
+/** The crab's mood for something that happened in the app. */
+export function moodFor(event: MascotEvent): CrabMood {
+  return crabMood(EVENT_MOOD[event]);
+}
+
+/** While a line shows, the crab stands next to its bubble: it may hop in place, but it never walks away. */
+export function moodWhileSpeaking(mood: CrabMood): CrabMood {
+  return mood === 'walk' ? 'idle' : mood;
+}
+
+export const MAX_LINE_CHARS = 80;
+
+export interface MascotLine {
+  id: string;
+  event: MascotEvent;
+  /** Romanian, at most MAX_LINE_CHARS characters */
+  text: string;
+  /** the line is about simulated numbers: the bubble shows a visible "simulat" label */
+  simulated?: boolean;
+}
+
+const line = (id: string, event: MascotEvent, text: string, simulated?: boolean): MascotLine =>
+  simulated ? { id, event, text, simulated } : { id, event, text };
+
+/** Every line Glow says, by id. */
+export const LINES = {
+  // Clipurile mele, the first time this browser opens it
+  tipClipsHere: line('tip-clips-here', 'first-run-tip', 'Salut, sunt Glow! Aici stau clipurile pe care le filmezi la festival.'),
+  tipNewClip: line('tip-new-clip', 'first-run-tip', 'Apasă «Clip nou» și agenții GLOW îl editează în stilul festivalului.'),
+  tipViewsSimulated: line('tip-views-simulated', 'numbers-simulated', 'Vizualizările de aici sunt simulate, nu reale. De-aia scrie «simulat».', true),
+
+  // the result screen (before / after)
+  editReady: line('edit-ready', 'edit-ready', 'Gata! Apasă pe un telefon ca să auzi înainte și după.'),
+  runSimulated: line('run-simulated', 'numbers-simulated', 'Asta e o reluare simulată, nu editarea clipului tău de acum.', true),
+  echoSimulated: line('echo-simulated', 'numbers-simulated', 'Estimarea ECHO e simulată: nu sunt vizualizări reale.', true),
+
+  // drop-ins for screens that are not built yet (see the FE-18 report); noPerks and linkPost talk about linking a
+  // TikTok post (US-04): show them only once that action exists
+  noClips: line('no-clips', 'nothing-yet', 'Încă niciun clip. Filmează un moment și apasă «Clip nou».'),
+  noPerks: line('no-perks', 'nothing-yet', 'Încă niciun perk. Prima stea se aprinde la prima postare legată.'),
+  noCrew: line('no-crew', 'nothing-yet', 'Încă n-ai un crew. Filmați același moment și GLOW vă unește unghiurile.'),
+  perksSoon: line('perks-soon', 'perks-soon', 'Perks în curând. Până atunci, filmează ce simți.'),
+  perkUnlocked: line('perk-unlocked', 'perk-unlocked', 'Ai aprins o stea nouă! Uite ce ai primit.'),
+  editRunning: line('edit-running', 'edit-running', 'Agenții lucrează la clipul tău. Între timp, uită-te prin rest.'),
+  linkPost: line('link-post', 'link-post', 'Leagă postarea ca să-ți urmăresc vizualizările.'),
+} as const satisfies Record<string, MascotLine>;
+
+/** What Glow says in each place, one line after another. */
+export const SCRIPTS = {
+  /** Clipurile mele: three first-run tips (the last one about the simulated views on that screen) */
+  clipsFirstRun: [LINES.tipClipsHere, LINES.tipNewClip, LINES.tipViewsSimulated],
+} as const satisfies Record<string, readonly MascotLine[]>;
+
+/** The result screen. Its ECHO numbers are always simulated; a replayed (simulated) run says so first. */
+export function resultScript(runSimulated: boolean): readonly MascotLine[] {
+  return [runSimulated ? LINES.runSimulated : LINES.editReady, LINES.echoSimulated];
+}
+
+/** Problems with a line, in plain words (empty when it is fine). The tests run it over every line. */
+export function lineProblems(l: MascotLine): string[] {
+  const out: string[] = [];
+  const n = [...l.text].length;
+  if (n > MAX_LINE_CHARS) out.push(`${l.id}: ${n} characters, at most ${MAX_LINE_CHARS}`);
+  if (!l.text.trim()) out.push(`${l.id}: empty`);
+  if (/[şţŞŢ]/.test(l.text)) out.push(`${l.id}: cedilla ş/ţ, use comma-below ș/ț`);
+  const saysSimulated = /simulat/i.test(l.text);
+  if (saysSimulated !== Boolean(l.simulated)) out.push(`${l.id}: talks about simulated numbers but has no "simulat" label, or the other way round`);
+  if (l.simulated && EVENT_MOOD[l.event] !== 'simulat') out.push(`${l.id}: a simulated line needs the 'numbers-simulated' event`);
+  return out;
+}
