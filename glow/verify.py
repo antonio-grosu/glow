@@ -44,6 +44,12 @@ NEAR_MEASURABLE = 0.1        # the near sound must be at least -20 dB vs the res
 MAX_DECODED_TP_DB = -0.5    # after AAC: no clipping on any player, with a margin
 
 
+def source_frame_shown(k: int, source_frames_per_output_frame: float) -> int:
+    """Which source frame (counted from the segment's first) output frame k shows. ffmpeg's fps filter puts source
+    frame j at output frame round(j / r) and shows the last one placed at or before k: j < r * (k + 0.5)."""
+    return int(np.ceil(source_frames_per_output_frame * (k + 0.5) - 1e-6)) - 1
+
+
 def _ssim(a: np.ndarray, b: np.ndarray, mask: np.ndarray) -> float:
     a, b = a.astype(np.float64), b.astype(np.float64)
     c1, c2 = (0.01 * 255) ** 2, (0.03 * 255) ** 2
@@ -150,7 +156,7 @@ def verify(data: dict | E.EDL, video: str | Path, root: Path = E.ROOT) -> dict:
             n = starts[i] + k
             if not 0 <= k < frames[i] or n >= len(out):
                 continue
-            expected = round(s.in_s * src_fps) + int(np.floor(k * s.speed * src_fps / fps + 1e-6))
+            expected = round(s.in_s * src_fps) + source_frame_shown(k, src_fps * s.speed / fps)
             samples.append((i, n, expected))
             wanted.setdefault((s.source, s.layout), set()).update(range(max(0, expected - SEARCH), expected + SEARCH + 1))
     truth = {key: pick_frames(E.resolve(edl.sources[key[0]].path, root), f"{_fit(key[1], w, h)},scale={TW}:{TH}", TW, TH, idx)
