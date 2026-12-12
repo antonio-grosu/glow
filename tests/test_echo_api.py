@@ -107,13 +107,11 @@ def test_festival_filter(staff):
     assert body["overall"]["median_views"] == median([int(r["views"]) for r in rows])
     for d in body["dimensions"]:
         assert sum(g["n"] for g in d["groups"]) == len(rows)
+    assert body["headline"] == {"dimension": "hook_type", "value": "scream_drop", "vs_overall": 1.48}
     small = staff.get(PATH, params={"festival": "kpopdays"}).json()
-    assert small["n_clips"] == sum(r["festival"] == "kpopdays" for r in csv_rows())
+    assert small["n_clips"] == sum(r["festival"] == "kpopdays" for r in csv_rows()) == 28
     assert any(g["low_sample"] for d in small["dimensions"] for g in d["groups"])     # a small festival has thin groups
-    h = small["headline"]
-    if h:                                                                              # never a thin group
-        assert not next(g for d in small["dimensions"] if d["key"] == h["dimension"]
-                        for g in d["groups"] if g["value"] == h["value"])["low_sample"]
+    assert small["headline"] is None              # 28 simulated clips: no group has 20 clips in it and 20 outside it
 
 
 # --- real data and errors ------------------------------------------------------------------------------------------
