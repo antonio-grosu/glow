@@ -26,6 +26,7 @@ import sys
 from pathlib import Path
 
 from glow import edl as E
+from glow import festivals
 from glow.media import show_path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -33,8 +34,8 @@ MOCK_CSV = ROOT / "data" / "echo_mock.csv"
 MIN_N = 5
 SOURCES = ("real", "simulated")
 
-# Festival ids, as the web app knows them (web/src/shared/data.ts FESTIVALS).
-FESTIVALS = ("beachplease", "galaxia", "nebulax", "rockdays", "stardust", "zilelemarii", "retrograde", "kpopdays")
+# Festival ids: the backend's one list of festivals (glow/festivals.py), in its order.
+FESTIVALS = tuple(f.id for f in festivals.FESTIVALS)
 
 HOOK_TYPES = ("scream_drop", "scream", "singing_chorus", "singing", "cheering", "none")
 
