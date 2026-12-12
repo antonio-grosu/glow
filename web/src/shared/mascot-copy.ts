@@ -85,8 +85,9 @@ export const LINES = {
   runSimulated: line('run-simulated', 'numbers-simulated', 'Asta e o reluare simulată, nu editarea clipului tău de acum.', true),
   echoSimulated: line('echo-simulated', 'numbers-simulated', 'Estimarea ECHO e simulată: nu sunt vizualizări reale.', true),
 
-  // Perks: a hello (the crab's light follows the glow level, FE-19)
-  perksHello: line('perks-hello', 'hello', 'Salut! Lumina mea arată nivelul tău: crește cu fiecare stea aprinsă.'),
+  // Perks: a hello. The crab's light shows the glow level (FE-19), which changes at 1, 3 and 6 real unlocks, not
+  // with every star (DEMO ones never count): so it grows with each new level
+  perksHello: line('perks-hello', 'hello', 'Salut! Lumina mea arată nivelul tău: crește la fiecare nivel nou.'),
 
   // the empty states (Clipurile mele, Perks, Crew); noPerks and linkPost talk about linking a TikTok post (FE-04):
   // say them only where that action exists (linkPost: the third tip where the numbers are real)
