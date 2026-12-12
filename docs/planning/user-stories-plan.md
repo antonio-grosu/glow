@@ -1646,7 +1646,7 @@ the fan about the edit, fine-tuning, and ECHO's learning loop.
 
   | Method · path | Success | Errors |
   | --- | --- | --- |
-  | `POST /api/groups/{id}/runs` | `201 {"id": "<clip id>"}` | `403 terms_not_accepted`; `404`; `409 crew_run_in_progress` (+ `id`); `409 cannot_combine` (+ `why_not`) |
+  | `POST /api/groups/{id}/runs` | `201 {"id": "<clip id>"}` | `403 terms_not_accepted`; `404`; `409 crew_run_in_progress` (+ `id`); `409 cannot_combine` (+ `why_not`, `why_not_code`) |
   | `GET /api/runs/{id}/events`, `/files/{name}`, `GET /api/clips/{id}`, `/download`, `/original`, `/poster.jpg` | allowed for every current member of the crew, and for the staff member it is assigned to (BE-15) | `404` for others |
   | `POST /api/runs/{id}/retry` | `202`, any current member | `404`; `409 not_failed`; `409 crew_run_in_progress` (+ `id`) |
   | `GET /api/groups/{id}/timeline` | `edits`: crew `ClipSummary` items, newest first | – |
