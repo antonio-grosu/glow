@@ -1406,6 +1406,10 @@ chorus, so that the festival's and the artist's accounts get a post that shows t
   | `GET /api/tiktok/callback?code=…&state=…` | `302 /#/clips?tiktok=connected`, or `?tiktok=cancelled`, or `?tiktok=error&reason=state_mismatch \| already_connected_elsewhere \| missing_scope \| token_exchange_failed` | – |
   | `DELETE /api/tiktok` | `204`: revoked at TikTok, tokens deleted, posts back to `verified: false` | `401` |
   | `GET /api/me` | adds `"tiktok": {"available": bool, "connected": bool, "display_name": string \| null, "status": "ok" \| "expired" \| null}` | – |
+- **Demo mode (until the real connect, team decision 2026-12-12):** a fan connected to the demo account sees
+  DEMO-labelled data only, through two flags computed at answer time and never stored: a Post's `demo_verified`
+  ("verificat · DEMO") and the stats' `demo_tiktok` ("TikTok · DEMO", the same simulated numbers). `verified` and
+  each snapshot's `source` stay the truth, so perks, staff and ECHO never count demo data as real.
 - **Provider:**
   - Calls `POST …/v2/video/query/?fields=id,view_count,like_count,comment_count,share_count` with `{"filters": {"video_ids": [≤ 20]}}`.
   - Returned ids become verified, with a `tiktok` snapshot. Ids that are missing stay unverified, with a reason.

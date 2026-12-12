@@ -38,7 +38,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Response
 
-from glow import auth, auth_api, clips, db, festivals, perks, posts, stats
+from glow import auth, auth_api, clips, db, festivals, perks, posts, stats, tiktok
 from glow.errors import ApiError
 
 router = APIRouter()
@@ -56,9 +56,11 @@ def new_post_id() -> str:
 
 
 def public_post(row: dict) -> dict:
-    """The Post of the API: only the contract's fields, `checked` and `verified` as bools."""
-    return {**{field: row[field] for field in POST_FIELDS}, "checked": bool(row["checked"]),
-            "verified": bool(row["verified"])}
+    """The Post of the API: only the contract's fields, `checked` and `verified` as bools, and `demo_verified`: shown as
+    "verificat · DEMO" while the fan has BE-08's demo connection. `verified`, which GLOW trusts, never changes for it."""
+    verified = bool(row["verified"])
+    return {**{field: row[field] for field in POST_FIELDS}, "checked": bool(row["checked"]), "verified": verified,
+            "demo_verified": not verified and tiktok.demo_connected(row["user_id"])}
 
 
 def new_row(video: posts.TikTokVideo, user_id: str, festival: str, clip_id: str | None = None) -> dict:
