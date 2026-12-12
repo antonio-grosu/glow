@@ -381,3 +381,9 @@ em { font-style: normal; color: var(--faint); }
 .bars { display: flex; align-items: flex-end; gap: 2px; height: 34px; margin-top: 10px; }
 .bars i { flex: 1; height: 100%; transform-origin: bottom; transform: scaleY(0.05); background: linear-gradient(0deg, var(--acc), color-mix(in oklab, var(--acc) 30%, white)); border-radius: 1px; }
 [data-skin='nibiru'] .holo-cap { font-family: var(--display); font-stretch: 112%; font-weight: 750; text-shadow: none; background: #ff5fb7; color: #fff; border-radius: 999px; padding: 7px 12px; left: 6%; right: 6%; box-shadow: 0 8px 24px -8px #ff5fb7; }
+
+/* readability: the title block sits on a soft dark pool so planet labels behind it never fight the copy */
+.login-title { isolation: isolate; }
+.login-title::before { content: ""; position: absolute; z-index: -1; inset: -50px -110px -70px -90px; background: radial-gradient(farthest-side, rgba(3, 4, 9, 0.9) 50%, rgba(3, 4, 9, 0.6) 75%, transparent); pointer-events: none; }
+.pick-hint { isolation: isolate; }
+.pick-hint::before { content: ''; position: absolute; z-index: -1; inset: -24px -60px -24px -50px; background: radial-gradient(closest-side, rgba(3, 4, 9, 0.8), transparent); pointer-events: none; }

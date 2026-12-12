@@ -66,9 +66,13 @@ export function Studio({ clipId, startInResult, onResult }: { clipId: string; st
     if (phase !== 'running' || !state?.done) return;
     setPhase('flare'); uni?.setActive(null); uni?.pulse(1.6);
     const v = after.current!; v.currentTime = 0; v.muted = true; void v.play();
+  }, [state?.done, phase, uni]);
+  // separate effect: changing the phase must not cancel the hand-off to the result
+  useEffect(() => {
+    if (phase !== 'flare') return;
     const id = setTimeout(() => { before.current?.pause(); uni?.setBusy(false); setPhase('result'); }, 2300);
     return () => clearTimeout(id);
-  }, [state?.done, phase, uni]);
+  }, [phase, uni]);
 
   useEffect(() => () => { if (uni) { uni.levelSource = null; uni.setBusy(false); uni.setActive(null); } before.current?.pause(); }, [uni]);
 
