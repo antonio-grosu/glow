@@ -413,3 +413,40 @@ def test_a_post_waiting_for_its_first_snapshot_counts_with_zero(fan, monkeypatch
     add_post(ana.user["id"], "c_ana", "p_1")
     assert ana.get("/api/me/stats").json() == \
         {"posts": 1, "views": 0, "likes": 0, "comments": 0, "shares": 0, "simulated": False}
+
+
+# --- through BE-06's link and unlink endpoints ---------------------------------------------------------------------
+
+def fake_check(monkeypatch, video_id="7312345678901234567"):
+    """posts.check_link without the network: the link is a public TikTok video."""
+    from glow import posts
+
+    def check_link(text, get=None):
+        return posts.TikTokVideo(url=f"https://www.tiktok.com/@fan/video/{video_id}", video_id=video_id,
+                                 author_name="fan", author_url=None, title="", thumbnail_url=None)
+    monkeypatch.setattr(posts, "check_link", check_link)
+
+
+def test_linking_a_post_fetches_its_first_snapshot(fan, monkeypatch):
+    fake_check(monkeypatch)
+    ana = fan("ana")
+    r = ana.post("/api/clips/c_ana/posts", json={"url": "https://www.tiktok.com/@fan/video/7312345678901234567"})
+    assert r.status_code == 201, r.text
+    post_id = r.json()["id"]
+    body = ana.get(f"/api/clips/c_ana/posts/{post_id}/stats").json()
+    assert len(body["history"]) == 1 and body["latest"]["source"] == "simulated"
+    linked = datetime.fromisoformat(r.json()["linked_at"])
+    fetched = datetime.fromisoformat(body["latest"]["fetched_at"])
+    assert body["latest"]["views"] == stats.simulated_counts("7312345678901234567", (fetched - linked).total_seconds())[0]
+    assert ana.post(f"/api/clips/c_ana/posts/{post_id}/refresh").status_code == 429
+
+
+def test_unlinking_a_post_with_stats_works_and_its_stats_go_with_it(fan, monkeypatch):
+    fake_check(monkeypatch)
+    ana = fan("ana")
+    post_id = ana.post("/api/clips/c_ana/posts", json={"url": "x"}).json()["id"]
+    assert len(snapshots(post_id)) == 1
+    assert ana.delete(f"/api/clips/c_ana/posts/{post_id}").status_code == 204       # no foreign-key error
+    assert snapshots(post_id) == []
+    assert ana.get(f"/api/clips/c_ana/posts/{post_id}/stats").status_code == 404
+    assert ana.get("/api/me/stats").json()["posts"] == 0
