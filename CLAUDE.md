@@ -138,6 +138,8 @@ glow/
   echo_api.py       # GET /api/staff/insights/edits (staff only): ECHO's median views and shares per kind of edit
   posts.py          # TikTok link checks, no database: first URL, TikTok's hosts only, short links (3 redirects, 5 s), oEmbed, the video's page (checked)
   posts_api.py      # /api/clips/{id}/posts: link (201 Post) and unlink a TikTok post; posts in the clip responses (BE-06)
+  group_clips.py    # crew videos, no HTTP: add (20 max, no duplicate, BEGIN IMMEDIATE), SYNC job on the worker, overlaps
+  group_clips_api.py  # /api/groups/{id}/clips: upload, video, poster, delete; /timeline (BE-11)
 tests/              # pytest, run in Docker; sync_cases.py / look_cases.py build the hard cases
 docs/               # onboarding.md (start here), sent-yamnet.md (adding a model to SENT), tiktok-app-setup.md,
                     # planning/user-stories-plan.md (stories + tickets of the platform, section 12)
