@@ -15,16 +15,23 @@ describe('what is on screen, read from the page', () => {
         <main class="e-screen"><div class="result"><div class="r-left"><span class="kicker">Misiune încheiată · simulat</span></div>
         <div class="pair"></div></div></main>
       </div></div>`;
-    expect(readPage(document)).toEqual({ screen: 'studio', resultShown: true, agentsShown: false, resultSimulated: true, dialogShown: false });
+    expect(readPage(document)).toEqual({ screen: 'studio', resultShown: true, agentsShown: false, resultSimulated: true, dialogShown: false, clipsSimulated: false });
     document.querySelector('.e-root')!.setAttribute('data-core', '1');
     expect(readPage(document).agentsShown).toBe(true);
   });
 
   it('sees no result until the before/after pair is there, and nothing without the app', () => {
     document.body.innerHTML = '<div class="e-root" data-screen="result" data-result="1"><main class="e-screen"></main></div>';
-    expect(readPage(document)).toEqual({ screen: 'result', resultShown: false, agentsShown: false, resultSimulated: false, dialogShown: false });
+    expect(readPage(document)).toEqual({ screen: 'result', resultShown: false, agentsShown: false, resultSimulated: false, dialogShown: false, clipsSimulated: false });
     document.body.innerHTML = '';
     expect(readPage(document)).toEqual(NOTHING_ON_SCREEN);
+  });
+
+  it("sees whether Clipurile mele's numbers are labelled simulat", () => {
+    document.body.innerHTML = '<div class="e-root" data-screen="clips"><section class="clips-panel"><div class="kpis"><span>vizualizări <em>simulat</em></span></div></section></div>';
+    expect(readPage(document).clipsSimulated).toBe(true);
+    document.querySelector('.kpis em')!.remove();
+    expect(readPage(document).clipsSimulated).toBe(false);
   });
 
   it('sees a dialog open over the screen (e.g. the perks celebration)', () => {

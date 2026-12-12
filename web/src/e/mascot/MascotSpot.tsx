@@ -114,7 +114,7 @@ const dialogOpen = () =>
  * Glow in one place of the app: Pica's crab (Mascot) in a lane just wider than itself, with its speech bubble
  * above or beside it. MascotHost picks the place and the lines, e.g. on Clipurile mele:
  *
- *     <MascotSpot place="clips" lines={SCRIPTS.clipsFirstRun} tips once="clips-tips" standOn=".probes-legend" offerShow />
+ *     <MascotSpot place="clips" lines={clipsScript(false)} tips once="clips-tips" standOn=".probes-legend" offerShow />
  *
  * - While a line shows the crab stands (it may hop for a happy line); the lane is too narrow for it to walk away.
  * - The crab is decorative (aria-hidden); the bubble sits in an aria-live="polite" region, above the crab's tap area.

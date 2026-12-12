@@ -84,7 +84,7 @@ export const LINES = {
   echoSimulated: line('echo-simulated', 'numbers-simulated', 'Estimarea ECHO e simulată: nu sunt vizualizări reale.', true),
 
   // drop-ins for screens that are not built yet (see the FE-18 report); noPerks and linkPost talk about linking a
-  // TikTok post (US-04): show them only once that action exists
+  // TikTok post (US-04): show them only where that action exists (linkPost: the third tip where the numbers are real)
   noClips: line('no-clips', 'nothing-yet', 'Încă niciun clip. Filmează un moment și apasă «Clip nou».'),
   noPerks: line('no-perks', 'nothing-yet', 'Încă niciun perk. Prima stea se aprinde la prima postare legată.'),
   noCrew: line('no-crew', 'nothing-yet', 'Încă n-ai un crew. Filmați același moment și GLOW vă unește unghiurile.'),
@@ -94,11 +94,14 @@ export const LINES = {
   linkPost: line('link-post', 'link-post', 'Leagă postarea; vizualizările sunt simulate până conectezi TikTok.', true),
 } as const satisfies Record<string, MascotLine>;
 
-/** What Glow says in each place, one line after another. */
-export const SCRIPTS = {
-  /** Clipurile mele: three first-run tips (the last one about the simulated views on that screen) */
-  clipsFirstRun: [LINES.tipClipsHere, LINES.tipNewClip, LINES.tipViewsSimulated],
-} as const satisfies Record<string, readonly MascotLine[]>;
+/**
+ * Clipurile mele: three first-run tips. The last one is about the numbers on that screen: where they are labelled
+ * "simulat" (the demo, placeholder clips, stats before TikTok is connected), that they are simulated; where they
+ * are real, how to get them (linking the post, FE-04), still saying they stay simulated until TikTok is connected.
+ */
+export function clipsScript(viewsSimulated: boolean): readonly MascotLine[] {
+  return [LINES.tipClipsHere, LINES.tipNewClip, viewsSimulated ? LINES.tipViewsSimulated : LINES.linkPost];
+}
 
 /** The result screen. Its ECHO numbers are always simulated; a replayed (simulated) run says so first. */
 export function resultScript(runSimulated: boolean): readonly MascotLine[] {

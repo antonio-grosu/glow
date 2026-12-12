@@ -1,5 +1,5 @@
 import { Component, useEffect, useState, type ReactNode } from 'react';
-import { resultScript, SCRIPTS } from '../../shared/mascot-copy';
+import { clipsScript, resultScript } from '../../shared/mascot-copy';
 import { useRoute } from '../../shared/router';
 import { MascotSpot, type Layout } from './MascotSpot';
 import { NOTHING_ON_SCREEN, placeFor, readPage, sameScreen, type OnScreen } from './places';
@@ -31,7 +31,8 @@ const RESULT_LAYOUTS: readonly Layout[] = [{}, { size: 64, compact: true }];
  * Glow across the app, mounted once next to <App /> in main.tsx, so no screen file changes. From the screen App.tsx
  * shows and what is on the page it picks the place (places.ts) and what Glow says there:
  *
- * - Clipurile mele: three first-run tips, the first time this browser opens it; standing on the "Sonde active"
+ * - Clipurile mele: three first-run tips, the first time this browser opens it (the last one about the numbers
+ *   there: simulated, or how to get them); standing on the "Sonde active"
  *   panel; the bubble never covers the clips or the heading (narrower, slid left, where the window is small);
  *   while Glow is hidden, a small "Arată-l pe Glow" link in its place (only here).
  * - The result (before / after): a line about the edit, then that ECHO's numbers are simulated; the bubble beside
@@ -51,7 +52,7 @@ function Host() {
 
   if (place === 'clips') {
     return (
-      <MascotSpot key="clips" place="clips" lines={SCRIPTS.clipsFirstRun} tips once="clips-tips" standOn=".probes-legend"
+      <MascotSpot key="clips" place="clips" lines={clipsScript(page.clipsSimulated)} tips once="clips-tips" standOn=".probes-legend"
         avoid={['.clips-panel', '.orbit-note']} offerShow />
     );
   }

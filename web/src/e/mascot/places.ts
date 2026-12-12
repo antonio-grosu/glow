@@ -19,11 +19,14 @@ export interface OnScreen {
   resultSimulated: boolean;
   /** a dialog is open (the app renders its dialogs only while they are open) */
   dialogShown: boolean;
+  /** Clipurile mele's numbers are labelled "simulat" (the demo, placeholder clips, stats before TikTok) */
+  clipsSimulated: boolean;
 }
 
-export const NOTHING_ON_SCREEN: OnScreen = { screen: null, resultShown: false, agentsShown: false, resultSimulated: false, dialogShown: false };
+export const NOTHING_ON_SCREEN: OnScreen = { screen: null, resultShown: false, agentsShown: false, resultSimulated: false, dialogShown: false, clipsSimulated: false };
 
-/** What is on screen: App.tsx marks its root (`data-screen`, `data-result`, `data-core`); Result shows the pair. */
+/** What is on screen: App.tsx marks its root (`data-screen`, `data-result`, `data-core`); Result shows the pair;
+ *  Clipurile mele labels its numbers. */
 export function readPage(page: ParentNode = document): OnScreen {
   const root = page.querySelector('.e-root');
   return {
@@ -33,12 +36,13 @@ export function readPage(page: ParentNode = document): OnScreen {
     // best effort: if the markup changes, Glow still labels ECHO's numbers as simulated, it only skips the replay line
     resultSimulated: /simulat/i.test(page.querySelector('.result .r-left .kicker')?.textContent ?? ''),
     dialogShown: !!page.querySelector('[role="dialog"]:not([hidden]), [role="alertdialog"]:not([hidden]), dialog[open]'),
+    clipsSimulated: /simulat/i.test(page.querySelector('.clips-panel .kpis')?.textContent ?? ''),
   };
 }
 
 export const sameScreen = (a: OnScreen, b: OnScreen) =>
   a.screen === b.screen && a.resultShown === b.resultShown && a.agentsShown === b.agentsShown &&
-  a.resultSimulated === b.resultSimulated && a.dialogShown === b.dialogShown;
+  a.resultSimulated === b.resultSimulated && a.dialogShown === b.dialogShown && a.clipsSimulated === b.clipsSimulated;
 
 export function placeFor(s: OnScreen): GlowPlace | null {
   if (s.agentsShown || s.dialogShown) return null;                      // never over the studio's agents or a dialog

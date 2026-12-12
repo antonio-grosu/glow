@@ -1,7 +1,7 @@
 // @ts-nocheck: main has no Vitest yet (FE-01, PR #12 adds it); without it `tsc --noEmit` cannot resolve 'vitest'.
 // Remove this line once Vitest is on main, so the test is type-checked too.
 import { describe, expect, it } from 'vitest';
-import { crabMood, EVENT_MOOD, LINES, lineProblems, MAX_LINE_CHARS, moodFor, moodWhileSpeaking, resultScript, SCRIPTS, type CardMood, type MascotEvent } from './mascot-copy';
+import { clipsScript, crabMood, EVENT_MOOD, LINES, lineProblems, MAX_LINE_CHARS, moodFor, moodWhileSpeaking, resultScript, type CardMood, type MascotEvent } from './mascot-copy';
 
 const ALL = Object.values(LINES);
 
@@ -54,10 +54,15 @@ describe('which app event gives which mood', () => {
 });
 
 describe('what Glow says in each place', () => {
-  it('gives three first-run tips on Clipurile mele, the last one holding the "simulat" sign', () => {
-    expect(SCRIPTS.clipsFirstRun).toHaveLength(3);
-    expect(SCRIPTS.clipsFirstRun.slice(0, 2).map((l) => moodFor(l.event))).toEqual(['idle', 'idle']);
-    expect(SCRIPTS.clipsFirstRun[2].simulated).toBe(true);
+  it('gives three first-run tips on Clipurile mele, the last one about the numbers there, with the "simulat" sign', () => {
+    for (const simulated of [true, false]) {
+      const tips = clipsScript(simulated);
+      expect(tips).toHaveLength(3);
+      expect(tips.map((l) => moodFor(l.event))).toEqual(['idle', 'idle', simulated ? 'walk' : 'idle']);
+      expect(tips[2].simulated).toBe(true);
+    }
+    expect(clipsScript(true)[2].id).toBe('tip-views-simulated');   // the screen's numbers are labelled "simulat"
+    expect(clipsScript(false)[2].id).toBe('link-post');             // they are real: how to get them, honestly
   });
 
   it('celebrates a real edit, says so when the run was simulated, and always labels the ECHO estimate', () => {
