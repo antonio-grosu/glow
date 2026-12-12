@@ -29,9 +29,15 @@ COMMON_PASSWORDS = ROOT / "data" / "common_passwords.txt"
 MAX_EMAIL_CHARS = 254
 MIN_PASSWORD_CHARS = 8
 MAX_PASSWORD_CHARS = 128
+MAX_LOGIN_PASSWORD_CHARS = 4 * MAX_PASSWORD_CHARS   # longer is refused at login before NFKC or scrypt even run
 MAX_DISPLAY_NAME_CHARS = 40
 
 # scrypt cost of new hashes: 16 MiB of memory and a few tens of milliseconds per password.
+# Trade-off, for the team to decide: OWASP's Password Storage Cheat Sheet gives N=2^14, r=8, p=5 as the 16 MiB
+# equivalent of its minimum (N=2^17, p=1). p=5 makes each guess 5 times more expensive for an attacker who stole the
+# database, and each login about 4 times slower here (median 121 ms instead of 28 ms on the team's 16-core laptop),
+# so a flood of logins also costs the server 4 times more CPU. We keep p=1 for now; the hash names its parameters,
+# so hashes made today still verify after a change.
 SCRYPT_N, SCRYPT_R, SCRYPT_P, SCRYPT_DKLEN = 2**14, 8, 1, 32
 SALT_BYTES = 16
 MAX_SCRYPT_MEMORY = 64 * 2**20   # stored hashes that would need more are refused, not computed
@@ -40,9 +46,10 @@ SESSION_COOKIE = "glow_session"
 SESSION_MAX_AGE_S = 30 * 24 * 3600   # 2592000: a fan stays signed in for 30 days
 LAST_SEEN_EVERY_S = 3600             # sessions.last_seen_at is written at most once an hour
 
-WINDOW_S = 15 * 60    # failed logins count for 15 minutes
+WINDOW_S = 15 * 60    # failed logins (and refused sign-ups) count for 15 minutes
 MAX_PER_EMAIL = 5     # failures for one email within the window
-MAX_PER_IP = 20       # failures from one IP within the window
+MAX_PER_IP = 20       # failures from one IP within the window; GLOW_LOGIN_MAX_PER_IP overrides it
+MAX_TAKEN_PER_IP = 10   # sign-ups answered "email_taken" from one IP within the window; GLOW_SIGNUP_MAX_TAKEN_PER_IP
 
 USER_ID_CHARS = string.ascii_lowercase + string.digits
 MASK = "•••"
@@ -78,11 +85,11 @@ def parse_iso(text: str) -> datetime:
 # --- email ---------------------------------------------------------------------------------------------------------
 
 def normalize_email(raw: object) -> str:
-    """The address as stored in `users.email`: trimmed and lower-case. Only the format is checked (no DNS, no
+    """The address as stored in `users.email`: Unicode NFKC, trimmed, lower-case. Only the format is checked (no DNS, no
     confirmation email): one @, something before it, a domain with a dot, no spaces, at most 254 characters."""
     if not isinstance(raw, str):
         raise AuthInputError("invalid_email")
-    email = raw.strip().lower()
+    email = unicodedata.normalize("NFKC", raw).strip().lower()   # "ș" typed as one character or as s + comma below
     local, _, domain = email.partition("@")
     labels = domain.split(".")
     if (len(email) > MAX_EMAIL_CHARS
@@ -226,12 +233,13 @@ def new_user_id() -> str:
 
 
 def clean_display_name(raw: object) -> str | None:
-    """The display name as stored: whitespace collapsed to single spaces, control characters removed, trimmed, cut to
-    40 characters. Empty (or not text) gives None: no name is stored unless the fan typed one (CLAUDE.md §4, minors)."""
+    """The display name as stored: whitespace collapsed to single spaces, control and format characters removed (e.g. a
+    right-to-left override that would make a name read backwards), trimmed, cut to 40 characters. Empty (or not text)
+    gives None: no name is stored unless the fan typed one (CLAUDE.md §4, minors)."""
     if not isinstance(raw, str):
         return None
     name = " ".join(raw.split())                                                  # newlines and tabs become spaces
-    name = "".join(c for c in name if unicodedata.category(c) not in ("Cc", "Cs"))  # control chars, lone surrogates
+    name = "".join(c for c in name if unicodedata.category(c) not in ("Cc", "Cf", "Cs"))  # control, format, surrogate
     name = name.strip()[:MAX_DISPLAY_NAME_CHARS].strip()
     return name or None
 
@@ -260,8 +268,40 @@ def _wait(failures: list, limit: int, now) -> float:
     return WINDOW_S - _seconds(now - leaves_window)
 
 
-def lockout_seconds(email_failures: list, ip_failures: list, now) -> int:
-    """How long a login must wait, in whole seconds: 0 = allowed. At most 5 failures per email and 20 per IP within
-    15 minutes; failures older than that are ignored. Times are datetimes or seconds, all of the same kind as `now`."""
-    wait = max(_wait(email_failures, MAX_PER_EMAIL, now), _wait(ip_failures, MAX_PER_IP, now))
+def _whole_seconds(wait: float) -> int:
     return max(1, math.ceil(wait)) if wait > 0 else 0
+
+
+def env_limit(name: str, default: int) -> int:
+    """A limit the server may change in its environment (e.g. GLOW_LOGIN_MAX_PER_IP=500): a whole number of at least 1,
+    otherwise the default."""
+    try:
+        value = int(os.environ.get(name, default))
+    except ValueError:
+        return default
+    return value if value >= 1 else default
+
+
+def login_max_per_ip() -> int:
+    """Failed logins allowed from one IP per window: 20, or GLOW_LOGIN_MAX_PER_IP. Raise it where thousands of fans
+    share one IP (festival Wi-Fi, mobile carrier NAT)."""
+    return env_limit("GLOW_LOGIN_MAX_PER_IP", MAX_PER_IP)
+
+
+def signup_max_taken_per_ip() -> int:
+    """Sign-ups answered "email_taken" from one IP per window: 10, or GLOW_SIGNUP_MAX_TAKEN_PER_IP."""
+    return env_limit("GLOW_SIGNUP_MAX_TAKEN_PER_IP", MAX_TAKEN_PER_IP)
+
+
+def lockout_seconds(email_failures: list, ip_failures: list, now) -> int:
+    """How long a login must wait, in whole seconds: 0 = allowed. At most 5 failures per email and 20 per IP (or
+    GLOW_LOGIN_MAX_PER_IP) within 15 minutes; older failures are ignored. Times are datetimes or seconds, all of the
+    same kind as `now`."""
+    return _whole_seconds(max(_wait(email_failures, MAX_PER_EMAIL, now), _wait(ip_failures, login_max_per_ip(), now)))
+
+
+def signup_lockout_seconds(taken_answers: list, now) -> int:
+    """How long sign-up from one IP must wait after too many "email_taken" answers (10 in 15 minutes, or
+    GLOW_SIGNUP_MAX_TAKEN_PER_IP): 0 = allowed. Successful sign-ups never count: a GLOW stand signs many fans up on one
+    Wi-Fi."""
+    return _whole_seconds(_wait(taken_answers, signup_max_taken_per_ip(), now))

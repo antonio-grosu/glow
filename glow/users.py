@@ -2,7 +2,7 @@
 
     python -m glow.users add-staff --email ana@example.com [--name "Ana"] [--random-password]
     python -m glow.users list
-    python -m glow.users set-password --email ana@example.com [--random-password]
+    python -m glow.users set-password --email ana@example.com [--random-password]   (also ends a login lockout)
 
 Staff accounts cannot be made by signing up: the team makes them here. The password is asked for twice (getpass, never
 shown); with --random-password, or when no one is typing (stdin is not a terminal), GLOW makes one and prints it once,
@@ -66,7 +66,8 @@ def list_users() -> list[dict]:
 
 
 def set_password(email: str, password: str) -> int:
-    """Give an account a new password and sign it out everywhere. Returns how many sessions ended.
+    """Give an account a new password, sign it out everywhere and end its login lockout (the fan can sign in with the
+    new password at once). Returns how many sessions ended.
 
     Raises AuthInputError ("invalid_email", "weak_password") or LookupError when there is no such account."""
     email = auth.normalize_email(email)
@@ -80,6 +81,7 @@ def set_password(email: str, password: str) -> int:
             raise LookupError(auth.mask_email(email))
         conn.execute("UPDATE users SET password_hash = ?, password_changed_at = ? WHERE id = ?",
                      (password_hash, auth.iso(auth.utc_now()), user["id"]))
+        conn.execute("DELETE FROM login_attempts WHERE email = ?", (email,))
         return conn.execute("DELETE FROM sessions WHERE user_id = ?", (user["id"],)).rowcount
 
 
@@ -143,7 +145,8 @@ def main(argv: list[str] | None = None) -> None:
     add.add_argument("--random-password", action="store_true", help="make a password and print it once")
     add.set_defaults(run=_add_staff)
     commands.add_parser("list", help="every account, emails masked").set_defaults(run=_list)
-    change = commands.add_parser("set-password", help="new password; signs the account out everywhere")
+    change = commands.add_parser("set-password",
+                                 help="new password; signs the account out everywhere and ends a login lockout")
     change.add_argument("--email", required=True)
     change.add_argument("--random-password", action="store_true", help="make a password and print it once")
     change.set_defaults(run=_set_password)

@@ -130,3 +130,15 @@ def test_staff_made_by_the_command_signs_in_as_staff(capsys):
         assert r.status_code == 200
         assert r.json()["user"] == {"id": r.json()["user"]["id"], "role": "staff", "display_name": "Ioana",
                                     "email_masked": "i•••@beachplease.ro"}
+
+
+def test_set_password_ends_a_login_lockout(typed, capsys):
+    """A locked-out fan asks staff for a new password: it works at once, not 15 minutes later."""
+    users.create_user(STAFF_EMAIL, PASSWORD)
+    with TestClient(api.app) as browser:
+        for _ in range(5):
+            browser.post("/api/auth/login", json={"email": STAFF_EMAIL, "password": "wrong password 1"})
+        assert browser.post("/api/auth/login", json={"email": STAFF_EMAIL, "password": PASSWORD}).status_code == 429
+        typed += [NEW_PASSWORD, NEW_PASSWORD]
+        run("set-password", "--email", STAFF_EMAIL)
+        assert browser.post("/api/auth/login", json={"email": STAFF_EMAIL, "password": NEW_PASSWORD}).status_code == 200

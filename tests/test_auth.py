@@ -13,6 +13,13 @@ from glow import auth
 GOOD_PASSWORD = "Costinesti-2026 drop"
 
 
+@pytest.fixture(autouse=True)
+def default_limits(monkeypatch):
+    """The limits of the code, whatever the environment running the tests says."""
+    monkeypatch.delenv("GLOW_LOGIN_MAX_PER_IP", raising=False)
+    monkeypatch.delenv("GLOW_SIGNUP_MAX_TAKEN_PER_IP", raising=False)
+
+
 # --- email ---------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("raw, expected", [
@@ -36,6 +43,14 @@ def test_every_invalid_email_shape_is_refused(raw):
         auth.normalize_email(raw)
     assert err.value.code == "invalid_email"
     assert isinstance(err.value, ValueError)
+
+
+def test_email_is_unicode_normalised():
+    """NFKC before lower-casing: "ș" typed as one character or as s + a comma below is one address, one account."""
+    composed = "ștefan@exemplu.ro"
+    decomposed = composed.replace("ș", "s\u0326")
+    assert decomposed != composed and auth.normalize_email(decomposed) == composed
+    assert auth.normalize_email("ＡＮＡ@gmail.com") == "ana@gmail.com"          # full-width letters
 
 
 def test_auth_input_error_carries_code_and_reason():
@@ -274,6 +289,8 @@ def test_public_user_without_display_name():
     ("Ana", "Ana"),
     ("  Ana   Maria \n Pop\t", "Ana Maria Pop"),
     ("Ana\x00\x1b[31m", "Ana[31m"),
+    ("Ana\u202eortsa\u202c", "Anaortsa"),        # right-to-left override (format character, Cf): would read "Anaastro"
+    ("A\u200bna\u2066x\u2069", "Anax"),          # zero-width space, bidi isolates
     ("Ștefan 🎉", "Ștefan 🎉"),
     ("x" * 41, "x" * 40),
     ("A" * 39 + " B", "A" * 39),          # cut at 40, then trimmed again
@@ -334,6 +351,26 @@ def test_failures_older_than_15_minutes_are_ignored():
 def test_ip_limit_is_20():
     assert auth.lockout_seconds([], ago(*range(100, 119)), NOW) == 0                    # 19
     assert auth.lockout_seconds([], ago(*range(100, 120)), NOW) == 900 - 119            # 20: the oldest is 119 s old
+
+
+@pytest.mark.parametrize("value, limit", [("50", 50), ("1", 1), ("abc", 20), ("0", 20), ("-3", 20), ("", 20)])
+def test_ip_limit_comes_from_the_environment(monkeypatch, value, limit):
+    monkeypatch.setenv("GLOW_LOGIN_MAX_PER_IP", value)
+    assert auth.login_max_per_ip() == limit
+    assert auth.lockout_seconds([], ago(*range(100, 100 + limit - 1)), NOW) == 0
+    assert auth.lockout_seconds([], ago(*range(100, 100 + limit)), NOW) > 0
+
+
+def test_ip_limit_default_is_20():
+    assert auth.login_max_per_ip() == 20
+
+
+def test_signup_limit_counts_email_taken_answers(monkeypatch):
+    assert auth.signup_lockout_seconds(ago(*range(100, 109)), NOW) == 0          # 9
+    assert auth.signup_lockout_seconds(ago(*range(100, 110)), NOW) == 900 - 109  # 10: the oldest leaves in 791 s
+    assert auth.signup_lockout_seconds(ago(*range(1000, 1010)), NOW) == 0        # all older than 15 minutes
+    monkeypatch.setenv("GLOW_SIGNUP_MAX_TAKEN_PER_IP", "3")
+    assert auth.signup_lockout_seconds(ago(10, 20, 30), NOW) == 870
 
 
 def test_the_larger_wait_wins():

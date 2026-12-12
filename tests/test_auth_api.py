@@ -18,8 +18,10 @@ WRONG = "not my password 123"
 
 
 @pytest.fixture(autouse=True)
-def plain_http(monkeypatch):
+def plain_http_and_default_limits(monkeypatch):
     monkeypatch.delenv("GLOW_HTTPS", raising=False)
+    monkeypatch.delenv("GLOW_LOGIN_MAX_PER_IP", raising=False)
+    monkeypatch.delenv("GLOW_SIGNUP_MAX_TAKEN_PER_IP", raising=False)
 
 
 @pytest.fixture
@@ -386,3 +388,192 @@ def test_logs_name_accounts_by_masked_email_only(client, caplog):
     assert "login refused" in text and "signup refused" in text and "logout" in text
     for full in (EMAIL, "nobody@gmail.com", "ana.popescu", PASSWORD, WRONG):
         assert full not in text
+
+
+# --- review fixes: the client's IP, parallel logins, JSON only, sign-up limit, body size, cleanup -----------------
+
+@pytest.fixture
+def proxied():
+    """The API behind uvicorn's proxy-headers middleware, trusting every forwarder, as docker-compose.yml runs it."""
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+    with TestClient(ProxyHeadersMiddleware(api.app, trusted_hosts="*")) as c:
+        yield c
+
+
+def login_from(client, ip, email=EMAIL, password=PASSWORD):
+    return client.post("/api/auth/login", json={"email": email, "password": password},
+                       headers={"X-Forwarded-For": ip})
+
+
+def test_the_ip_limit_counts_the_forwarded_client_not_the_proxy(proxied):
+    signup(proxied)
+    for i in range(20):                                         # one client mistypes 20 different emails
+        assert login_from(proxied, "203.0.113.7", email=f"fan{i}@yahoo.com", password=WRONG).status_code == 401
+    assert login_from(proxied, "203.0.113.7").status_code == 429
+    assert login_from(proxied, "198.51.100.9").status_code == 200   # another client is not locked out
+    ips = db.connect().execute("SELECT ip, COUNT(*) AS n FROM login_attempts GROUP BY ip").fetchall()
+    assert ips == [{"ip": "203.0.113.7", "n": 20}]
+
+
+def test_the_ip_limit_can_be_raised_for_shared_wifi(client, monkeypatch):
+    monkeypatch.setenv("GLOW_LOGIN_MAX_PER_IP", "30")
+    signup(client)
+    add_failures(29, email="someone@else.ro")
+    assert login(client).status_code == 200
+    add_failures(30, email="someone@else.ro")
+    assert login(client).status_code == 429
+
+
+def test_parallel_guesses_check_at_most_5_passwords(client, monkeypatch):
+    """12 wrong guesses at once for one email. Each attempt is counted before its password is checked, so only 5 are
+    checked; the 5 that are, are held together inside the check (a barrier), so all 12 arrive while they are running."""
+    signup(client)
+    barrier = threading.Barrier(5, timeout=10)
+    real_verify = auth.verify_password
+    checked = []
+
+    def verify_together(password, stored):
+        checked.append(password)
+        barrier.wait()
+        return real_verify(password, stored)
+
+    monkeypatch.setattr(auth, "verify_password", verify_together)
+    statuses = []
+
+    def guess(i):
+        statuses.append(login(client, password=f"guess {i:02d} x").status_code)
+
+    threads = [threading.Thread(target=guess, args=(i,)) for i in range(12)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    assert sorted(statuses) == [401] * 5 + [429] * 7
+    assert len(checked) == 5 and failures(EMAIL) == 5
+    assert login(client).status_code == 429                    # even the right password now waits
+
+
+@pytest.mark.parametrize("content_type", ["text/plain", "application/x-www-form-urlencoded", "multipart/form-data",
+                                          None, "application/jsonx"])
+def test_only_json_bodies_are_accepted(client, content_type):
+    """An HTML form on another website can send text/plain without asking first (login CSRF): refused, no cookie."""
+    users.create_user("attacker@evil.ro", PASSWORD)
+    headers = {"content-type": content_type} if content_type else {}
+    for path, email in (("/api/auth/login", "attacker@evil.ro"), ("/api/auth/signup", "made.for@victim.ro")):
+        form_body = f'{{"email":"{email}","password":"{PASSWORD}","x":"="}}\r\n'.encode()   # what the form sends
+        r = client.post(path, content=form_body, headers=headers)
+        assert r.status_code == 400
+        assert r.json() == {"detail": "send the body as JSON, with Content-Type: application/json",
+                            "code": "invalid_request"}
+        assert "set-cookie" not in r.headers
+    assert rows("sessions") == [] and len(rows("users")) == 1
+
+
+def test_json_with_a_charset_is_accepted(client):
+    r = client.post("/api/auth/signup", content=f'{{"email": "{EMAIL}", "password": "{PASSWORD}"}}'.encode(),
+                    headers={"content-type": "Application/JSON; charset=utf-8"})
+    assert r.status_code == 201
+
+
+def test_sign_up_answers_email_taken_at_most_10_times_per_ip(client, scrypt_calls):
+    signup(client)
+    client.cookies.clear()
+    for _ in range(10):
+        assert signup(client, password=OTHER_PASSWORD).status_code == 409
+    scrypt_calls.clear()
+    r = signup(client, email=OTHER_EMAIL, password=OTHER_PASSWORD)     # even a new email waits now
+    assert r.status_code == 429
+    body = r.json()
+    assert body["code"] == "too_many_attempts" and 890 <= body["retry_after_s"] <= 900
+    assert r.headers["retry-after"] == str(body["retry_after_s"])
+    assert scrypt_calls == []                                          # refused before any hashing
+    assert len(rows("signup_taken")) == 10                             # the 429 is not one more
+    assert set(rows("signup_taken")[0]) == {"ip", "at"}                # no email is stored
+
+
+def test_many_successful_sign_ups_from_one_ip_are_fine(client, monkeypatch):
+    """A GLOW stand signs many fans up on one Wi-Fi: only email_taken answers count."""
+    monkeypatch.setenv("GLOW_SIGNUP_MAX_TAKEN_PER_IP", "2")
+    for i in range(6):
+        client.cookies.clear()
+        assert signup(client, email=f"fan{i}@gmail.com").status_code == 201
+    assert signup(client, email="fan0@gmail.com").status_code == 409
+    assert signup(client, email="fan9@gmail.com").status_code == 201
+    assert signup(client, email="fan1@gmail.com").status_code == 409
+    assert signup(client, email="fan8@gmail.com").status_code == 429
+
+
+def test_sign_up_limit_is_per_ip(proxied, monkeypatch):
+    monkeypatch.setenv("GLOW_SIGNUP_MAX_TAKEN_PER_IP", "2")
+    signup(proxied)
+
+    def signup_from(ip, email):
+        return proxied.post("/api/auth/signup", json={"email": email, "password": PASSWORD},
+                            headers={"X-Forwarded-For": ip}).status_code
+
+    assert [signup_from("203.0.113.7", EMAIL) for _ in range(2)] == [409, 409]
+    assert signup_from("203.0.113.7", OTHER_EMAIL) == 429
+    assert signup_from("198.51.100.9", OTHER_EMAIL) == 201
+
+
+def test_bodies_over_16_kb_are_413(client, scrypt_calls):
+    signup(client)
+    scrypt_calls.clear()
+    big = b'{"email": "%s", "password": "%s"}' % (EMAIL.encode(), b"a" * (16 * 1024))
+    r = client.post("/api/auth/login", content=big, headers={"content-type": "application/json"})
+    assert r.status_code == 413
+    assert r.json() == {"detail": "the request is larger than 16 KB", "code": "too_large"}
+
+    def chunks():                                               # no Content-Length: the stream itself is capped
+        yield b'{"email": "ana@gmail.com", "password": "'
+        for _ in range(64):
+            yield b"a" * 1024
+
+    r = client.post("/api/auth/login", content=chunks(), headers={"content-type": "application/json"})
+    assert "content-length" not in r.request.headers and r.status_code == 413
+    assert scrypt_calls == [] and rows("login_attempts") == []
+
+
+def test_overlong_login_password_is_bad_credentials_without_scrypt(client, scrypt_calls):
+    signup(client)
+    scrypt_calls.clear()
+    r = login(client, password="x" * 513)
+    assert (r.status_code, r.json()["code"]) == (401, "bad_credentials")
+    assert scrypt_calls == [] and failures(EMAIL) == 1         # refused before NFKC and scrypt, and counted
+    assert login(client, password="x" * 512).status_code == 401
+    assert scrypt_calls == [2**14]                              # 512 characters are still checked
+
+
+def test_email_typed_in_another_unicode_form_is_the_same_account(client):
+    composed = "ștefan@exemplu.ro"
+    decomposed = composed.replace("ș", "ș")
+    assert signup(client, email=composed).status_code == 201
+    client.cookies.clear()
+    assert login(client, email=decomposed).status_code == 200
+    assert signup(client, email=decomposed, password=OTHER_PASSWORD).status_code == 409
+    assert len(rows("users")) == 1
+
+
+def test_display_name_loses_format_characters(client):
+    r = signup(client, display_name="Ana‮ortsa‬")
+    assert r.json()["user"]["display_name"] == "Anaortsa"
+
+
+def test_old_attempts_are_deleted_at_startup_and_on_sign_up(db):
+    old = auth.iso(auth.utc_now() - timedelta(minutes=20))
+    recent = auth.iso(auth.utc_now() - timedelta(minutes=5))
+
+    def add_rows():
+        db.execute("INSERT INTO login_attempts VALUES ('bogdan.typo@gmial.com', '10.0.0.1', ?),"
+                   " ('a@b.ro', '10.0.0.1', ?)", (old, recent))
+        db.execute("INSERT INTO signup_taken VALUES ('10.0.0.1', ?), ('10.0.0.1', ?)", (old, recent))
+
+    add_rows()
+    with TestClient(api.app) as c:                              # startup
+        assert [r["email"] for r in rows("login_attempts")] == ["a@b.ro"]
+        assert [r["at"] for r in rows("signup_taken")] == [recent]
+        add_rows()
+        signup(c)
+        assert [r["email"] for r in rows("login_attempts")] == ["a@b.ro", "a@b.ro"]
+        assert [r["at"] for r in rows("signup_taken")] == [recent, recent]

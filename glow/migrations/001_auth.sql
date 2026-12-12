@@ -11,7 +11,8 @@ CREATE TABLE users (
     password_changed_at TEXT NOT NULL
 );
 
--- Failed logins only, kept for the 15-minute window. email is '' when what was typed was not an email address.
+-- Login attempts that count against the limit, kept for the 15-minute window. Each is written before the password is
+-- checked, and a successful login deletes its email's rows. email is '' when what was typed was not an email address.
 CREATE TABLE login_attempts (
     email TEXT NOT NULL,
     ip    TEXT NOT NULL,
@@ -19,6 +20,14 @@ CREATE TABLE login_attempts (
 );
 CREATE INDEX login_attempts_email_at ON login_attempts (email, at);
 CREATE INDEX login_attempts_ip_at ON login_attempts (ip, at);
+
+-- Sign-ups answered "409 email_taken", per IP, kept for the 15-minute window: too many from one IP get 429, so the
+-- sign-up form cannot be used to test which emails have accounts. No email is stored here.
+CREATE TABLE signup_taken (
+    ip TEXT NOT NULL,
+    at TEXT NOT NULL
+);
+CREATE INDEX signup_taken_ip_at ON signup_taken (ip, at);
 
 -- One row per signed-in browser. token_hash is the SHA-256 of the cookie's token: the token itself is never stored.
 CREATE TABLE sessions (

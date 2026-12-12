@@ -80,14 +80,22 @@ the team makes them with `glow.users`:
 docker compose run --rm glow python -m glow.users add-staff --email ana@example.com --name "Ana"   # asks for the password twice
 docker compose run --rm -T glow python -m glow.users add-staff --email ana@example.com             # no terminal: prints a random one, once
 docker compose run --rm glow python -m glow.users list                                             # emails are shown masked
-docker compose run --rm glow python -m glow.users set-password --email ana@example.com            # also signs the account out everywhere
+docker compose run --rm glow python -m glow.users set-password --email ana@example.com            # also signs out everywhere and ends a lockout
 ```
 
 - The session is the `glow_session` cookie (HttpOnly, SameSite=Lax, 30 days). On the server, behind HTTPS, set
   `GLOW_HTTPS=1` so the cookie is also `Secure` (browsers then send it over HTTPS only; leave it unset on the laptop).
-- Logins are limited to 5 failures per email and 20 per IP in 15 minutes. The IP is the one uvicorn sees: behind a
-  reverse proxy start uvicorn with `--proxy-headers --forwarded-allow-ips=<the proxy's IP>`, or every fan shares the
-  proxy's IP (and its limit). GLOW does not read `X-Forwarded-For` itself.
+- Logins are limited to 5 attempts per email and 20 per IP in 15 minutes; sign-up answers "email already taken" at
+  most 10 times per IP in 15 minutes. Both then answer `429 too_many_attempts` with `Retry-After`.
+- Where thousands of fans share one public IP (festival Wi-Fi, mobile carrier NAT), raise the per-IP limits in the
+  server's environment, e.g. `GLOW_LOGIN_MAX_PER_IP=500` and `GLOW_SIGNUP_MAX_TAKEN_PER_IP=200`.
+- The IP is the client's, not Docker's gateway: uvicorn runs with `--proxy-headers --forwarded-allow-ips="*"`
+  (`docker-compose.yml`, `Dockerfile`) and takes it from `X-Forwarded-For`. Trusting every forwarder is safe only
+  because the port is published on 127.0.0.1: **the host's reverse proxy must overwrite `X-Forwarded-For`** (nginx:
+  `proxy_set_header X-Forwarded-For $remote_addr;`), never append to it, or a client could choose its own IP.
+  GLOW does not read the header itself.
+- The API takes JSON only (`Content-Type: application/json`, at most 16 KB): anything else is refused, so another
+  website's form cannot sign a visitor into someone else's account.
 - Passwords are stored only as scrypt hashes, session tokens only as SHA-256; logs show emails masked (`a•••@gmail.com`).
 
 ### Good to know

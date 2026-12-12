@@ -8,13 +8,17 @@
     User = {"id": "u_8f3k2a", "role": "fan" | "staff", "display_name": str | None, "email_masked": "a•••@gmail.com"}
 
 Other endpoints: `user: dict = Depends(current_user)` (401 not_signed_in) or `Depends(require_staff)` (403 forbidden).
-The session is the `glow_session` cookie; the database keeps only its SHA-256. Logins are limited to 5 failures per email
-and 20 per IP in 15 minutes (glow/auth.py). Logs name accounts by masked email or id only.
+The session is the `glow_session` cookie; the database keeps only its SHA-256. Logins are limited to 5 attempts per
+email and 20 per IP (GLOW_LOGIN_MAX_PER_IP) in 15 minutes; sign-ups to 10 "email_taken" answers per IP
+(GLOW_SIGNUP_MAX_TAKEN_PER_IP). Bodies must be JSON (Content-Type: application/json, 400 invalid_request) of at most
+16 KB (413 too_large). Logs name accounts by masked email or id only.
 """
 from __future__ import annotations
 
+import json
 import logging
 import math
+from contextlib import asynccontextmanager
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -22,7 +26,19 @@ from fastapi import APIRouter, Depends, Request, Response
 from glow import auth, db, users
 from glow.errors import ApiError
 
-router = APIRouter()
+MAX_BODY_BYTES = 16 * 1024   # an email, a password and a name fit many times over
+
+
+@asynccontextmanager
+async def _lifespan(app):
+    """At API startup (FastAPI runs it after glow/api.py's migrations): forget attempts older than the window. Skipped
+    when 001_auth.sql's tables are not there (a test may start the API with other migrations)."""
+    if db.connect().execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'login_attempts'").fetchone():
+        forget_old_attempts()
+    yield
+
+
+router = APIRouter(lifespan=_lifespan)
 # uvicorn shows only its own loggers; as a child of "uvicorn.error" these lines appear in the server's output
 logger = logging.getLogger("uvicorn.error").getChild("glow.auth")
 
@@ -39,10 +55,26 @@ def _bad_credentials() -> ApiError:
 
 
 async def json_object(request: Request) -> dict:
-    """The request's JSON object, or {} if the body is missing or is not one. Missing or wrong fields then reach GLOW's
-    own checks (invalid_email, weak_password, bad_credentials) instead of FastAPI's 422, which has no `code`."""
+    """The request's JSON object, or {} if the body is empty or is not one. Missing or wrong fields then reach GLOW's
+    own checks (invalid_email, weak_password, bad_credentials) instead of FastAPI's 422, which has no `code`.
+
+    Only `Content-Type: application/json` is accepted (400 invalid_request): another website's HTML form can send
+    text/plain to GLOW without the browser asking first, and could sign a visitor into the attacker's account (login
+    CSRF). At most 16 KB is read (413 too_large), whatever Content-Length says."""
+    media_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if media_type != "application/json":
+        raise ApiError(400, "invalid_request", "send the body as JSON, with Content-Type: application/json")
+    too_large = ApiError(413, "too_large", f"the request is larger than {MAX_BODY_BYTES // 1024} KB")
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > MAX_BODY_BYTES:
+        raise too_large
+    raw = b""
+    async for chunk in request.stream():
+        raw += chunk
+        if len(raw) > MAX_BODY_BYTES:
+            raise too_large
     try:
-        body = await request.json()
+        body = json.loads(raw) if raw else {}
     except ValueError:
         return {}
     return body if isinstance(body, dict) else {}
@@ -55,8 +87,36 @@ def _text(body: dict, field: str) -> str:
 
 
 def _client_ip(request: Request) -> str:
-    # behind a proxy, uvicorn's --proxy-headers --forwarded-allow-ips=<proxy> puts the real client here (README.md)
+    # uvicorn runs with --proxy-headers --forwarded-allow-ips="*" (docker-compose.yml, Dockerfile), so behind the host's
+    # reverse proxy this is the client named in X-Forwarded-For, not Docker's gateway (README.md, "Accounts")
     return request.client.host if request.client else "unknown"
+
+
+# --- rate limits ---------------------------------------------------------------------------------------------------
+
+ATTEMPTS = {"email": "SELECT at FROM login_attempts WHERE email = ? AND at > ?",
+            "ip": "SELECT at FROM login_attempts WHERE ip = ? AND at > ?",
+            "signup_ip": "SELECT at FROM signup_taken WHERE ip = ? AND at > ?"}
+
+
+def _attempts(by: str, value: str, since: str) -> list:
+    """When the login attempts of this email (by="email") or IP (by="ip"), or the sign-ups from this IP answered
+    email_taken (by="signup_ip"), happened since `since`."""
+    return [auth.parse_iso(row["at"]) for row in db.connect().execute(ATTEMPTS[by], (value, since))]
+
+
+def forget_old_attempts(now=None) -> None:
+    """Delete login attempts and refused sign-ups older than the 15-minute window: they no longer count, and a mistyped
+    address (often someone else's real email) should not stay. Runs at startup and on every sign-up and login."""
+    cutoff = auth.iso((now or auth.utc_now()) - timedelta(seconds=auth.WINDOW_S))
+    conn = db.connect()
+    conn.execute("DELETE FROM login_attempts WHERE at <= ?", (cutoff,))
+    conn.execute("DELETE FROM signup_taken WHERE at <= ?", (cutoff,))
+
+
+def _too_many_attempts(wait: int) -> ApiError:
+    return ApiError(429, "too_many_attempts", f"too many attempts: try again in {math.ceil(wait / 60)} min",
+                    retry_after_s=wait, headers={"Retry-After": str(wait)})
 
 
 # --- sessions ------------------------------------------------------------------------------------------------------
@@ -105,8 +165,21 @@ def require_staff(user: dict = Depends(current_user)) -> dict:
 # --- endpoints -----------------------------------------------------------------------------------------------------
 
 @router.post("/api/auth/signup", status_code=201)
-def signup(response: Response, body: dict = Depends(json_object)) -> dict:
-    """A new fan account, signed in at once. terms_version is accepted and not checked yet (BE-20)."""
+def signup(request: Request, response: Response, body: dict = Depends(json_object)) -> dict:
+    """A new fan account, signed in at once. terms_version is accepted and not checked yet (BE-20).
+
+    An IP that got 10 "email_taken" answers in 15 minutes gets 429 too_many_attempts, checked before any hashing, so
+    the form cannot be used to test which emails have accounts. Successful sign-ups never count (a GLOW stand signs many
+    fans up on one Wi-Fi). Only answers already given are counted, so sign-ups still running never block anyone; a burst
+    of parallel requests can get a few more answers once, then the IP waits."""
+    ip = _client_ip(request)
+    now = auth.utc_now()
+    forget_old_attempts(now)
+    wait = auth.signup_lockout_seconds(
+        _attempts("signup_ip", ip, auth.iso(now - timedelta(seconds=auth.WINDOW_S))), now)
+    if wait:
+        logger.warning("signup refused from %s: too many emails already taken, retry in %d s", ip, wait)
+        raise _too_many_attempts(wait)
     try:
         user = users.create_user(body.get("email"), _text(body, "password"), display_name=body.get("display_name"))
     except auth.AuthInputError as error:
@@ -114,52 +187,50 @@ def signup(response: Response, body: dict = Depends(json_object)) -> dict:
             raise ApiError(400, "weak_password", WEAK_PASSWORD[error.reason], reason=error.reason) from None
         raise ApiError(400, "invalid_email", "this is not an email address") from None
     except users.EmailTaken as error:
-        logger.info("signup refused: %s already has an account", error)
+        db.connect().execute("INSERT INTO signup_taken (ip, at) VALUES (?, ?)", (ip, auth.iso(now)))
+        logger.info("signup refused: %s already has an account (from %s)", error, ip)
         raise ApiError(409, "email_taken", "there is already an account with this email") from None
     _start_session(response, user["id"])
     logger.info("signup %s %s (%s)", user["id"], auth.mask_email(user["email"]), user["role"])
     return {"user": auth.public_user(user)}
 
 
-FAILURES = {"email": "SELECT at FROM login_attempts WHERE email = ? AND at > ?",
-            "ip": "SELECT at FROM login_attempts WHERE ip = ? AND at > ?"}
-
-
-def _failures(by: str, value: str, since: str) -> list:
-    """When the failed logins of this email (by="email") or IP (by="ip") since `since` happened."""
-    return [auth.parse_iso(row["at"]) for row in db.connect().execute(FAILURES[by], (value, since))]
-
-
 @router.post("/api/auth/login")
 def login(request: Request, response: Response, body: dict = Depends(json_object)) -> dict:
     """Sign in with email and password. An unknown email and a wrong password get the same 401, after the same scrypt
-    work. Too many failures get 429 with Retry-After; a refused 429 is not counted as another failure."""
+    work. Too many attempts get 429 with Retry-After; a refused 429 is not counted as another attempt."""
     ip = _client_ip(request)
     try:
         email = auth.normalize_email(body.get("email"))
     except auth.AuthInputError:
         email = ""   # not an email: it can only fail, and it counts for the IP's limit
     who = auth.mask_email(email) if email else "(not an email)"
+    password = _text(body, "password")
     now = auth.utc_now()
     window_start = auth.iso(now - timedelta(seconds=auth.WINDOW_S))
-    conn = db.connect()
-    conn.execute("DELETE FROM login_attempts WHERE at <= ?", (window_start,))   # out of the window: forget them
 
-    wait = auth.lockout_seconds(_failures("email", email, window_start) if email else [],
-                                _failures("ip", ip, window_start), now)
+    # Count, then write this attempt, in one transaction under the write lock (BEGIN IMMEDIATE): parallel requests
+    # cannot all pass the check before any of them is counted, so at most 5 passwords per email are ever tried.
+    with db.transaction() as conn:
+        forget_old_attempts(now)
+        wait = auth.lockout_seconds(_attempts("email", email, window_start) if email else [],
+                                    _attempts("ip", ip, window_start), now)
+        if not wait:
+            conn.execute("INSERT INTO login_attempts (email, ip, at) VALUES (?, ?, ?)", (email, ip, auth.iso(now)))
     if wait:
-        logger.warning("login refused for %s from %s: too many failures, retry in %d s", who, ip, wait)
-        raise ApiError(429, "too_many_attempts", f"too many failed attempts: try again in {math.ceil(wait / 60)} min",
-                       retry_after_s=wait, headers={"Retry-After": str(wait)})
+        logger.warning("login refused for %s from %s: too many attempts, retry in %d s", who, ip, wait)
+        raise _too_many_attempts(wait)
 
+    # scrypt runs outside the transaction, so logins do not wait for each other's hashing. A password longer than any
+    # GLOW password could be is refused before NFKC and scrypt, and its attempt still counts.
     user = users.find_user(email) if email else None
-    if not auth.verify_password(_text(body, "password"), user["password_hash"] if user else None):
-        conn.execute("INSERT INTO login_attempts (email, ip, at) VALUES (?, ?, ?)", (email, ip, auth.iso(now)))
+    if len(password) > auth.MAX_LOGIN_PASSWORD_CHARS or not auth.verify_password(
+            password, user["password_hash"] if user else None):
         logger.info("login failed for %s from %s", who, ip)
         raise _bad_credentials()
 
-    conn.execute("DELETE FROM login_attempts WHERE email = ?", (email,))   # this email starts again; the IP's other
-    _start_session(response, user["id"])                                   # failures still count
+    db.connect().execute("DELETE FROM login_attempts WHERE email = ?", (email,))   # this email starts again; the IP's
+    _start_session(response, user["id"])                                           # other attempts still count
     logger.info("login %s %s from %s", user["id"], who, ip)
     return {"user": auth.public_user(user)}
 
