@@ -28,6 +28,9 @@ const STEP_YAW = 0.14;      // a slight turn towards where it is going; it alway
 const OUTLINE_PX = 1.3;     // night-ink outline, keeps it readable on light screens
 /** The ground line above the strip's bottom: room for the glow puddle and the near feet (the ground is tilted). */
 export const groundPx = (size: number) => Math.round(6 + 0.12 * size);
+/** The crab keeps EDGE_PX from the strip's ends, and walks only with at least WALK_ROOM_PX between them. */
+export const EDGE_PX = 6;
+export const WALK_ROOM_PX = 24;
 const CELEBRATE_STILL_S = 31 / 30; // reduced motion: the frame just after landing, claws still up
 
 interface Extras { glow_walk_speed: number; glow_height: number; glow_stride: number; glow_feet?: string }
@@ -318,8 +321,8 @@ export class MascotStage {
   }
 
   // ------------------------------------------------------------------ behaviour
-  private get minX() { return this.halfWidth + 6; }
-  private get maxX() { return this.w - this.halfWidth - 6; }
+  private get minX() { return this.halfWidth + EDGE_PX; }
+  private get maxX() { return this.w - this.halfWidth - EDGE_PX; }
 
   private followMood() {
     if (this.mood === 'celebrate') this.startCelebrate();
@@ -330,7 +333,7 @@ export class MascotStage {
   private enter(state: 'walk' | 'pause' | 'idle', seconds = 0) {
     this.state = state;
     if (state === 'walk') {
-      if (this.maxX - this.minX < 24) { this.enter('idle'); return; }   // no room to walk
+      if (this.maxX - this.minX < WALK_ROOM_PX) { this.enter('idle'); return; }   // no room to walk
       this.timeLeft = rand(4, 9);
       this.actions.walk!.timeScale = this.dir;                            // the same walk, backwards, goes left
       this.play('walk', 0.25);

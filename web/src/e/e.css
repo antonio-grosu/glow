@@ -417,6 +417,17 @@ p.staff-note { display: block; }
 .clips-state { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 18px 0; color: var(--mute); }
 .clips-note { font-size: 12px; color: var(--mute); margin: 0 0 10px; }
 .clips-more { display: flex; align-items: center; gap: 12px; padding-top: 12px; font-size: 12px; color: #ffb0b0; }
+.followed { display: flex; flex-direction: column; gap: 14px; }
+.followed-form { max-width: 560px; }
+.followed-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
+.followed-list button { display: flex; gap: 12px; width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 4px; background: rgba(0, 0, 0, 0.35); color: var(--ink); text-align: left; cursor: pointer; }
+.followed-list button.on, .followed-list button:hover { border-color: var(--acc); }
+.followed-list img, .followed-list .card-blank { position: static; flex: none; width: 54px; height: 72px; border-radius: 3px; object-fit: cover; }
+.followed-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 12px; color: var(--mute); }
+.followed-info b { overflow: hidden; color: var(--ink); font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.followed-info .post-tag { align-self: flex-start; }
+.followed-detail { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--line2); border-radius: 4px; }
+.ins-origin { margin-top: 18px; }
 a.btn-o { display: inline-flex; align-items: center; justify-content: center; color: inherit; text-decoration: none; }
 .save-hint { font-size: 12px; color: var(--mute); margin: 8px 0 0; }
 .clip-missing { position: relative; max-width: 420px; margin: 18vh auto 0; padding: 28px; display: flex; flex-direction: column; gap: 18px; }
@@ -573,3 +584,20 @@ a.btn-o { display: inline-flex; align-items: center; justify-content: center; co
 .toast { position: fixed; left: 50%; top: 76px; transform: translateX(-50%); z-index: 70; display: flex; align-items: center; gap: 12px; padding: 10px 14px; border: 1px solid var(--line2); border-radius: 4px; background: var(--hud); backdrop-filter: blur(16px); font-size: 13.5px; animation: rise 0.4s var(--ease) both; }
 .toast.ok { border-color: var(--acc); } .toast.error { border-color: #ff7a7a; }
 @media (max-width: 720px) { .tiktok-chip { padding: 0 6px; font-size: 11px; } }
+
+/* FE-15: staff redeem perk codes (one hand, at the gate) */
+.redeem-panel { left: 22px; right: 22px; max-width: 560px; margin: 0 auto; gap: 18px; }
+.redeem-form { display: flex; flex-direction: column; gap: 10px; }
+.redeem-form label { font-size: 13px; color: var(--mute); }
+.redeem-form input { height: 64px; padding: 0 16px; border: 1px solid var(--line2); border-radius: 4px; background: rgba(0, 0, 0, 0.5); color: var(--ink); font: 700 30px/1 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; }
+.redeem-form input:focus-visible { outline: none; border-color: var(--acc); box-shadow: 0 0 0 3px var(--acc-soft); }
+.redeem-btn { min-height: 56px; width: 100%; font-size: 16px; }
+.redeem-card { margin: 0; display: flex; flex-direction: column; gap: 8px; padding: 16px; border: 1px solid var(--line2); border-radius: 4px; font-size: 14px; color: var(--mute); }
+.redeem-card b { color: var(--ink); font-size: 20px; }
+.redeem-card p { margin: 0; }
+.redeem-card.valid { border-color: var(--acc); }
+.redeem-card.used, .redeem-card.invalid { border-color: #ff7a7a; }
+.redeem-card.demo { border-color: #ffd36b; }
+.redeem-badge { align-self: flex-start; font: 600 11px/1 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; padding: 5px 8px; border: 1px solid currentColor; border-radius: 3px; }
+.redeem-card.valid .redeem-badge { color: var(--acc); } .redeem-card.used .redeem-badge { color: #ff7a7a; } .redeem-card.demo .redeem-badge { color: #ffd36b; }
+.redeem-confirm { display: flex; flex-direction: column; gap: 10px; }

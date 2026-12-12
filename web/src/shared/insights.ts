@@ -50,3 +50,23 @@ export function headlineText(insights: EditInsights): string {
   const subject = SUBJECT[dimension.key]?.(group.label) ?? `Clipurile cu „${group.label}” (${dimension.label.toLowerCase()})`;
   return `${subject} au de ${formatRatio(headline.vs_overall)} ori mai multe vizualizări.`;
 }
+
+/** "Cu GLOW vs fără GLOW" (BE-16, US-13): the fans' TikToks made with GLOW against those posted without it. */
+export interface OriginGroup { origin: 'glow' | 'external'; n: number; median_views: number | null; median_shares: number | null; low_sample: boolean }
+export interface OriginInsights { source: InsightsSource; simulated: boolean; festival: FestivalId | null; min_n: number; groups: OriginGroup[]; vs_external: number | null }
+
+export function fetchOriginInsights(source: InsightsSource, festival: FestivalId | null): Promise<OriginInsights> {
+  const query = new URLSearchParams({ source });
+  if (festival) query.set('festival', festival);
+  return getJson<OriginInsights>(`/api/staff/insights/origin?${query}`);
+}
+
+export const ORIGIN_LABEL: Record<OriginGroup['origin'], string> = { glow: 'Cu GLOW', external: 'Fără GLOW' };
+
+/** The comparison's sentence: how many times more views, either way, or why there is no comparison yet. */
+export function originText(insights: OriginInsights): string {
+  const ratio = insights.vs_external;
+  if (ratio === null) return `Încă nu se poate compara: e nevoie de cel puțin ${insights.min_n} postări în fiecare grup.`;
+  if (ratio >= 1) return `Postările făcute cu GLOW au de ${formatRatio(ratio)} ori mai multe vizualizări decât cele fără GLOW.`;
+  return `Postările fără GLOW au de ${formatRatio(1 / ratio)} ori mai multe vizualizări decât cele făcute cu GLOW.`;
+}
