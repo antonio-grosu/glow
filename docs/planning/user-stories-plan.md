@@ -1640,8 +1640,9 @@ the fan about the edit, fine-tuning, and ECHO's learning loop.
 - **Parent:** US-10 · **Assignee:** Antonio Grosu · **Estimate:** 1 · **Depends on:** BE-12
 - **Description:** start a crew edit from the app. It reuses the clips table, the queue, the SSE stream and the files endpoint.
 - **Start from:** `glow/api.py`, `glow/clips.py`, `glow/migrations/009_crew_runs.sql`, `tests/test_group_clips.py`
-- **Migration `009_crew_runs.sql`:** `clips` gains `group_id` (nullable FK, `ON DELETE CASCADE`: the last member
-  leaving deletes the crew's edits) and `error_code` (nullable). Crew edits have `kind = 'crew'`.
+- **Migration `009_crew_runs.sql`:** `clips` gains `group_id` (nullable FK, `ON DELETE SET NULL`: when the last member
+  leaves, the crew's edits stay with their renders, posts and stats, unreadable and in no list, and lose their raw
+  videos) and `error_code` (nullable). Crew edits have `kind = 'crew'`.
 - **Contract:**
 
   | Method · path | Success | Errors |
@@ -1653,8 +1654,10 @@ the fan about the edit, fine-tuning, and ECHO's learning loop.
 
   A crew `ClipSummary` is a `ClipSummary` plus `started_by_me` and `error_code` (`cannot_combine` when CREW refused the
   videos during the run: offer to add videos, not a retry). Crew edits are not in `GET /api/clips`. A member who
-  removes their video or leaves takes their raw video out of the crew's ended edits; the rendered edit stays, and
-  `/original` plays a video still there (else `404`).
+  removes their video or leaves takes their raw video out of the crew's ended edits (and out of a queued edit, when it
+  starts); the rendered edit stays, and `/original` plays a video still there (else `404`). The TikTok post of a crew
+  edit is linked by any current member and unlinked only by the member who linked it. `crew_edit` and `staff_pick`
+  count for the members whose video is in the final edit (`context.crew.used`).
 - **Subtasks:**
   - [ ] Migration
   - [ ] Endpoint queues `orchestrator.run_crew` with the crew's placed clips

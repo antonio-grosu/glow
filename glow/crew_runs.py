@@ -17,17 +17,23 @@ threads, never in async code.
   into the run's upload/ folder as NN_<video id>.<ext> (the fan's file name only in context.crew.videos). The event's
   metadata is kept with them (festivals.clip_metadata), as for a solo clip at upload.
 - Raw videos of a member who removed their video or left the crew: an ended edit (finished or failed) loses its link to
-  them at once (tidy()); a queued or processing one keeps it until it ends. The rendered edit stays, and its "before"
-  (/api/clips/{id}/original) falls back to a video still there (original()). When the last member leaves, the crew is
-  deleted and its edits with it (009_crew_runs.sql: ON DELETE CASCADE), and their folders go too.
+  them once the removal is saved (tidy(), under the write lock); a queued edit leaves them out when it starts
+  (process(), a retry and a restart too), and a processing one keeps them until it ends. The rendered edit stays, and
+  its "before" (/api/clips/{id}/original) falls back to a video still there (original()). A tidy that could not run
+  (the database stayed locked, the server stopped) is done at the next startup (sweep()).
+- When the last member leaves, the crew is deleted; its edits stay with their renders, posts and stats (CLAUDE.md §12),
+  with group_id NULL (009_crew_runs.sql: ON DELETE SET NULL). Nobody reads them any more, no list shows them (their
+  staff assignment is taken back, and the share-out skips them), and their raw videos (upload/) are removed.
 - Who reads it: every current member of the crew, and the staff member it is assigned to (readable()). A member who
   left gets 404, the starter too. Any current member may try a failed edit again (retry()), while no other edit of the
   crew is in progress.
 - A crew edit CREW refuses during the run (CREW.CrewError: e.g. the overlap is under 3 s on the beat, or only one angle
   has a usable picture) fails with CREW's reason in plain words and error_code 'cannot_combine', so the app offers to
   add videos instead of a retry that would fail the same way.
-- Perks (BE-09): a finished, checked crew edit counts as `crew_edit` for every member whose own video is in it, never as
-  a festival night (glow/perks.py); those members' perks are evaluated when it finishes.
+- Perks (BE-09): a finished, checked crew edit counts as `crew_edit`, and its staff pick as `staff_pick`, for every
+  member whose video is really in it (context.crew.used, from the final EDL: not a video left out before CREW, nor an
+  angle CREW did not need); never as a festival night (glow/perks.py). Those members' perks are evaluated when it
+  finishes.
 """
 from __future__ import annotations
 
@@ -181,17 +187,20 @@ def _member(group_id: str | None, user_id: str) -> bool:
 
 
 def is_crew(clip_id: str) -> bool:
-    """glow.api.process: whether this queued clip is a crew edit."""
+    """glow.api.retry_run: whether this clip is a crew edit."""
     return db.connect().execute("SELECT 1 FROM clips WHERE id = ? AND kind = 'crew'", (clip_id,)).fetchone() is not None
 
 
 def readable(clip_id: str, user: dict) -> dict | None:
     """The clip if this user may read it, else None, which the API answers with 404 (also when it does not exist).
     A crew edit: every current member of its crew (the member who started it only while still in it), and the staff
-    member it is assigned to while the starter lets the festival use it (BE-15). Any other clip: clips.get_readable."""
+    member it is assigned to while the starter lets the festival use it (BE-15); nobody once its crew is deleted. Any
+    other clip: clips.get_readable."""
     clip = clips.get(clip_id)
     if clip is None or clip["kind"] != "crew":
         return clips.get_readable(clip_id, user)
+    if clip["group_id"] is None:                    # its crew was deleted
+        return None
     if _member(clip["group_id"], user["id"]):
         return clip
     staff = clips.get_readable(clip_id, user)       # its owner (the starter, who left) or the staff member assigned
@@ -199,8 +208,8 @@ def readable(clip_id: str, user: dict) -> dict | None:
 
 
 def mine(clip_id: str, user_id: str) -> dict | None:
-    """The clip if this fan may act on it (link or unlink its TikTok post, glow/posts_api.py), else None: a solo clip's
-    owner, a crew edit's current members. Staff read the clips assigned to them (readable()) but never act for a fan."""
+    """The clip if this fan may link its TikTok post (glow/posts_api.py), else None: a solo clip's owner, a crew edit's
+    current members. Staff read the clips assigned to them (readable()) but never act for a fan."""
     clip = clips.get(clip_id)
     if clip is None:
         return None
@@ -215,10 +224,11 @@ def _videos(clip: dict) -> list[dict]:
 
 
 def owners(clip: dict) -> list[str]:
-    """Whose footage a clip is: a solo clip's owner; a crew edit's members whose video it is made from (perks)."""
+    """Whose footage a clip is (perks): a solo clip's owner; a crew edit's members whose video is in the final edit
+    (context.crew.used, saved when it finishes; none before)."""
     if clip["kind"] != "crew":
         return [clip["user_id"]]
-    return list(dict.fromkeys(v["user_id"] for v in _videos(clip)))
+    return list(clip["context"].get("crew", {}).get("used", []))
 
 
 def original(clip: dict) -> Path | None:
@@ -258,55 +268,94 @@ def retry(run_id: str, user: dict) -> None:
     logger.info("crew edit %s queued again by %s", run_id, user["id"])
 
 
-def tidy(run_id: str, run_dir: Path) -> None:
-    """An ended crew edit keeps a raw video only while its member's crew video exists: the links of videos removed
-    from the crew (deleted, or their member left) are unlinked; the rendered edit stays. A queued or processing edit
-    keeps them until it ends (process() tidies then). An edit deleted with its crew loses its folder."""
-    clip = clips.get(run_id)
-    if clip is None:
-        shutil.rmtree(run_dir, ignore_errors=True)
-        return
-    if clip["status"] in IN_PROGRESS:
-        return
-    videos = _videos(clip)
-    if not videos:
-        return
-    kept = {row["id"] for row in db.connect().execute(
-        f"SELECT id FROM group_clips WHERE id IN ({', '.join('?' * len(videos))})", [v["id"] for v in videos])}
-    for v in videos:
+def _in_crew(conn, clip: dict) -> set[str]:
+    """The ids of the edit's videos that are still in its crew: the crew video is there and its member has not left.
+    None of them once the crew is deleted."""
+    ids = [v["id"] for v in _videos(clip)]
+    if clip["group_id"] is None or not ids:
+        return set()
+    return {row["id"] for row in conn.execute(
+        "SELECT c.id FROM group_clips c JOIN group_members m ON m.group_id = c.group_id AND m.user_id = c.user_id"
+        f" WHERE c.group_id = ? AND c.id IN ({', '.join('?' * len(ids))})", [clip["group_id"], *ids])}
+
+
+def _drop_gone(run_id: str, run_dir: Path, clip: dict, kept: set[str]) -> None:
+    """Unlink the edit's raw videos that are no longer in the crew (not in `kept`)."""
+    for v in _videos(clip):
         if v["id"] not in kept and (run_dir / UPLOAD / v["file"]).exists():
             (run_dir / UPLOAD / v["file"]).unlink()
-            logger.info("crew edit %s: the raw video of a member who removed it is gone (%s)", run_id, v["file"])
+            logger.info("crew edit %s: the raw video of a member who removed it or left is gone (%s)", run_id, v["file"])
+
+
+def tidy(run_id: str, run_dir: Path) -> None:
+    """An ended crew edit keeps a raw video only while it is still in the crew (_in_crew): the links of the others are
+    unlinked; the rendered edit stays. A queued or processing edit keeps them (process() leaves them out when it
+    starts, and tidies when it ends). An edit whose crew was deleted loses its whole upload/ folder and its staff
+    assignment, so no list shows it. Inside BEGIN IMMEDIATE, so a retry cannot slip between the status read and the
+    unlinking. A row that is gone (never saved) takes its folder with it."""
+    with db.transaction() as conn:
+        clip = clips.get(run_id)
+        if clip is None:
+            shutil.rmtree(run_dir, ignore_errors=True)
+            return
+        if clip["status"] in IN_PROGRESS:
+            return
+        if clip["group_id"] is None:
+            conn.execute("UPDATE clips SET assigned_to = NULL, assigned_at = NULL WHERE id = ?", (run_id,))
+            if (run_dir / UPLOAD).exists():
+                shutil.rmtree(run_dir / UPLOAD, ignore_errors=True)
+                logger.info("crew edit %s: its crew was deleted; its raw videos are gone, the edit is kept", run_id)
+            return
+        _drop_gone(run_id, run_dir, clip, _in_crew(conn, clip))
+
+
+def _tidy_each(edits: list[dict]) -> None:
+    for edit in edits:
+        try:
+            tidy(edit["id"], Path(edit["run_dir"]))
+        except Exception:      # the next startup's sweep() tries again
+            logger.exception("crew edit %s: the links to removed videos were not tidied", edit["id"])
 
 
 def after_removal(group_id: str) -> None:
     """BE-11's delete and leave (glow/group_clips.py), before it removes crew videos: once the caller's transaction is
-    saved (a helper thread waits for the write lock), tidy() every edit of the crew. A rolled-back leave loses
-    nothing; with the crew deleted, its edits' rows are gone (ON DELETE CASCADE) and tidy() removes their folders."""
+    saved, tidy() every edit of the crew (in a helper thread, whose write lock waits for the caller's). A rolled-back
+    leave loses nothing; with the crew deleted, its edits' group_id is NULL by then and tidy() empties their upload/."""
     conn = db.connect()
     found = conn.execute("SELECT id, run_dir FROM clips WHERE group_id = ? AND kind = 'crew'", (group_id,)).fetchall()
     if not found:
         return
-
-    def tidy_all() -> None:
-        for edit in found:
-            tidy(edit["id"], Path(edit["run_dir"]))
-
     if not conn.in_transaction:
-        tidy_all()
+        _tidy_each(found)
         return
 
     def once_saved() -> None:
         try:
-            with db.transaction():
-                pass                    # waits until the caller's transaction has ended
-            tidy_all()
-        except Exception:
-            logger.exception("crew %s: the edits' links to removed videos were not tidied", group_id)
+            _tidy_each(found)
         finally:
             db.close()
 
     threading.Thread(target=once_saved, name=f"tidy-crew-edits-{group_id}", daemon=True).start()
+
+
+def sweep(runs_dir: Path) -> list[str]:
+    """At startup (glow/api.py): what a tidy() could not do (the database stayed locked, the server stopped) is done
+    now for every ended crew edit that still has raw videos, and the staging folders of starts a stopped server cut off
+    are removed. Returns the names of the staging folders removed. Skipped without 009_crew_runs.sql (a test may start
+    the API with other migrations)."""
+    conn = db.connect()
+    if "group_id" not in {column["name"] for column in conn.execute("PRAGMA table_info(clips)")}:
+        return []
+    removed = []
+    for staging in sorted(runs_dir.glob(".crew_*.staging")):
+        shutil.rmtree(staging, ignore_errors=True)
+        removed.append(staging.name)
+    if removed:
+        logger.info("crew edits' staging folders left by a stopped start removed: %s", ", ".join(removed))
+    ended = conn.execute("SELECT id, run_dir FROM clips WHERE kind = 'crew' AND status NOT IN (?, ?)",
+                         IN_PROGRESS).fetchall()
+    _tidy_each([edit for edit in ended if (Path(edit["run_dir"]) / UPLOAD).exists()])
+    return removed
 
 
 # --- the job on the shared worker -----------------------------------------------------------------------------------
@@ -333,21 +382,54 @@ def _fail(run_id: str, error: str, code: str | None = None) -> None:
         conn.execute("UPDATE clips SET error_code = ? WHERE id = ?", (code, run_id))
 
 
+def dispatch(clip_id: str) -> bool:
+    """glow.api.process: True when the job is done here: a crew edit (process()), or a clip whose row is gone (deleted
+    while it waited: logged and skipped). False for a solo clip, which the solo chain makes."""
+    row = db.connect().execute("SELECT kind FROM clips WHERE id = ?", (clip_id,)).fetchone()
+    if row is None:
+        logger.warning("clip %s is gone: its job is skipped", clip_id)
+        return True
+    if row["kind"] != "crew":
+        return False
+    process(clip_id)
+    return True
+
+
+def _used(run_dir: Path, videos: list[dict]) -> list[str]:
+    """The members whose video is in the final edit (edit.edl.json): a fan source that a segment shows or whose sound is
+    the soundtrack, matched to the edit's videos by file name (the constant frame rate copy keeps it). A video left out
+    before CREW, or an angle CREW did not need (crew.json: used false), is not in it."""
+    edl = json.loads((run_dir / "edit.edl.json").read_text())
+    keys = {segment["source"] for segment in edl["segments"]} | {edl["audio"]["source"]}
+    names = {Path(edl["sources"][key]["path"]).name for key in keys if edl["sources"][key]["kind"] == "fan"}
+    return list(dict.fromkeys(v["user_id"] for v in videos if v["file"] in names))
+
+
 def process(run_id: str) -> None:
-    """glow.api.process for a crew edit, on the editing worker: orchestrator.run_crew on the linked videos still there,
-    with the event's metadata kept at the start, every step stored as an event; then the soundtrack, the poster,
-    clips.finish, the staff share-out and the members' perks. CREW's refusal fails the edit with CREW's reason and
-    error_code cannot_combine; any other error (the poster and finish included) fails it with the error, so a crash
-    never leaves the crew's edit in progress. Then tidy()."""
+    """A crew edit's job on the editing worker (dispatch()): orchestrator.run_crew on its videos still in the crew (the
+    others' links are dropped first), with the event's metadata kept at the start, every step stored as an event; then
+    who is in the final edit (context.crew.used), the soundtrack, the poster, clips.finish, the staff share-out and
+    those members' perks. CREW's refusal fails the edit with CREW's reason and error_code cannot_combine; any other
+    error (the poster and finish included) fails it with the error, so a crash never leaves the crew's edit in
+    progress. An edit whose crew was deleted while it waited fails without CREW. Then tidy()."""
     from glow import api, assign, orchestrator, perks
     from glow.agents import crew as CREW
 
     clip = clips.start(run_id)
-    if clip is None:                    # deleted with its crew while it waited
+    if clip is None:
         return
     run_dir = Path(clip["run_dir"])
+    if clip["group_id"] is None:
+        logger.info("crew edit %s: its crew was deleted while it waited; it is not made", run_id)
+        _fail(run_id, "the crew was deleted before its edit was made")
+        tidy(run_id, run_dir)
+        return
     videos = _videos(clip)
-    files = [run_dir / UPLOAD / v["file"] for v in videos if (run_dir / UPLOAD / v["file"]).is_file()]
+    with db.transaction() as conn:      # a retry or a restart too: videos removed meanwhile are not CREW's
+        kept = _in_crew(conn, clip)
+        _drop_gone(run_id, run_dir, clip, kept)
+    files = [run_dir / UPLOAD / v["file"] for v in videos
+             if v["id"] in kept and (run_dir / UPLOAD / v["file"]).is_file()]
     try:
         if len(files) < 2:              # tried again after members took their videos out
             raise CREW.CrewError(f"CREW needs at least 2 videos; {len(files)} of this edit's {len(videos)} are still "
@@ -357,6 +439,8 @@ def process(run_id: str) -> None:
             raise LookupError(f"the metadata of event '{clip['event_id']}' was not kept with the edit")
         report = orchestrator.run_crew(files, run_dir=run_dir, metadata_path=metadata, log=logger.info,
                                        on_step=lambda event: clips.append_event(run_id, event))
+        db.connect().execute("UPDATE clips SET context = json_set(context, '$.crew.used', json(?)) WHERE id = ?",
+                             (json.dumps(_used(run_dir, videos)), run_id))
         soundtrack = _keep_soundtrack(run_id, run_dir, files, report)
         api.write_poster(run_dir, soundtrack)
         clips.finish(run_id, run_dir, report)
@@ -370,7 +454,7 @@ def process(run_id: str) -> None:
         assign.assign_finished(run_id)   # BE-15: to the next staff member, if ok and the starter consents
         done = clips.get(run_id)
         if done is not None and done["ok"]:
-            for user_id in owners(done):  # BE-09: crew_edit for every member whose video is in it
+            for user_id in owners(done):  # BE-09: crew_edit for every member whose video is in the final edit
                 perks.hook(user_id, "crew_edit")
     finally:
         tidy(run_id, run_dir)

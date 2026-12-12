@@ -62,6 +62,7 @@ async def lifespan(app: FastAPI):
     for clip_id in unfinished:
         queue(clip_id)
     await group_clips_api.requeue_at_startup()   # BE-11: crew videos left waiting or syncing
+    await asyncio.to_thread(crew_runs.sweep, RUNS_DIR)   # BE-13: leavers' raw videos, staging folders left behind
     stats_job = asyncio.create_task(stats.refresh_loop())
     yield
     stats_job.cancel()
@@ -185,8 +186,8 @@ def run_job(clip_id: str) -> None:
 
 def process(clip_id: str) -> None:
     """Runs in the worker thread, on its own database connection: the whole chain, every step stored as an event."""
-    if crew_runs.is_crew(clip_id):    # BE-13: a crew edit runs CREW (glow/crew_runs.py), on the same worker
-        return crew_runs.process(clip_id)
+    if crew_runs.dispatch(clip_id):   # BE-13: a crew edit runs CREW (glow/crew_runs.py); a clip that is gone is skipped
+        return
     clip = clips.start(clip_id)
     run_dir = Path(clip["run_dir"])
     if clip["context"]["candidates"] > 1:

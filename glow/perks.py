@@ -436,9 +436,9 @@ POSTS_SQL = """
          AND s.fetched_at = (SELECT MAX(fetched_at) FROM post_stats WHERE post_id = p.id)
     WHERE p.user_id = ? AND c.festival = ?
     ORDER BY p.linked_at, p.id"""
-# A crew edit the fan's own video is in (BE-13: context.crew.videos), whoever started it; the fan is the last `?`.
-IN_CREW_EDIT = """kind = 'crew' AND EXISTS (SELECT 1 FROM json_each(context, '$.crew.videos')
-                                          WHERE json_extract(value, '$.user_id') = ?)"""
+# A crew edit the fan's own video is in, whoever started it: in its final EDL (BE-13: context.crew.used, saved when it
+# finishes). The fan is the last `?`.
+IN_CREW_EDIT = """kind = 'crew' AND EXISTS (SELECT 1 FROM json_each(context, '$.crew.used') WHERE value = ?)"""
 # The fan's clips at one festival that a staff member approved for repost (BE-15), first approved first: their solo
 # clips, and the crew edits their video is in.
 PICKS_SQL = f"""
