@@ -12,6 +12,7 @@ CREATE TABLE clip_posts (
     author_url    TEXT,
     title         TEXT NOT NULL,                             -- the post's caption, '' when it has none
     thumbnail_url TEXT,                                      -- TikTok's signed CDN link: it expires
+    checked       INTEGER NOT NULL DEFAULT 0 CHECK (checked IN (0, 1)),    -- 1 = the video's page confirmed it exists
     verified      INTEGER NOT NULL DEFAULT 0 CHECK (verified IN (0, 1)),   -- 1 once US-06 proves the fan owns it
     status        TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'gone')),
     linked_at     TEXT NOT NULL,
