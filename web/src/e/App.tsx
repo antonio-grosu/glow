@@ -8,6 +8,7 @@ import { Login } from './screens/Login';
 import { Clips } from './screens/Clips';
 import { Upload } from './screens/Upload';
 import { Studio } from './screens/Studio';
+import { Insights } from './screens/staff/Insights';
 
 const Ctx = createContext<Universe | null>(null);
 export const useUniverse = () => useContext(Ctx);
@@ -45,9 +46,9 @@ export function App() {
   useEffect(() => {
     if (!uni) return;
     void festival;
-    const map: Record<string, Shot> = { login: 'login', clips: 'clips', upload: 'upload', studio: 'studio', result: 'result' };
+    const map: Record<string, Shot> = { login: 'login', clips: 'clips', upload: 'upload', studio: 'studio', result: 'result', staff: 'overview' };
     if (screen === 'result') uni.setShot('result'); else if (screen !== 'upload' && screen !== 'studio') uni.setShot(map[screen] ?? 'overview');
-    if (screen !== 'studio') uni.setLabelMode(screen === 'result' ? 'none' : 'all');
+    if (screen !== 'studio') uni.setLabelMode(screen === 'result' || screen === 'staff' ? 'none' : 'all');
     if (screen !== 'studio') { uni.setActive(null); uni.setBusy(false); uni.setPanelRect(null); }
     if (screen !== 'login') uni.onBodyClick = null;
   }, [uni, screen, resultMode, festival]);
@@ -65,6 +66,7 @@ export function App() {
           {screen === 'clips' && <Clips />}
           {screen === 'upload' && <Upload />}
           {(screen === 'studio' || screen === 'result') && <Studio clipId={route.param ?? 'fan_01'} startInResult={screen === 'result'} onResult={setResultMode} onCore={setCoreOn} />}
+          {screen === 'staff' && route.param === 'insights' && <Insights />}
         </main>
       </CoreCtx.Provider></Ctx.Provider>
     </div>
@@ -97,9 +99,11 @@ function TopBar({ screen }: { screen: string }) {
         <span className="brand-sub">univers · {festival === 'beachplease' ? 'Beach, Please! 2027' : 'NIBIRU 2027'}</span>
       </button>
       <nav className="nav">
-        {([['clips', 'Clipurile mele', '/clips'], ['upload', 'Clip nou', '/upload'], ['studio', 'Studio', '/studio/fan_01']] as const).map(([k, l, p]) => (
-          <button key={k} className={screen === k || (k === 'studio' && screen === 'result') ? 'on' : ''} onClick={() => go(p)}>{l}</button>
-        ))}
+        {screen === 'staff'
+          ? <button className="on" onClick={() => go('/staff/insights')}>Ce funcționează</button>
+          : ([['clips', 'Clipurile mele', '/clips'], ['upload', 'Clip nou', '/upload'], ['studio', 'Studio', '/studio/fan_01']] as const).map(([k, l, p]) => (
+            <button key={k} className={screen === k || (k === 'studio' && screen === 'result') ? 'on' : ''} onClick={() => go(p)}>{l}</button>
+          ))}
       </nav>
       <div className="bar-right">
         <SkinSwitch />
