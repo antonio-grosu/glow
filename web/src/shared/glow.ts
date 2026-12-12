@@ -17,8 +17,8 @@ export type Level = (typeof LEVELS)[number];
 
 export const MAX_QUESTS = 3;
 const QUEST_RULES: RuleType[] = ['first_post', 'nights', 'crew_edit'];
-const LEVEL_KEY = 'glow.level';
-const SEEN_KEY = 'glow.seenPerks';
+const levelKey = (userId: string) => `glow.level.${userId}`;
+const seenKey = (userId: string) => `glow.seenPerks.${userId}`;
 
 export const realUnlocks = (perks: MyPerks) => perks.unlocked.filter((p) => !p.demo).length;
 
@@ -88,9 +88,9 @@ function write(key: string, value: string): void {
   }
 }
 
-/** Perks already celebrated on this device. When storage is blocked, this tab remembers them instead. */
-export function seenPerks(): Set<string> {
-  const raw = read(SEEN_KEY);
+/** The perks this user has already seen celebrated on this device (another fan on the same device has their own). When storage is blocked, this tab remembers them instead. */
+export function seenPerks(userId: string): Set<string> {
+  const raw = read(seenKey(userId));
   try {
     const ids: unknown = raw ? JSON.parse(raw) : [];
     return new Set(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []);
@@ -99,7 +99,7 @@ export function seenPerks(): Set<string> {
   }
 }
 
-export const markCelebrated = (ids: Iterable<string>) => write(SEEN_KEY, JSON.stringify([...new Set([...seenPerks(), ...ids])]));
+export const markCelebrated = (userId: string, ids: Iterable<string>) => write(seenKey(userId), JSON.stringify([...new Set([...seenPerks(userId), ...ids])]));
 
-export const highestLevelShown = () => Number(read(LEVEL_KEY)) || 0;
-export const rememberLevel = (index: number) => { if (index > highestLevelShown()) write(LEVEL_KEY, String(index)); };
+export const highestLevelShown = (userId: string) => Number(read(levelKey(userId))) || 0;
+export const rememberLevel = (userId: string, index: number) => { if (index > highestLevelShown(userId)) write(levelKey(userId), String(index)); };

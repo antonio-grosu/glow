@@ -23,23 +23,23 @@ export function useShareCard(level: string) {
   return { share, state };
 }
 
-/** The perks unlocked since the last visit, celebrated once: on opening a fan screen, never on staff or studio screens. */
-export function CelebrationHost({ active }: { active: boolean }) {
+/** The perks this fan unlocked since the last visit, celebrated once: on opening a fan screen (userId set), never on staff or studio screens (null). */
+export function CelebrationHost({ userId }: { userId: string | null }) {
   const [fresh, setFresh] = useState<{ perks: UnlockedPerk[]; level: string } | null>(null);
   useEffect(() => {
-    if (!active) return;
+    if (!userId) return;
     let alive = true;
     fetchMyPerks().then(
       (perks) => {
-        const perksToCelebrate = notCelebrated(perks, seenPerks());
-        if (alive && perksToCelebrate.length) setFresh({ perks: perksToCelebrate, level: levelOf(perks, highestLevelShown()).level.name });
+        const perksToCelebrate = notCelebrated(perks, seenPerks(userId));
+        if (alive && perksToCelebrate.length) setFresh({ perks: perksToCelebrate, level: levelOf(perks, highestLevelShown(userId)).level.name });
       },
       () => undefined,
     );
     return () => { alive = false; };
-  }, [active]);
-  if (!fresh || !active) return null;
-  const done = () => { markCelebrated(fresh.perks.map((p) => p.perk_id)); setFresh(null); };
+  }, [userId]);
+  if (!fresh || !userId) return null;
+  const done = () => { markCelebrated(userId, fresh.perks.map((p) => p.perk_id)); setFresh(null); };
   return <Celebration perks={fresh.perks} level={fresh.level} onDone={done} />;
 }
 

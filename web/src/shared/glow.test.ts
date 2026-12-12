@@ -25,10 +25,10 @@ describe('levels', () => {
     expect(levelOf(perks(Array.from({ length: 6 }, (_, i) => unlocked(`p${i}`))), 0)).toMatchObject({ next: null, toNext: 0 });
   });
   it('never goes down below the highest level shown, even with fewer perks', () => {
-    rememberLevel(2);
-    rememberLevel(1);
-    expect(highestLevelShown()).toBe(2);
-    expect(levelOf(perks([]), highestLevelShown()).level.name).toBe('Stea');
+    rememberLevel('u_ana', 2);
+    rememberLevel('u_ana', 1);
+    expect(highestLevelShown('u_ana')).toBe(2);
+    expect(levelOf(perks([]), highestLevelShown('u_ana')).level.name).toBe('Stea');
   });
 });
 
@@ -60,20 +60,30 @@ describe('tonight\'s quests', () => {
 describe('one celebration per perk', () => {
   const two = perks([unlocked('later', { unlocked_at: '2027-07-10T22:00:00Z' }), unlocked('first', { unlocked_at: '2027-07-10T21:00:00Z' })]);
   it('celebrates the new perks together, oldest first, then never again', () => {
-    expect(notCelebrated(two, seenPerks()).map((p) => p.perk_id)).toEqual(['first', 'later']);
-    markCelebrated(['first', 'later']);
-    expect(notCelebrated(two, seenPerks())).toEqual([]);
-    expect(notCelebrated(perks([...two.unlocked, unlocked('new')]), seenPerks()).map((p) => p.perk_id)).toEqual(['new']);
+    expect(notCelebrated(two, seenPerks('u_ana')).map((p) => p.perk_id)).toEqual(['first', 'later']);
+    markCelebrated('u_ana', ['first', 'later']);
+    expect(notCelebrated(two, seenPerks('u_ana'))).toEqual([]);
+    expect(notCelebrated(perks([...two.unlocked, unlocked('new')]), seenPerks('u_ana')).map((p) => p.perk_id)).toEqual(['new']);
   });
   it('still celebrates once per tab when the storage is blocked', () => {
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new DOMException('blocked', 'SecurityError'); });
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('blocked', 'SecurityError'); });
     const fresh = perks([unlocked('tab-a'), unlocked('tab-b')]);
-    markCelebrated(['tab-a']);
-    expect(notCelebrated(fresh, seenPerks()).map((p) => p.perk_id)).toEqual(['tab-b']);
+    markCelebrated('u_ana', ['tab-a']);
+    expect(notCelebrated(fresh, seenPerks('u_ana')).map((p) => p.perk_id)).toEqual(['tab-b']);
   });
   it('treats unreadable saved data as nothing celebrated', () => {
-    localStorage.setItem('glow.seenPerks', '{not json');
-    expect(seenPerks().size).toBe(0);
+    localStorage.setItem('glow.seenPerks.u_ana', '{not json');
+    expect(seenPerks('u_ana').size).toBe(0);
+  });
+});
+
+describe('per fan on a shared device (the demo laptop)', () => {
+  it('a second fan gets their own celebration and their own level', () => {
+    const badge = perks([unlocked('bp-badge')]);
+    markCelebrated('u_ana', ['bp-badge']);
+    rememberLevel('u_ana', 3);
+    expect(notCelebrated(badge, seenPerks('u_bogdan')).map((p) => p.perk_id)).toEqual(['bp-badge']);
+    expect(levelOf(perks([]), highestLevelShown('u_bogdan')).level.name).toBe('Scânteie');
   });
 });

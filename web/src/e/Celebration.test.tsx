@@ -21,21 +21,21 @@ afterEach(() => { cleanup(); localStorage.clear(); vi.clearAllMocks(); });
 
 describe('CelebrationHost', () => {
   it('celebrates several new perks in one dialog, then never again once skipped', async () => {
-    const { unmount } = render(<CelebrationHost active />);
+    const { unmount } = render(<CelebrationHost userId="u_ana" />);
     expect(await screen.findByRole('dialog', { name: 'Ai deblocat 2 stele noi!' })).toBeTruthy();
     expect(screen.getAllByRole('button', { name: 'Distribuie' })).toHaveLength(2);
     expect(screen.getByText('DEMO')).toBeTruthy();
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect([...seenPerks()]).toEqual(['bp-badge', 'bp-charge']);
+    expect([...seenPerks('u_ana')]).toEqual(['bp-badge', 'bp-charge']);
     unmount();
-    render(<CelebrationHost active />);
+    render(<CelebrationHost userId="u_ana" />);
     await act(async () => { await Promise.resolve(); });
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('shows nothing where it is not active (staff, studio)', async () => {
-    render(<CelebrationHost active={false} />);
+    render(<CelebrationHost userId={null} />);
     await act(async () => { await Promise.resolve(); });
     expect(fetchMyPerks).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).toBeNull();

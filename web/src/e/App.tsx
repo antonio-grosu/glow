@@ -86,7 +86,7 @@ export function App() {
           {screen === 'staff' && route.param === 'events' && <Events />}
           {screen === 'staff' && route.param === 'clips' && <Queue />}
         </main>
-        <CelebrationHost active={user?.role === 'fan' && CELEBRATE_ON.has(screen)} />
+        <CelebrationHost userId={user?.role === 'fan' && CELEBRATE_ON.has(screen) ? user.id : null} />
       </CoreCtx.Provider></Ctx.Provider>
     </div>
   );

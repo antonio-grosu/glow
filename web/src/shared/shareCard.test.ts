@@ -10,12 +10,20 @@ function fakeContext() {
     createLinearGradient: () => gradient, createRadialGradient: () => gradient, drawImage: vi.fn(),
     save: vi.fn(), restore: vi.fn(), translate: vi.fn(), rotate: vi.fn(),
   };
-  return { ctx: ctx as unknown as Parameters<typeof drawShareCard>[0], texts, raw: ctx };
+  const styles: string[] = [];
+  ctx.fillText = vi.fn((text: string) => { texts.push(text); styles.push(String(ctx.fillStyle)); });
+  return { ctx: ctx as unknown as Parameters<typeof drawShareCard>[0], texts, styles, raw: ctx };
 }
 
 const card: ShareCard = { perkId: 'bp-badge', title: 'Creator Beach, Please! 2027', level: 'Licurici', festival: 'beachplease', demo: false };
 
 describe('the share card', () => {
+  it.each(['beachplease', 'galaxia', 'nebulax', 'rockdays', 'stardust', 'zilelemarii', 'retrograde', 'kpopdays'] as const)('draws the title and the level in white on %s', (festival) => {
+    const { ctx, texts, styles } = fakeContext();
+    drawShareCard(ctx, { ...card, festival, title: 'Titlu' }, null);
+    expect([styles[texts.indexOf('Titlu')], styles[texts.indexOf('Nivel: Licurici')]]).toEqual(['#ffffff', '#ffffff']);
+  });
+
   it('is story-sized and shows the perk, the level, the festival and "făcut cu GLOW"', () => {
     const { ctx, texts, raw } = fakeContext();
     drawShareCard(ctx, card, null);

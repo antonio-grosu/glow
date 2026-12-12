@@ -20,6 +20,7 @@ const RING = 2 * Math.PI * 15;
 /** Perks as a constellation (US-07): every perk a star on the festival's sky, lit once unlocked. */
 export function Perks({ perkId }: { perkId?: string }) {
   const festival = useStore((s) => s.festival);
+  const userId = useStore((s) => s.user?.id ?? '');
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [view, setView] = useState<View>('sky');
 
@@ -41,9 +42,9 @@ export function Perks({ perkId }: { perkId?: string }) {
   const unlocked = mine?.unlocked.find((p) => p.perk_id === perkId) ?? null;
   const locked = mine?.locked.find((p) => p.perk_id === perkId) ?? null;
   const open = (id: string) => go(`/perks/${id}`);
-  const level = load.kind === 'ready' ? levelOf(load.perks, highestLevelShown()) : null;
+  const level = load.kind === 'ready' ? levelOf(load.perks, highestLevelShown(userId)) : null;
   const levelIndex = level?.index ?? null;
-  useEffect(() => { if (levelIndex !== null) rememberLevel(levelIndex); }, [levelIndex]);
+  useEffect(() => { if (levelIndex !== null) rememberLevel(userId, levelIndex); }, [userId, levelIndex]);
 
   return (
     <div className="perks">

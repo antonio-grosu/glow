@@ -1,12 +1,16 @@
 /**
  * The story-sized share card of an unlocked perk (US-19): 1080 × 1920 PNG drawn on a canvas, with the mascot, the
- * perk, the glow level, the festival's name and colours and "făcut cu GLOW". A DEMO perk's card is watermarked
+ * perk, the glow level, the festival's name and accent colour and "făcut cu GLOW". The background and the text are fixed
+ * (dark and white), so every festival's card can be read: only the accent (each festival's bright first colour) varies. A DEMO perk's card is watermarked
  * "DEMO", so it can never pass for a real festival perk.
  */
 import { FESTIVAL, type FestivalId } from './data';
 
 export const CARD_W = 1080;
 export const CARD_H = 1920;
+const BACKGROUND_TOP = '#12142a';
+const BACKGROUND_BOTTOM = '#05060c';
+const TEXT = '#ffffff';
 
 export interface ShareCard { perkId: string; title: string; level: string; festival: FestivalId; demo: boolean }
 
@@ -26,10 +30,10 @@ export function wrapLines(ctx: Pick<Ctx, 'measureText'>, text: string, width: nu
 
 export function drawShareCard(ctx: Ctx, card: ShareCard, mascot: CanvasImageSource | null): void {
   const festival = FESTIVAL[card.festival];
-  const [accent, dark, light] = festival.colors;
+  const accent = festival.colors[0];
   const background = ctx.createLinearGradient(0, 0, 0, CARD_H);
-  background.addColorStop(0, dark);
-  background.addColorStop(1, '#05060c');
+  background.addColorStop(0, BACKGROUND_TOP);
+  background.addColorStop(1, BACKGROUND_BOTTOM);
   ctx.fillStyle = background;
   ctx.fillRect(0, 0, CARD_W, CARD_H);
   const glow = ctx.createRadialGradient(CARD_W / 2, 700, 40, CARD_W / 2, 700, 620);
@@ -45,14 +49,14 @@ export function drawShareCard(ctx: Ctx, card: ShareCard, mascot: CanvasImageSour
   ctx.fillStyle = accent;
   ctx.font = '600 44px sans-serif';
   ctx.fillText('AI DEBLOCAT', CARD_W / 2, 1030);
-  ctx.fillStyle = light;
+  ctx.fillStyle = TEXT;
   ctx.font = '800 92px sans-serif';
   wrapLines(ctx, card.title, CARD_W - 160).forEach((line, i) => ctx.fillText(line, CARD_W / 2, 1150 + i * 104));
   ctx.font = '500 48px sans-serif';
   ctx.fillText(`Nivel: ${card.level}`, CARD_W / 2, 1520);
   ctx.fillStyle = accent;
   ctx.fillText(festival.name, CARD_W / 2, 1600);
-  ctx.fillStyle = light;
+  ctx.fillStyle = TEXT;
   ctx.globalAlpha = 0.7;
   ctx.font = '500 40px sans-serif';
   ctx.fillText('făcut cu GLOW', CARD_W / 2, 1820);
