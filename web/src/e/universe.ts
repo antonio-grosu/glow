@@ -12,7 +12,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { NOISE } from './glsl';
 import { AGENTS, CLIPS, type AgentId, type Clip } from '../shared/data';
 
-export type Shot = 'overview' | 'login' | 'clips' | 'upload' | 'upload-focus' | 'studio' | 'result';
+export type Shot = 'overview' | 'login' | 'clips' | 'upload' | 'upload-focus' | 'studio' | 'core' | 'result';
 export type BodyId = 'beachplease' | 'nibiru' | 'galaxia' | 'nebulax' | 'rockdays' | 'stardust' | 'zilelemarii' | 'retrograde' | 'kpopdays';
 type Style = 'bp' | 'nibiru' | 'galaxia' | 'nebulax' | 'rockdays' | 'stardust' | 'zilelemarii' | 'retrograde' | 'kpopdays';
 
@@ -442,12 +442,19 @@ export class Universe {
       case 'upload-focus': return this.focusShot(this.focus, 0.17, 0.43, 0.47, 0.8, 0.22);
       case 'studio': return this.focusShot(this.focus, 0.16, 0.17, 0.52, 1.0, 0.18);
       case 'result': return this.focusShot(this.focus, 0.36, 0.5, 0.52, 0.65, 0.2);
+      case 'core': return { pos: new THREE.Vector3(0.35, 0.45, 2.9), look: new THREE.Vector3(0, 0, 0) };   // into the GLOW star
       default: return { pos: new THREE.Vector3(0, 18, 40), look: new THREE.Vector3() };
     }
   }
 
+  private paused = false;
+  /** The core (studio) covers the screen: stop rendering the universe. */
+  pause() { this.paused = true; }
+  resume() { this.paused = false; this.clock.getDelta(); }
+
   private loop = () => {
     this.raf = requestAnimationFrame(this.loop);
+    if (this.paused) return;
     const dt = Math.min(0.05, this.clock.getDelta());
     const t = this.clock.elapsedTime;
     this.u.uTime.value = t;

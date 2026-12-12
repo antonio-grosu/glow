@@ -1,0 +1,298 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCore } from '../App';
+import { AGENT, type AgentId } from '../../shared/data';
+import { mediaUrl, posterUrl, useClipData, type Edl, type SentData } from '../../shared/media';
+import { buildRun, camName, useRun, type RunScript } from '../../shared/pipeline';
+import { analyserFor, levels } from '../../shared/audio';
+import { fmtT } from '../../shared/format';
+import { getState } from '../../shared/store';
+
+type Phase = 'intro' | 'running' | 'assembling' | 'done';
+const STEPS: { k: 'sync' | 'sent' | 'pow' | 'hook' | 'render'; label: string }[] = [
+  { k: 'sync', label: 'SYNC' }, { k: 'sent', label: 'SENT' }, { k: 'pow', label: 'POW' }, { k: 'hook', label: 'HOOK' }, { k: 'render', label: 'RANDARE' },
+];
+
+/**
+ * The editing moment, inside GLOW's core (concept A): the clip dissolves into the planet, the agent-moons
+ * work one by one, and the edit comes back out exactly where the result screen will show it.
+ */
+export function CoreStudio({ clipId, onDone }: { clipId: string; onDone: () => void }) {
+  const world = useCore();
+  const data = useClipData(clipId);
+  const isChoir = clipId === 'choir';
+  const local = getState().localFile;
+  const beforeSrc = local ?? mediaUrl(isChoir ? 'fan_04' : clipId.startsWith('fan_') ? clipId : 'fan_01');
+  const afterName = isChoir ? 'choir' : 'glow_fan_01';
+  const [phase, setPhase] = useState<Phase>('intro');
+  const [speed, setSpeed] = useState(1);
+  const [dissolved, setDissolved] = useState(false);
+  const before = useRef<HTMLVideoElement>(null);
+  const assembleVid = useRef<HTMLVideoElement>(null);
+  const assembleBox = useRef<HTMLDivElement>(null);
+
+  const script = useMemo(() => (data ? buildRun(data.sent, data.edl, data.sent.duration) : null), [data]);
+  const { t, state } = useRun(script, { running: phase === 'running', speed });
+
+
+  // start: play the raw clip with sound, then dissolve it into the planet
+  useEffect(() => {
+    if (phase !== 'intro' || !script) return;
+    const v = before.current!;
+    const a = analyserFor(v);
+    if (world) world.levelSource = () => levels(a).rms;
+    v.volume = 0.85; v.currentTime = 0;
+    void v.play().catch(() => { v.muted = true; void v.play(); });
+    const id = setTimeout(() => {
+      setPhase('running');
+      world?.dissolve(v, v.getBoundingClientRect(), () => setDissolved(true));
+    }, 1300);
+    return () => clearTimeout(id);
+  }, [phase, script, world]);
+
+  // agents -> moons
+  useEffect(() => {
+    if (!world || !state || phase !== 'running') return;
+    const act = state.active === 'render' || state.active === 'glow' ? null : state.active;
+    world.setActive(act as AgentId | null);
+    world.setBusy(1);
+  }, [world, state?.active, phase]);
+
+  // scream peaks hit the planet
+  const lastPeak = useRef(-1);
+  useEffect(() => {
+    if (!state) return;
+    const peaks = state.visible.filter((e) => e.agent === 'sent' && e.data?.peak !== undefined);
+    if (peaks.length - 1 > lastPeak.current) { lastPeak.current = peaks.length - 1; world?.pulse(1.4); }
+  }, [state?.visible.length, world]);
+
+  // done -> the edit comes back out of the planet
+  useEffect(() => {
+    if (phase !== 'running' || !state?.done) return;
+    setPhase('assembling');
+    world?.setActive(null); world?.setBusy(0);
+    const v = assembleVid.current!; v.currentTime = 0; v.muted = true;
+    let started = false;
+    const go2 = () => {
+      if (started) return; started = true;
+      world?.assemble(v, assembleBox.current!.getBoundingClientRect(), () => {
+        before.current?.pause();
+        setPhase('done');
+        onDone();
+      });
+    };
+    // wait for a real decoded frame, otherwise the particles sample an empty (white) texture
+    void v.play().then(() => {
+      if ('requestVideoFrameCallback' in v) (v as HTMLVideoElement & { requestVideoFrameCallback: (cb: () => void) => void }).requestVideoFrameCallback(() => go2());
+      else setTimeout(go2, 120);
+    });
+    setTimeout(go2, 900);
+  }, [state?.done, phase, world]);
+
+  useEffect(() => () => { if (world) world.levelSource = null; before.current?.pause(); }, [world]);
+
+  return (
+    <div className={`core-studio ph-${phase} ${dissolved ? 'dissolved' : ''}`}>
+      <div className="studio-top">
+        <div className="steps">
+          {STEPS.map((s, i) => {
+            const ph = state ? state.phase(s.k) : 'idle';
+            const c = s.k === 'render' ? 'var(--acc)' : AGENT[s.k].color;
+            return (
+              <div key={s.k} className={`step ${ph}`} style={{ ['--c' as string]: c }}>
+                <span className="step-i">{ph === 'done' ? '✓' : i + 1}</span><span>{s.label}</span>
+                {ph === 'active' && <span className="step-bar"><span style={{ width: `${(state!.progress(s.k) * 100).toFixed(1)}%` }} /></span>}
+              </div>
+            );
+          })}
+        </div>
+        <div className="studio-ctl">
+          <span className="clock">{fmtT(t)}</span>
+          <button className={speed === 1 ? 'on' : ''} onClick={() => setSpeed(1)}>×1</button>
+          <button className={speed === 2 ? 'on' : ''} onClick={() => setSpeed(2)}>×2</button>
+          <button className="skip" onClick={() => { before.current?.pause(); world?.setActive(null); world?.setBusy(0); onDone(); }}>Sari la rezultat →</button>
+        </div>
+      </div>
+
+      <aside className="studio-left">
+        <div className="before-card">
+          <span className="eyebrow">Înainte · clipul tău brut</span>
+          <div className="phone"><video ref={before} src={beforeSrc} poster={local ? undefined : posterUrl(clipId.startsWith('fan_') ? clipId : 'fan_01')} playsInline loop crossOrigin="anonymous" /></div>
+        </div>
+        <div className="inside-card">
+          <span className="eyebrow">Clipul tău e în planetă</span>
+          <AudioMeter />
+          <p>Planeta îți aude clipul. Fiecare țipăt o aprinde.</p>
+        </div>
+        <Findings script={script} state={state} />
+      </aside>
+
+      <aside className="studio-right glass">
+        <Console script={script} state={state} />
+      </aside>
+
+      {data && <Timeline sent={data.sent} edl={data.edl} script={script} state={state} t={t} />}
+
+      <div className="assemble-box" ref={assembleBox}><video ref={assembleVid} src={mediaUrl(afterName)} playsInline muted /></div>
+    </div>
+  );
+}
+
+function AudioMeter() {
+  const world = useCore();
+  const bars = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let raf = 0; const hist: number[] = Array(28).fill(0);
+    const f = () => {
+      const l = world?.levelSource?.() ?? 0; hist.push(l); hist.shift();
+      bars.current?.querySelectorAll('i').forEach((el, i) => { (el as HTMLElement).style.transform = `scaleY(${Math.max(0.06, Math.min(1, hist[i] * 1.6)).toFixed(3)})`; });
+      raf = requestAnimationFrame(f);
+    };
+    f(); return () => cancelAnimationFrame(raf);
+  }, [world]);
+  return <div className="meter" ref={bars}>{Array.from({ length: 28 }, (_, i) => <i key={i} />)}</div>;
+}
+
+type St = ReturnType<typeof useRun>['state'];
+
+function Findings({ script, state }: { script: RunScript | null; state: St }) {
+  if (!script || !state) return null;
+  const r = script.results;
+  const done = (k: 'sync' | 'sent' | 'pow' | 'hook') => state.phase(k) === 'done';
+  return (
+    <div className="findings">
+      {done('sync') && (
+        <div className="find" style={{ ['--c' as string]: AGENT.sync.color }}>
+          <span className="find-k">SYNC</span>
+          <b>{r.sync.artist} · «{r.sync.song}»</b>
+          <span>la {r.sync.setTime} în set · {r.sync.section}</span>
+          <span className="conf"><i style={{ width: `${r.sync.confidence * 100}%` }} />{Math.round(r.sync.confidence * 100)}% sigur</span>
+        </div>
+      )}
+      {done('sent') && (
+        <div className="find" style={{ ['--c' as string]: AGENT.sent.color }}>
+          <span className="find-k">SENT</span>
+          <b>{r.sent.peaks.filter((p) => p.type === 'scream').length} țipete · refrenul cântat</b>
+          <span>vorba din jur atenuată · nimic adăugat</span>
+        </div>
+      )}
+      {done('pow') && (
+        <div className="find" style={{ ['--c' as string]: AGENT.pow.color }}>
+          <span className="find-k">POW</span>
+          <b>{r.pow.cuts} tăieturi · tu în {Math.round(r.pow.fanPov * 100)}%</b>
+          <span>{r.pow.officials.join(' · ')}</span>
+        </div>
+      )}
+      {done('hook') && (
+        <div className="find" style={{ ['--c' as string]: AGENT.hook.color }}>
+          <span className="find-k">HOOK</span>
+          <b>„{r.hook.caption}”</b>
+          <span>țipătul de la {fmtT(r.hook.from)} → 0:00</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Console({ script, state }: { script: RunScript | null; state: St }) {
+  const rows: { k: 'glow' | 'sync' | 'sent' | 'pow' | 'hook'; w: 'render' | 'sync' | 'sent' | 'pow' | 'hook' }[] = [
+    { k: 'sync', w: 'sync' }, { k: 'sent', w: 'sent' }, { k: 'pow', w: 'pow' }, { k: 'hook', w: 'hook' }, { k: 'glow', w: 'render' },
+  ];
+  return (
+    <div className="console">
+      <div className="console-head">
+        <span className="eyebrow">Agenții la lucru</span>
+        <span className="live"><i />live</span>
+      </div>
+      {rows.map(({ k, w }) => {
+        const a = AGENT[k];
+        const ph = state ? state.phase(w) : 'idle';
+        const ev = state ? state.visible.filter((e) => e.agent === k && e.text && (k !== 'glow' || e.at >= (script?.windows.render[0] ?? 0))) : [];
+        const res = ev.find((e) => e.kind === 'result' || e.kind === 'done');
+        const logs = ev.filter((e) => e.kind === 'log' || e.kind === 'start').slice(-3);
+        return (
+          <div key={k} className={`crow ${ph}`} style={{ ['--c' as string]: a.color }}>
+            <div className="crow-h">
+              <span className="c-dot" />
+              <b>{a.name}</b>
+              <span className="crow-t">{k === 'glow' ? 'Montaj și randare' : a.title}</span>
+              <span className="crow-s">{ph === 'idle' ? 'așteaptă' : ph === 'active' ? 'lucrează' : 'gata'}</span>
+            </div>
+            {ph !== 'idle' && (
+              <div className="crow-b">
+                {ph === 'active' && logs.map((e, i) => <p key={e.at + e.text} className={i === logs.length - 1 ? 'last' : ''}>{e.text}</p>)}
+                {k === 'glow' && ph === 'active' && <div className="render-bar"><span style={{ width: `${(state!.progress('render') * 100).toFixed(1)}%` }} /></div>}
+                {res && <p className="res">{res.text}</p>}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function Timeline({ sent, edl, script, state, t }: { sent: SentData; edl: Edl; script: RunScript | null; state: St; t: number }) {
+  const W = 1000, H = 64;
+  const dur = sent.duration;
+  const pts = sent.bins.map((b) => [(b.t / dur) * W, H - Math.max(b.energy, b.scream * 1.0, b.singing * 0.8) * (H - 6)] as const);
+  const area = `M0,${H} ` + pts.map(([x, y], i) => (i === 0 ? `L${x},${y}` : `L${x},${y}`)).join(' ') + ` L${W},${H} Z`;
+  const line = pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x},${y}`).join(' ');
+  const sentP = state ? state.progress('sent') : 0;
+  const powEvents = state ? state.visible.filter((e) => e.agent === 'pow' && e.data?.seg !== undefined).length : 0;
+  const hookP = state ? state.progress('hook') : 0;
+  const renderP = state ? state.progress('render') : 0;
+  const shownPeaks = state ? state.visible.filter((e) => e.agent === 'sent' && e.data?.peak !== undefined).map((e) => e.data!.peak as number) : [];
+  const total = edl.metrics.duration_s;
+  const speech = sent.mix_plan.filter((m) => m.ambient_gain_db);
+  void t;
+  return (
+    <div className="timeline glass">
+      <div className="lane">
+        <span className="lane-k" style={{ color: AGENT.sent.color }}>EMOȚIE<small>SENT</small></span>
+        <div className="lane-body">
+          <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
+            <defs>
+              <linearGradient id="emo" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor={AGENT.sent.color} stopOpacity=".55" /><stop offset="1" stopColor={AGENT.sent.color} stopOpacity="0" /></linearGradient>
+              <clipPath id="reveal"><rect x="0" y="0" width={W * sentP} height={H} /></clipPath>
+            </defs>
+            <g clipPath="url(#reveal)">
+              <path d={area} fill="url(#emo)" />
+              <path d={line} fill="none" stroke={AGENT.sent.color} strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
+            </g>
+          </svg>
+          {speech.map((m, i) => sentP > 0.3 && (
+            <div key={i} className="zone" style={{ left: `${(m.start / dur) * 100}%`, width: `${((m.end - m.start) / dur) * 100}%` }}><span>vorbă · {m.ambient_gain_db} dB</span></div>
+          ))}
+          {sent.peaks.map((p, i) => shownPeaks.includes(i) && (
+            <div key={i} className={`pin ${p.type}`} style={{ left: `${(p.t / dur) * 100}%`, width: p.type === 'singing' ? `${((p.end - p.t) / dur) * 100}%` : undefined }}>
+              <span>{p.type === 'scream' ? `țipăt ${Math.round(p.strength * 100)}%` : 'refren cântat'}</span>
+            </div>
+          ))}
+          {sentP > 0 && sentP < 1 && <div className="scan" style={{ left: `${sentP * 100}%` }} />}
+        </div>
+      </div>
+      <div className="lane">
+        <span className="lane-k" style={{ color: AGENT.pow.color }}>MONTAJ<small>POW · HOOK</small>{powEvents > 0 && <small className="lane-n">{total.toFixed(1).replace('.', ',')} s · {edl.segments.length - 1} tăieturi</small>}</span>
+        <div className="lane-body edl">
+          {edl.segments.map((s, i) => {
+            const on = i < powEvents;
+            const off = s.source.startsWith('official');
+            const hook = i === 0;
+            return (
+              <div key={i} className={`seg ${off ? 'off' : 'fan'} ${on ? 'on' : ''} ${hook && hookP > 0.45 ? 'hooked' : ''}`}
+                style={{ left: `${(s.at_s / total) * 100}%`, width: `${((s.out_s - s.in_s) / total) * 100}%`, transitionDelay: `${i * 0.02}s` }} title={s.reason}>
+                <span>{hook && hookP > 0.45 ? 'HOOK' : off ? camName(s.source) : 'Tu'}</span>
+              </div>
+            );
+          })}
+          {hookP > 0.3 && hookP < 0.95 && (
+            <div className={`hook-ghost ${hookP > 0.45 ? 'moved' : ''}`} style={{ ['--from' as string]: `${((sent.peaks.find((p) => p.type === 'scream' && p.strength > 0.9)?.t ?? 19.4) / dur) * 100}%` }}>
+              <span>țipăt 96% → 0:00</span>
+            </div>
+          )}
+          {renderP > 0 && renderP < 1 && <div className="scan render" style={{ left: `${renderP * 100}%` }} />}
+        </div>
+      </div>
+    </div>
+  );
+}

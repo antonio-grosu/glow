@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Universe, type Shot } from './universe';
+import { CoreWorld } from './core/world';
 import { useRoute, go } from '../shared/router';
 import { useStore, setState } from '../shared/store';
 import { USER, type FestivalId } from '../shared/data';
@@ -10,6 +11,9 @@ import { Studio } from './screens/Studio';
 
 const Ctx = createContext<Universe | null>(null);
 export const useUniverse = () => useContext(Ctx);
+const CoreCtx = createContext<CoreWorld | null>(null);
+/** GLOW's core: the living planet where clips are edited (from concept A). */
+export const useCore = () => useContext(CoreCtx);
 export const skinOf = (f: FestivalId) => (f === 'beachplease' ? 'bp' : 'nibiru');
 
 export function App() {
@@ -20,40 +24,49 @@ export function App() {
   const labels = useRef<HTMLDivElement>(null);
   const [uni, setUni] = useState<Universe | null>(null);
   const [resultMode, setResultMode] = useState(false);
+  const coreCanvas = useRef<HTMLCanvasElement>(null);
+  const coreLabels = useRef<HTMLDivElement>(null);
+  const [core, setCore] = useState<CoreWorld | null>(null);
+  const [coreOn, setCoreOn] = useState(false);
 
   useEffect(() => {
     const u = new Universe(canvas.current!, labels.current!);
     setUni(u);
-    return () => u.dispose();
+    // the core is built once (shaders compiled while hidden), then sleeps until the studio
+    const c = new CoreWorld(coreCanvas.current!, coreLabels.current!);
+    c.setLayout('studio'); setCore(c);
+    const id = window.setTimeout(() => c.pause(), 700);
+    return () => { window.clearTimeout(id); u.dispose(); c.dispose(); };
   }, []);
 
   const screen = !signedIn ? 'login' : route.name === 'login' ? 'clips' : route.name;
   useEffect(() => { if (signedIn && route.name === 'login') go('/clips'); }, [signedIn, route.name]);
-  useEffect(() => { uni?.setSkin(skinOf(festival)); }, [uni, festival]);
+  useEffect(() => { uni?.setSkin(skinOf(festival)); core?.setSkin(skinOf(festival)); }, [uni, core, festival]);
   useEffect(() => {
     if (!uni) return;
     void festival;
     const map: Record<string, Shot> = { login: 'login', clips: 'clips', upload: 'upload', studio: 'studio', result: 'result' };
-    if (screen === 'studio' && resultMode) uni.setShot('result'); else if (screen !== 'upload') uni.setShot(map[screen] ?? 'overview');
-    uni.setLabelMode(screen === 'result' || resultMode ? 'none' : screen === 'studio' ? 'quiet' : 'all');
+    if (screen === 'result') uni.setShot('result'); else if (screen !== 'upload' && screen !== 'studio') uni.setShot(map[screen] ?? 'overview');
+    if (screen !== 'studio') uni.setLabelMode(screen === 'result' ? 'none' : 'all');
     if (screen !== 'studio') { uni.setActive(null); uni.setBusy(false); uni.setPanelRect(null); }
     if (screen !== 'login') uni.onBodyClick = null;
   }, [uni, screen, resultMode, festival]);
   useEffect(() => { if (screen !== 'studio') setResultMode(false); }, [screen]);
 
   return (
-    <div className="e-root" data-skin={skinOf(festival)} data-screen={screen} data-result={screen === 'result' || resultMode ? '1' : undefined}>
+    <div className="e-root" data-skin={skinOf(festival)} data-screen={screen} data-result={screen === 'result' || resultMode ? '1' : undefined} data-core={coreOn ? '1' : undefined}>
       <div className="e-stage"><canvas ref={canvas} /><div className="e-labels" ref={labels} /></div>
+      <div className="core-stage" aria-hidden={!coreOn}><canvas ref={coreCanvas} /><div className="core-labels" ref={coreLabels} /></div>
       <div className="e-vignette" />
-      <Ctx.Provider value={uni}>
+      <Ctx.Provider value={uni}><CoreCtx.Provider value={core}>
         {screen !== 'login' && <TopBar screen={screen} />}
         <main className="e-screen" key={screen + (route.param ?? '')}>
           {screen === 'login' && <Login />}
           {screen === 'clips' && <Clips />}
           {screen === 'upload' && <Upload />}
-          {(screen === 'studio' || screen === 'result') && <Studio clipId={route.param ?? 'fan_01'} startInResult={screen === 'result'} onResult={setResultMode} />}
+          {(screen === 'studio' || screen === 'result') && <Studio clipId={route.param ?? 'fan_01'} startInResult={screen === 'result'} onResult={setResultMode} onCore={setCoreOn} />}
         </main>
-      </Ctx.Provider>
+      </CoreCtx.Provider></Ctx.Provider>
     </div>
   );
 }

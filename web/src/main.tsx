@@ -4,6 +4,7 @@ import '@fontsource-variable/space-grotesk';
 import '@fontsource/jetbrains-mono/400.css';
 import '@fontsource/jetbrains-mono/600.css';
 import './e/e.css';
+import './e/core/core.css';
 import { App } from './e/App';
 
 createRoot(document.getElementById('root')!).render(<App />);
