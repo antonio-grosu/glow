@@ -30,6 +30,9 @@ const clips: ClipSummary[] = [
   clip('fan_01_20261212-185500_9d0e1f', 'fan_01', 41, { recorded_at: null }),
 ];
 
+export const mockClips: readonly ClipSummary[] = clips;
+export const findMockClip = (id: string) => clips.find((c) => c.id === id);
+
 const notFound = (id: string): MockAnswer => ({ status: 404, body: { detail: `no clip '${id}'`, code: 'not_found' } });
 
 function page(query: URLSearchParams): MockAnswer {

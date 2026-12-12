@@ -44,13 +44,14 @@ export interface GlowRun {
   finished: boolean;
   afterSrc: string | null;
   downloadSrc: string | null;
+  runId: string | null;
   error: string | null;
   canRetry: boolean;
 }
 
 const HEARTBEAT_TIMEOUT_MS = 8000;
 const SECTION_RO: Record<string, string> = { chorus: 'refren', break: 'pauză' };
-const CONNECTING: GlowRun = { mode: null, simulatedWhy: null, input: {}, finished: false, afterSrc: null, downloadSrc: null, error: null, canRetry: true };
+const CONNECTING: GlowRun = { mode: null, simulatedWhy: null, input: {}, finished: false, afterSrc: null, downloadSrc: null, runId: null, error: null, canRetry: true };
 
 const runFile = (id: string, name: string) => `/api/runs/${id}/files/${name}`;
 
@@ -178,7 +179,7 @@ export function useGlowRun({ clipId, beforeSrc, clipName, attempt, live, follow 
       if (!(await isBackendReady())) return update({ mode: 'simulated', simulatedWhy: 'backend indisponibil' });
       const run = await runFor(clipId, beforeSrc, attempt, follow);
       if (!active) return;
-      update({ mode: 'live' });
+      update({ mode: 'live', runId: run.id });
       if (run.event) found({ event: run.event.name });
       stop = followRun(run.id, (e) => onEvent(run.id, e), () => fail(new Error('Conexiunea cu GLOW s-a întrerupt.')));
     };
@@ -189,7 +190,7 @@ export function useGlowRun({ clipId, beforeSrc, clipName, attempt, live, follow 
   const simulated = useMemo<GlowRun>(() => {
     if (!placeholder) return { ...CONNECTING, mode: 'simulated' };
     const afterSrc = mediaUrl(clipId === 'choir' ? 'choir' : 'glow_fan_01');
-    return { mode: 'simulated', simulatedWhy: null, input: simulatedInput(placeholder.sent, placeholder.edl), finished: true, afterSrc, downloadSrc: null, error: null, canRetry: true };
+    return { mode: 'simulated', simulatedWhy: null, input: simulatedInput(placeholder.sent, placeholder.edl), finished: true, afterSrc, downloadSrc: null, runId: null, error: null, canRetry: true };
   }, [placeholder, clipId]);
 
   if (live && liveRun.mode !== 'simulated') return liveRun;

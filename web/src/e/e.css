@@ -453,3 +453,18 @@ a.btn-o { display: inline-flex; align-items: center; justify-content: center; co
   .crew .orbit-note { position: relative; left: auto; top: auto; max-width: none; margin: 16px; }
   .crew-join { margin: 10vh 12px 0; }
 }
+
+/* FE-04: link my TikTok post */
+.post-link { display: flex; flex-direction: column; gap: 6px; }
+.post-link label { font-size: 12.5px; color: var(--mute); }
+.post-row { display: flex; gap: 6px; }
+.post-row input { flex: 1; min-width: 0; height: 40px; padding: 0 10px; border: 1px solid var(--line2); border-radius: 4px; background: rgba(0, 0, 0, 0.45); color: var(--ink); font: 500 13px/1 var(--ui); }
+.post-row input:focus-visible { outline: none; border-color: var(--acc); box-shadow: 0 0 0 3px var(--acc-soft); }
+.post-error { margin: 0; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; font-size: 12.5px; color: #ffb0b0; }
+.post-note { margin: 0; font-size: 12.5px; color: var(--mute); }
+.post-card { display: flex; gap: 12px; padding: 10px; border: 1px solid var(--line2); border-radius: 4px; background: rgba(0, 0, 0, 0.3); }
+.post-card img { width: 64px; aspect-ratio: 9 / 16; object-fit: cover; border-radius: 3px; flex: none; }
+.post-info { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; min-width: 0; font-size: 13px; }
+.post-title { color: var(--mute); font-size: 12px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.post-tag { font: 500 9px/1 var(--mono); letter-spacing: 0.1em; text-transform: uppercase; font-style: normal; color: #ffd36b; border: 1px solid rgba(255, 211, 107, 0.5); border-radius: 2px; padding: 3px 5px; }
+.post-confirm { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; color: var(--mute); font-size: 12.5px; }
