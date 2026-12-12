@@ -18,7 +18,7 @@ const DEMO_KEY = 'glow.demoSignedIn';
 const DEMO_USER: User = { id: 'demo', role: 'fan', display_name: USER.name, email_masked: '' };
 const FAN_HOME = '/clips';
 const STAFF_HOME = '/staff/insights';
-const STAFF_PAGES = ['insights', 'events'];
+const STAFF_PAGES = ['insights', 'events', 'clips'];
 
 const postJson = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
 
