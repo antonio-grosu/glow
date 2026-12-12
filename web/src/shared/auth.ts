@@ -18,7 +18,7 @@ const DEMO_KEY = 'glow.demoSignedIn';
 const DEMO_USER: User = { id: 'demo', role: 'fan', display_name: USER.name, email_masked: '' };
 const FAN_HOME = '/clips';
 const STAFF_HOME = '/staff/insights';
-const STAFF_PAGES = ['insights', 'events', 'clips'];
+const STAFF_PAGES = ['insights', 'events', 'clips', 'redeem'];
 /** Public routes (router.ts PUBLIC_ROUTES) a signed-in user is sent away from, to their landing page: only sign-in.
  * A reset link stays usable while signed in, because a reset signs this browser in to the link's account. */
 const SIGNED_OUT_ONLY: Route['name'][] = ['login'];
