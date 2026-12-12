@@ -22,9 +22,12 @@ export function Studio({ clipId, startInResult, onResult, onCore }: { clipId: st
   const [run, setRun] = useState(0);
   const timers = useRef<number[]>([]);
   const isChoir = clipId === 'choir';
-  const { localFile, localName } = getState();
-  const beforeSrc = localFile ?? mediaUrl(isChoir ? 'fan_04' : clipId.startsWith('fan_') ? clipId : 'fan_01');
-  const glowRun = useGlowRun({ clipId, beforeSrc, clipName: localName ?? `${clipId}.mp4`, attempt: run, live: !isChoir && (!startInResult || run > 0) });
+  const upload = getState().upload;
+  const ownFile = upload?.clipId === clipId ? upload.file : null;
+  const fileUrl = useMemo(() => ownFile && URL.createObjectURL(ownFile), [ownFile]);
+  useEffect(() => () => { if (fileUrl) URL.revokeObjectURL(fileUrl); }, [fileUrl]);
+  const beforeSrc = fileUrl ?? mediaUrl(isChoir ? 'fan_04' : clipId.startsWith('fan_') ? clipId : 'fan_01');
+  const glowRun = useGlowRun({ clipId, beforeSrc, clipName: ownFile?.name ?? `${clipId}.mp4`, attempt: run, live: !isChoir && (!startInResult || run > 0) });
   const script = useMemo(() => buildRun(glowRun.input), [glowRun.input]);
   const rerun = () => { setRun((r) => r + 1); setStage('dive'); };
 
