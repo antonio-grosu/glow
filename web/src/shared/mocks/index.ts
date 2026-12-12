@@ -1,16 +1,17 @@
 /**
  * Fake API answers for VITE_API_MOCKS=1, written from the backend contracts so a screen can be built before its
- * endpoint exists. Each area adds its routes in mocks/<area>.ts; a request no route matches goes to the real backend.
+ * endpoint exists. Each area adds its routes in mocks/<area>.ts; a request no route answers goes to the real backend.
  */
 import { authMocks } from './auth';
 import { eventsMocks } from './events';
+import { festivalsMocks } from './festivals';
 import { insightsMocks } from './insights';
 
 export interface MockRequest { params: Record<string, string>; query: URLSearchParams; body: unknown }
 export interface MockAnswer { status?: number; body?: unknown }
-export interface MockRoute { method: string; path: string; answer: (request: MockRequest) => MockAnswer }
+export interface MockRoute { method: string; path: string; answer: (request: MockRequest) => MockAnswer | null }
 
-const ROUTES: MockRoute[] = [...authMocks, ...insightsMocks, ...eventsMocks];
+const ROUTES: MockRoute[] = [...authMocks, ...insightsMocks, ...eventsMocks, ...festivalsMocks];
 const LATENCY_MS = 300;
 
 export function matchPath(pattern: string, path: string): Record<string, string> | null {
@@ -33,7 +34,9 @@ export async function answerFromMocks(url: string, init: RequestInit, routes: Mo
   for (const route of routes) {
     const params = route.method === method ? matchPath(route.path, pathname) : null;
     if (!params) continue;
-    const { status = 200, body } = route.answer({ params, query: searchParams, body: readBody(init.body) });
+    const answer = route.answer({ params, query: searchParams, body: readBody(init.body) });
+    if (!answer) continue;
+    const { status = 200, body } = answer;
     await new Promise((resolve) => setTimeout(resolve, LATENCY_MS));
     return new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
   }

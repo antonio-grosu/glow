@@ -4,9 +4,12 @@
  * studio says so.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { apiFetch, failure, getJson } from './api';
+import { failure, getJson } from './api';
+import type { FestivalId } from './data';
 import { mediaUrl, useClipData, type Edl, type SentData, type SentPeak } from './media';
 import { simulatedInput, type HookInfo, type RunInput, type SyncInfo } from './pipeline';
+import { getState } from './store';
+import { uploadFile, type UploadProgress } from './upload';
 
 type BackendEvent =
   | { state: 'started' | 'done'; step: string; line?: string | null }
@@ -24,6 +27,15 @@ interface BackendEdl {
   metrics: Edl['metrics'];
 }
 
+export interface RunStart {
+  id: string;
+  event: { id: string; name: string; stage: string; night: string } | null;
+  recorded_at: string | null;
+  recorded_at_source: 'fan' | 'file' | null;
+}
+
+export interface ClipUpload { clipId: string; file: File; festival: FestivalId; recordedAt: string | null; run: RunStart | null }
+
 export interface GlowRun {
   mode: 'live' | 'simulated' | null;
   simulatedWhy: string | null;
@@ -39,22 +51,32 @@ const CONNECTING: GlowRun = { mode: null, simulatedWhy: null, input: {}, finishe
 
 const runFile = (id: string, name: string) => `/api/runs/${id}/files/${name}`;
 
-async function isBackendReady(): Promise<boolean> {
+export async function isBackendReady(): Promise<boolean> {
   const r = await fetch('/health').catch(() => null);
   if (!r?.ok) return false;
   const health = await r.json().catch(() => null);
   return health?.ok === true;
 }
 
-async function startRun(clip: Blob, name: string): Promise<string> {
-  const r = await apiFetch(`/api/runs?name=${encodeURIComponent(name)}`, { method: 'POST', body: clip, headers: { 'Content-Type': clip.type || 'application/octet-stream' } });
-  return (await r.json()).id;
+export function startRun({ file, festival, recordedAt }: Pick<ClipUpload, 'file' | 'festival' | 'recordedAt'>, onProgress: UploadProgress, signal?: AbortSignal): Promise<RunStart> {
+  const query = new URLSearchParams({ name: file.name, festival });
+  if (recordedAt) query.set('recorded_at', recordedAt);
+  return uploadFile<RunStart>(`/api/runs?${query}`, file, onProgress, signal);
 }
 
-async function readClip(src: string): Promise<Blob> {
+export async function readClip(src: string, name: string): Promise<File> {
   const r = await fetch(src);
   if (!r.ok) throw await failure(r, src);
-  return r.blob();
+  const blob = await r.blob();
+  return new File([blob], name, { type: blob.type || 'video/mp4' });
+}
+
+async function runFor(clipId: string, beforeSrc: string, attempt: number): Promise<RunStart> {
+  const upload = getState().upload;
+  const own = upload?.clipId === clipId ? upload : null;
+  if (own?.run && attempt === 0) return own.run;
+  const source = own ?? { file: await readClip(beforeSrc, `${clipId}.mp4`), festival: 'beachplease' as const, recordedAt: null };
+  return startRun(source, () => {});
 }
 
 /** The server sends a heartbeat every 2 s; silence means the backend is gone even if the connection stays open. */
@@ -136,6 +158,7 @@ export function useGlowRun({ clipId, beforeSrc, clipName, attempt, live }: { cli
       if (e.state === 'failed') return update({ error: e.error });
       if (e.state === 'finished') return update(e.ok ? { finished: true, afterSrc: runFile(id, 'final.mp4') } : { error: whyNotOk(e) });
       const load = <T,>(file: string, toInput: (json: T) => Partial<RunInput>) => getJson<T>(runFile(id, file)).then((json) => found(toInput(json))).catch(fail);
+      if (e.state === 'done' && e.step === 'event' && e.line) found({ event: e.line });
       if (e.state === 'done' && e.step === 'sync') void load<BackendSync>('sync.json', (s) => ({ sync: toSyncInfo(s) }));
       if (e.state === 'done' && e.step === 'sent') void load<BackendSent>('sent.json', (s) => ({ sent: toSentData(s, clipName) }));
       if (e.state === 'done' && e.step === 'hook') void load<BackendHook>('hook.json', (h) => ({ hook: toHookInfo(h) }));
@@ -144,14 +167,15 @@ export function useGlowRun({ clipId, beforeSrc, clipName, attempt, live }: { cli
 
     const start = async () => {
       if (!(await isBackendReady())) return update({ mode: 'simulated', simulatedWhy: 'backend indisponibil' });
-      const id = await startRun(await readClip(beforeSrc), clipName);
+      const run = await runFor(clipId, beforeSrc, attempt);
       if (!active) return;
       update({ mode: 'live' });
-      stop = followRun(id, (e) => onEvent(id, e), () => fail(new Error('Conexiunea cu GLOW s-a întrerupt.')));
+      if (run.event) found({ event: run.event.name });
+      stop = followRun(run.id, (e) => onEvent(run.id, e), () => fail(new Error('Conexiunea cu GLOW s-a întrerupt.')));
     };
     start().catch(fail);
     return () => { active = false; stop(); };
-  }, [beforeSrc, clipName, attempt, live]);
+  }, [clipId, beforeSrc, clipName, attempt, live]);
 
   const simulated = useMemo<GlowRun>(() => {
     if (!placeholder) return { ...CONNECTING, mode: 'simulated' };

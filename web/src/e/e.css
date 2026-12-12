@@ -249,6 +249,30 @@ em { font-style: normal; color: var(--faint); }
 .launch { position: absolute; left: 0; right: 0; bottom: 4.5vh; display: flex; justify-content: center; align-items: center; gap: 26px; animation: rise 0.8s 0.9s var(--ease) both; }
 .launch .lnk, .launch .kicker { width: 150px; }
 .launch .lnk { text-align: right; }
+.up-select { width: 100%; height: 34px; padding: 0 8px; border: 1px solid var(--line2); border-radius: 3px; background: rgba(0, 0, 0, 0.45); color: var(--ink); font: 500 13px/1 var(--ui); color-scheme: dark; }
+.up-select:focus-visible { outline: none; border-color: var(--acc); box-shadow: 0 0 0 3px var(--acc-soft); }
+.up-select[aria-invalid='true'] { border-color: #ff6b5a; }
+.up-time { display: flex; align-items: center; gap: 10px; }
+.up-time .lnk { font-size: 12px; white-space: nowrap; }
+.found dd small.up-field-error { color: #ff8a7a; }
+.found dt label { cursor: pointer; }
+.up-go { position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.up-progress { width: 100%; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
+.up-progress i { display: block; height: 100%; background: var(--acc); transition: width 0.2s linear; }
+.up-problem { margin: 0; max-width: 380px; text-align: center; font-size: 13px; line-height: 1.45; color: #ff8a7a; }
+.drop-hint + .up-problem { position: absolute; left: 50%; translate: -50% 0; bottom: calc(18px + min(26vh, 190px) + 48px); }
+@media (max-width: 640px) {
+  .sel-clip { top: 12px; left: auto; right: 12px; translate: none; align-items: flex-end; gap: 6px; }
+  .holo-mini { height: 150px; }
+  .detected { left: 12px !important; top: 76px !important; }
+  .detected .d-line { display: none; }
+  .detected .d-chip { top: 0; bottom: auto; translate: none; white-space: normal; width: max-content; max-width: calc(100vw - 140px); line-height: 1.4; }
+  .found { left: 10px; right: 10px; width: auto; top: 178px; translate: none; }
+  .launch { gap: 12px; }
+  .launch .lnk, .launch .kicker { width: auto; }
+  .launch .kicker { display: none; }
+  .launch-btn { padding: 0 28px; }
+}
 .launch-btn { height: 60px; padding: 0 52px; font-size: 16px; }
 
 /* STUDIO: the editing moment now lives in core/core.css (concept A inside the universe) */
