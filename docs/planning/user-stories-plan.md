@@ -9,8 +9,8 @@ How to read this file:
 
 1. [System map](#1-system-map): what the code is today
 2. [Gap analysis](#2-gap-analysis-per-story): what each story already has and what is missing
-3. [Enhanced user stories](#3-enhanced-user-stories) US-01 … US-19
-4. [Backend tickets](#4-backend-tickets) BE-01 … BE-21, API contract first
+3. [Enhanced user stories](#3-enhanced-user-stories) US-01 … US-20
+4. [Backend tickets](#4-backend-tickets) BE-01 … BE-22, API contract first
 5. [Frontend tickets](#5-frontend-tickets) FE-01 … FE-19
 6. [Assignments and Planka placement](#6-assignments-and-planka-placement)
 7. [Assumptions, open questions and risks](#7-assumptions-open-questions-and-risks)
@@ -41,13 +41,14 @@ How they map to the stories below:
 | 8. *(team answers, 2026-12-12)* Perks thought through; terms that let the festival use every GLOW video | **US-16** Redeem perk codes at the festival *(staff)* · **US-17** Accept the terms at sign-up |
 | 9. *(team decision, 2026-12-12)* Email and password instead of SMS | **US-01** rewritten · **US-18** Reset a forgotten password *(follows from it)* |
 | 10. *(team request, 2026-12-12)* Gamified perks with a mascot | **US-19** Play along with Licu, GLOW's mascot · FE-07 rewritten as a constellation |
+| 11. *(added 2026-12-12)* CHOIR, step 4 of the stage demo (CLAUDE.md §10), left out of the first plan | **US-20** One CHOIR clip from many phones at the same chorus |
 
 Stories were split wherever a team story was over 8 points (INVEST). US-01 is the only story the team did not write. It is
 a technical enabler (accounts and roles) that five of the team's stories need, and it is marked as such.
 
-> **Timing.** The hackathon is today and tomorrow (12–13 Dec 2026, 24 h). The whole plan is 115 ticket points; the
-> **Must** stories are 41. Section 6 proposes the cut line. CHOIR, DIRECTOR and the LLM planning step (CLAUDE.md
-> milestones 6–7) are not in the team's stories, so they are not planned here, but they compete for the same hours.
+> **Timing.** The hackathon is today and tomorrow (12–13 Dec 2026, 24 h). The whole plan is 120 ticket points; the
+> **Must** stories are 46. Section 6 proposes the cut line. CHOIR is now US-20. DIRECTOR and the LLM planning step
+> (CLAUDE.md milestones 6–7) are still not planned here, but they compete for the same hours.
 
 ### Team decisions (2026-12-12)
 
@@ -1086,6 +1087,47 @@ GLOW clips and come back every night of the festival.
 
 ---
 
+### US-20 · One CHOIR clip from many phones at the same chorus
+
+**Where it comes from:** CLAUDE.md §5 (the CHOIR agent) and §10 step 4 ("CHOIR clip made from all the phones at the same
+chorus"). The first version of this plan left CHOIR out; it was added on 2026-12-12 because it is part of the stage demo.
+
+**Story:** As the **festival's content team**, I want one clip that cuts between many fans' phones singing the same
+chorus, so that the festival's and the artist's accounts get a post that shows the whole crowd.
+
+**Priority:** Must (stage demo, CLAUDE.md §10 step 4) · **Estimate:** 5 (5) · **Tickets:** BE-22
+
+**Acceptance criteria**
+
+1. **Given** several fan clips of the same event and a part of the concert (a section such as the chorus of "Talk", or a start and end time), **when** CHOIR runs, **then** one clip comes out that cuts between the phones on the beat, over one phone's continuous sound.
+2. **Given** a phone whose SYNC is not `ok`, or that does not cover the chosen part, **then** it is left out, and the report says why.
+3. **Given** a phone whose picture is unusable at a moment (LOOK: dark, blocked, too shaky), **then** it is not shown at that moment.
+4. **Given** phones where the fan is singing at that moment (SENT), **then** they are preferred: the clip is about the crowd singing.
+5. **Given** the result, **then** it passes every `glow.verify` check. All of it is fan footage, and nothing is added to the sound (CLAUDE.md §4).
+6. **Given** fewer than 2 usable phones for the chosen part, **then** CHOIR stops with a plain reason and renders nothing.
+7. **Given** the report, **then** it lists every phone used and for how long, so the festival can credit the fans.
+
+**Edge cases and validation**
+
+- The soundtrack is one phone's recording that covers the whole part; the phone with the least nearby talking is chosen (SENT).
+- No phone is shown twice in a row. Phones take turns, so every usable phone appears.
+- A part longer than the output's maximum length is cut on the beat.
+
+**Non-functional**
+
+- Performance: 6 phones of 10–30 s in under 2 minutes, the same target as one fan clip (CLAUDE.md §7).
+- Privacy: CHOIR shows many fans at once. It uses only clips uploaded to GLOW (terms, US-17; Q21), and never face recognition (CLAUDE.md §4).
+
+**Out of scope:**
+- a mosaic or grid of several phones at once (needs a new layout in the EDL and the renderer);
+- a button for staff in the app (needs BE-04 and BE-17; a later ticket);
+- choosing among thousands of phones (v1 is checked with the 6 synthetic phones);
+- choosing phones by hand.
+
+**Dependencies:** none for a first version from the command line, on the synthetic footage, like CREW (BE-12). It reuses SYNC, SENT, POW's beat and LOOK helpers, and HOOK, which are all merged.
+
+---
+
 ## 4. Backend tickets
 
 ### API conventions (apply to every ticket)
@@ -1803,6 +1845,42 @@ GLOW clips and come back every night of the festival.
   - [ ] Tests
 - **Done when:** with the console provider, the whole reset works from `curl`; with the real provider, the email arrives in a team inbox; an expired or used link gives 410.
 
+### BE-22 · CHOIR agent: one montage from many phones at the same part of the concert
+
+- **Parent:** US-20 · **Assignee:** Antonio Grosu · **Estimate:** 5 · **Depends on:** none (command line first, like BE-12)
+- **Description:** implement `glow/agents/choir.py`, today a stub. It is a beat montage of many phones over one phone's
+  continuous sound, with explainable rules like POW and CREW, then HOOK, the validator, the renderer and verify.
+- **Start from:** `glow/agents/choir.py` (stub), `glow/agents/sync.py` (`locate`, sections), `glow/agents/sent.py`, `glow/music.py`, `glow/look.py`, `glow/agents/pow.py` (beat grid, window helpers), `glow/agents/hook.py`, `glow/orchestrator.py`, `glow/edl.py` (`apply_mix_plan`), `style/beachplease_style.md` §4, `tests/test_choir.py` (new), `footage/fans/fan_01…06.mp4`, `footage/metadata.json` (the chorus of "Talk": master 14.0–19.6 s)
+- **Contract (Python):**
+  - `choir.run(clips, syncs, sents, part, run_dir, metadata_path) -> dict`, where `part` is `{"section": "chorus"}` or `{"from_s", "to_s"}` on the master timeline.
+  - It writes `runs/<run_id>/choir.json` (+ `choir.png`): `{"agent": "CHOIR", "part": {...}, "clips": [{"clip","master_offset_s","covers_part","usable_s","singing_s","used","shots","seconds_on_screen","why_not"}], "soundtrack": "fan:<clip>", "shots": [{"source","master_in_s","master_out_s","beat","reason"}], "phones_used": 6, "seconds", "_edl": {EDL v1}}`.
+  - `orchestrator.run_choir(clips, part, run_dir, on_step, metadata_path)` runs SYNC and SENT on each clip, then CHOIR, HOOK, validate, render and verify, with the same report and `on_step` events as `run()`. Append it like `run_crew`, without touching `run()`.
+  - CLI: `python -m glow.agents.choir footage/fans/*.mp4 --section chorus [--run runs/x] [--no-render]`.
+- **Rules (v1):**
+  - only clips with SYNC `ok` that cover the part;
+  - the soundtrack is the covering clip with the least nearby talking (SENT);
+  - one shot per beat (a fast montage), never the same phone twice in a row;
+  - at each beat, prefer a phone whose fan is singing (SENT), then the phone shown least so far;
+  - never a frame LOOK marks unusable;
+  - EDL v1 with every source `kind: fan`, `audio.source` = the soundtrack, SENT's mix plan for that phone, and a reason on every segment;
+  - no official cameras.
+- **Shared code with CREW:** if BE-12 (#22) is merged first, reuse its helpers instead of copying them. Do not build on unmerged code.
+- **Subtasks:**
+  - [ ] Pick the part (a section from SYNC's `locate`, or times) and the phones that cover it
+  - [ ] Soundtrack choice (covers the part, least nearby talking)
+  - [ ] Beat montage: one beat per shot, singing first, then fairness; LOOK never shows unusable frames
+  - [ ] EDL, `choir.json` and the debug plot `choir.png`
+  - [ ] HOOK on the CHOIR edit (the same input HOOK takes from POW and CREW)
+  - [ ] `orchestrator.run_choir` and the CLI
+  - [ ] Tests on the 6 synthetic phones (`needs_footage`) and on the hard cases: one phone not synced, one blocked view, fewer than 2 phones
+  - [ ] Render the chorus of "Talk" from all 6 phones; watch and listen to it (CLAUDE.md §11)
+- **Done when:**
+  - On `fan_01`…`fan_06` with `--section chorus`, the EDL validates and every `glow.verify` check passes.
+  - Cuts fall on the beat grid within 1 frame; all usable phones appear; `fan_01`'s blocked view (14.40–14.93 s) is never shown.
+  - The soundtrack is one continuous recording.
+  - The render was watched and listened to.
+  - The placeholder CHOIR clip in the web app can be replaced by this render, labelled with what it really is.
+
 ---
 
 ## 5. Frontend tickets
@@ -2193,18 +2271,19 @@ Each person owns one coherent area, so nobody alternates between unrelated ticke
 | FE-15 Staff: redeem perk codes | 2 | | | | ✔ |
 | FE-16 Terms at sign-up | 2 | | | ✔ | |
 | BE-21 Password reset by email | 2 | | ✔ | | |
+| BE-22 CHOIR agent (montage) | 5 | ✔ | | | |
 | FE-17 Forgot-password and reset screens | 2 | | | ✔ | |
 | FE-18 Licu, the mascot | 3 | | | ✔ | |
 | FE-19 Glow levels, quests, celebration, share card | 3 | | | | ✔ |
-| **Total** | **115** | **31** | **31** | **26** | **27** |
+| **Total** | **120** | **36** | **31** | **26** | **27** |
 
-Backend 62 points, frontend 53. Antonio and Razvan have 31 each; David and Steze differ by 1 point.
+Backend 67 points, frontend 53. David and Steze differ by 1 point. Antonio has 5 more than Razvan because of CHOIR (BE-22), which can start now, while most of his other cards wait on BE-02.
 
 ### Priority and the cut line (24-hour hackathon)
 
 | Order | Stories | Points | Why |
 | --- | --- | --- | --- |
-| **1 · Must** | US-01, US-17, US-14, US-02, US-03, US-11 | 41 | The demo flow (CLAUDE.md §10: upload → live agents → before/after) on real accounts. Fans accept the terms, and a staff member uploads the event's reference first, because no fan upload works without one. Plus the ECHO panel the demo script requires. |
+| **1 · Must** | US-01, US-17, US-14, US-02, US-03, US-11, US-20 | 46 | The demo flow (CLAUDE.md §10: upload → live agents → before/after) on real accounts. Fans accept the terms, and a staff member uploads the event's reference first, because no fan upload works without one. Plus the ECHO panel the demo script requires. |
 | **2 · Should** | US-04, US-05 (simulated provider), US-13, US-15, US-18, US-08, US-09, US-10, US-12 | 50 | Measurable reach on stage (link + stats, GLOW vs posts without GLOW), speed at scale (cache), CREW (milestone 7), and the staff queue the festival can use right away |
 | **3 · Could** | US-06, US-07, US-19, US-16 | 24 | Need TikTok's sandbox or review (US-06), and the festival's approval of real perks (US-07, US-16). US-19 (Licu) builds on US-07, but Licu alone is a good pitch moment: worth a slot if the Must work is done early. |
 
@@ -2217,8 +2296,8 @@ Backend 62 points, frontend 53. Antonio and Razvan have 31 each; David and Steze
 
 | Board | Cards | List |
 | --- | --- | --- |
-| **User Stories** | US-01 … US-19 (19 cards, unassigned) | **Backlog** |
-| **Backend** | BE-01 … BE-21 (21 cards) | **Backlog** |
+| **User Stories** | US-01 … US-20 (20 cards, unassigned) | **Backlog** |
+| **Backend** | BE-01 … BE-22 (22 cards) | **Backlog** |
 | **Frontend** | FE-01 … FE-19 (19 cards) | **Backlog** |
 
 - Story cards hold: the story, acceptance criteria (also as card tasks), edge cases, non-functional requirements, out of scope, assumptions and open questions, and a "Tickets" section linking the BE/FE cards.
@@ -2230,7 +2309,7 @@ Backend 62 points, frontend 53. Antonio and Razvan have 31 each; David and Steze
 
 Planka was synced with this plan on 2026-12-12 (all story and ticket cards checked one by one against this file).
 The team's own additions on the boards (the "In progress", "In Review" and "Done" lists, and notes) are left alone.
-US-19, FE-18 and FE-19 (Licu and the gamified perks) and the new FE-07 were added after that sync, the same day.
+US-19, FE-18 and FE-19 (Licu and the gamified perks), the new FE-07, and US-20 with BE-22 (CHOIR) were added after that sync, the same day.
 
 ---
 
@@ -2286,6 +2365,7 @@ US-19, FE-18 and FE-19 (Licu and the gamified perks) and the new FE-07 were adde
 | Q17 | Is the equal share across all staff, or per festival team? | US-12 |
 | Q18 | Will references always be files uploaded during or after the night, or do we later need to ingest a live stream? Who uploads them, and how soon after a set? | US-14 |
 | Q19 | Who writes the terms' legal text, including the usage clause? | US-17 |
+| Q21 | CHOIR shows many fans' clips on the festival's accounts. Do the terms (US-17) cover using the uploaded clips, not only GLOW's edits, in a CHOIR montage? | US-20 |
 | Q20 | Licu the firefly: does the team like the name and the look (US-19)? Does the festival allow its name and colours on the share cards? | US-19 |
 
 ### Risks
