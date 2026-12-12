@@ -10,7 +10,7 @@
   transform: translateZ(0);
 }
 /* fallback corners, when there is nothing to stand on */
-.glow-spot--clips, .glow-spot--result { left: 16px; right: auto; }
+.glow-spot--clips, .glow-spot--result, .glow-spot--perks, .glow-spot--crew { left: 16px; right: auto; }
 
 .glow-crab { position: absolute; inset: 0; }
 

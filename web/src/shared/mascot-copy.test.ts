@@ -1,5 +1,3 @@
-// @ts-nocheck: main has no Vitest yet (FE-01, PR #12 adds it); without it `tsc --noEmit` cannot resolve 'vitest'.
-// Remove this line once Vitest is on main, so the test is type-checked too.
 import { describe, expect, it } from 'vitest';
 import { clipsScript, crabMood, EVENT_MOOD, LINES, lineProblems, MAX_LINE_CHARS, moodFor, moodWhileSpeaking, resultScript, type CardMood, type MascotEvent } from './mascot-copy';
 
@@ -38,7 +36,7 @@ describe('which app event gives which mood', () => {
 
   it('gives every app event its mood', () => {
     const want: Record<MascotEvent, string> = {
-      'edit-ready': 'celebrate', 'perk-unlocked': 'celebrate',
+      'edit-ready': 'celebrate', 'perk-unlocked': 'celebrate', 'hello': 'celebrate',
       'first-run-tip': 'idle', 'edit-running': 'idle', 'nothing-yet': 'idle', 'link-post': 'idle',
       'around': 'walk', 'perks-soon': 'walk', 'numbers-simulated': 'walk',
     };
