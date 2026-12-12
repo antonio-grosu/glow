@@ -100,11 +100,15 @@ def slow(path: Path, start_s: float, end_s: float) -> dict[str, np.ndarray]:
     return clock(path, start_s, end_s)
 
 
+def fake_kind(fn) -> refcache.Kind:
+    return refcache.Kind(fn, version=1, rates={"t": 10}, margin_s=refcache.MARGIN_S)
+
+
 @pytest.fixture(autouse=True)
 def fake_kinds(monkeypatch):
     """Registered for each test only: the real kinds are untouched afterwards."""
     for name, fn in (("clock", clock), ("slow", slow)):
-        monkeypatch.setitem(refcache.KINDS, name, refcache.Kind(fn, version=1, rates={"t": 10}, margin_s=refcache.MARGIN_S))
+        monkeypatch.setitem(refcache.KINDS, name, fake_kind(fn))
 
 
 def chunk_files(cache: Path, kind: str, version: int = 1) -> list[str]:
@@ -229,21 +233,28 @@ def test_the_same_missing_chunk_needed_twice_at_once_is_computed_once_threads(re
     assert sorted(s["misses"] for s in stats) == [0, 0, 0, 1]
 
 
-def _get_in_a_process(ref: Path, root: Path, out: Path) -> None:
-    refcache.CACHE_DIR = root
+def _get_in_a_process(ref: Path, root: Path, calls: Path, start, out: Path) -> None:
+    """A fresh process (spawn): the cache folder, the "slow" kind and its counting folder are set up here; then it
+    waits for the other processes, so all of them ask for the chunk at the same moment."""
+    global CALLS_DIR
+    CALLS_DIR, refcache.CACHE_DIR = calls, root
+    refcache.KINDS["slow"] = fake_kind(slow)
+    start.wait()
     with refcache.counting() as s:
         refcache.get(ref, "slow", 3.0, 9.0)
     out.write_text(json.dumps(s))
 
 
 def test_the_same_missing_chunk_needed_twice_at_once_is_computed_once_processes(ref, tmp_path, cache):
-    _calls(tmp_path)
-    ctx = multiprocessing.get_context("fork")
-    procs = [ctx.Process(target=_get_in_a_process, args=(ref, cache, tmp_path / f"stats{i}.json")) for i in range(3)]
+    calls = _calls(tmp_path)
+    ctx = multiprocessing.get_context("spawn")       # not fork: this process may already run other threads
+    start = ctx.Barrier(3, timeout=60)
+    procs = [ctx.Process(target=_get_in_a_process, args=(ref, cache, calls, start, tmp_path / f"stats{i}.json"))
+             for i in range(3)]
     for p in procs:
         p.start()
     for p in procs:
-        p.join(timeout=30)
+        p.join(timeout=90)
     assert [p.exitcode for p in procs] == [0, 0, 0]
     assert len(list(CALLS_DIR.iterdir())) == 1
     misses = sorted(json.loads((tmp_path / f"stats{i}.json").read_text())["misses"] for i in range(3))
