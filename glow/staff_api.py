@@ -25,6 +25,8 @@ Privacy (CLAUDE.md §4): staff never see who the fan is.
 - fan_tiktok: null until BE-08 stores verified handles and the team decides to show them.
 The staff member's GET /api/clips/{id} answers the same StaffClip (glow/clips_api.py).
 
+An approval unlocks the festival's staff-pick perks for the fan (perks.hook, BE-09); a perk is never taken back.
+
 At startup the clips that wait for someone (missed, or from before migration 010) are shared out (assign.py).
 """
 from __future__ import annotations
@@ -36,7 +38,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, Depends, Query
 
-from glow import assign, auth_api, clips, clips_api, db, festivals, stats
+from glow import assign, auth_api, clips, clips_api, db, festivals, perks, stats
 from glow.errors import ApiError
 
 MAX_NOTE_CHARS = 500
@@ -152,8 +154,10 @@ def review_clip(clip_id: str, user: dict = Depends(auth_api.require_staff),
     note = _note(body)
     if not assign.review(clip_id, user["id"], decision, note):
         raise ApiError(404, "not_found", f"no clip '{clip_id}' assigned to you")
-    # BE-09: on "approved", call perks.evaluate(owner, "staff_pick") here once glow/perks.py has it.
-    return staff_clip(clips.get(clip_id))
+    clip = clips.get(clip_id)
+    if decision == "approved":
+        perks.hook(clip["user_id"], "staff_pick")       # the festival's staff-pick perks (BE-09); never raises
+    return staff_clip(clip)
 
 
 @router.get("/api/staff/workload")

@@ -25,7 +25,8 @@ The rules are pure code (Facts -> newly_unlocked, progress, next_job). The datab
     evaluate(user_id, reason)   reads the fan's Facts and stores each new unlock once (user_perks), with its code;
                                 unlocking the priority lane sets users.priority_until (night_end)
     hook / after_refresh / after_run    evaluate() for the hooks: after a link (glow/posts_api.py), a stats refresh
-                                (glow/stats.py) and a finished run (glow/api.py). They never raise.
+                                (glow/stats.py), a finished run (glow/api.py) and a staff approval
+                                (glow/staff_api.py). They never raise.
     with_priority(clip_ids)     the queued clips whose fan's priority lane is open (glow/worker.py)
     badges(user_id), wallet(user_id)    GET /api/me's badges and GET /api/me/perks
 
@@ -434,6 +435,11 @@ POSTS_SQL = """
          AND s.fetched_at = (SELECT MAX(fetched_at) FROM post_stats WHERE post_id = p.id)
     WHERE c.user_id = ? AND c.festival = ?
     ORDER BY p.linked_at, p.id"""
+# The fan's clips at one festival that a staff member approved for repost (BE-15), first approved first.
+PICKS_SQL = """
+    SELECT id FROM clips
+    WHERE user_id = ? AND festival = ? AND review_status = 'approved'
+    ORDER BY reviewed_at, id"""
 # The fan's finished, checked GLOW edits at one festival, first finished first.
 EDITS_SQL = """
     SELECT id, context FROM clips
@@ -455,7 +461,7 @@ def read_facts(conn: sqlite3.Connection, user_id: str, festival: str) -> Facts:
     edits = tuple(Edit(row["id"], night_of(json.loads(row["context"])))
                   for row in conn.execute(EDITS_SQL, (user_id, festival)).fetchall())
     return Facts(festival, posts=posts, edits=edits,
-                 picks=(),          # TODO(BE-15): the fan's clips with review_status 'approved', first reviewed first
+                 picks=tuple(row["id"] for row in conn.execute(PICKS_SQL, (user_id, festival)).fetchall()),
                  crew_edits=())     # TODO(BE-13): the finished crew edits (kind 'crew') of the fan's crews
 
 

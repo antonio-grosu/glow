@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from glow import api, assign, auth, clips, db, orchestrator, terms, users
+from glow import api, assign, auth, clips, db, orchestrator, perks, terms, users
 from glow.api import app
 from tests.test_api import fake_orchestrator
 
@@ -436,6 +436,27 @@ def test_a_review_needs_a_decision_and_a_note_of_at_most_500_characters(client, 
     assert clips.get(clip_id)["review_status"] == "new"
     r = client.patch(f"/api/staff/clips/{clip_id}", json={"review_status": "approved", "note": "ă" * 500})
     assert r.status_code == 200 and len(r.json()["review"]["note"]) == 500
+
+
+def test_an_approval_unlocks_the_festivals_staff_pick_perks_a_rejection_does_not(client, setup):
+    """BE-09's staff_pick rule reads the approved clips (perks.read_facts) and runs after an approval."""
+    make_staff(1)
+    rejected, approved, other = (add_clip(setup["fan"], setup["runs"]) for _ in range(3))
+    assign.assign_waiting()
+    sign_in(client, "staff0@beachplease.ro")
+
+    def unlocked() -> dict:
+        return {row["perk_id"]: row["source_clip_id"] for row in db.connect().execute(
+            "SELECT perk_id, source_clip_id FROM user_perks WHERE user_id = ?", (setup["fan"]["id"],))}
+
+    picks = {p.id for p in perks.catalogue() if p.festival == "beachplease" and p.rule.type == "staff_pick"}
+    assert picks == {"bp-picked", "bp-fastlane"}
+    assert client.patch(f"/api/staff/clips/{rejected}", json={"review_status": "rejected"}).status_code == 200
+    assert unlocked() == {}
+    assert client.patch(f"/api/staff/clips/{approved}", json={"review_status": "approved"}).status_code == 200
+    assert unlocked() == {perk: approved for perk in picks}
+    assert client.patch(f"/api/staff/clips/{other}", json={"review_status": "approved"}).status_code == 200
+    assert unlocked() == {perk: approved for perk in picks}             # once per fan: the first approval keeps it
 
 
 def test_another_staff_members_clip_is_not_found(client, setup):
