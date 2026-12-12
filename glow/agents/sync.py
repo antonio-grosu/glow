@@ -20,7 +20,6 @@ better than a drone shot of another moment. Writes runs/<run_id>/sync.json and s
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import subprocess
 import sys
@@ -33,6 +32,7 @@ from numpy.fft import irfft, rfft, rfftfreq
 from scipy.ndimage import uniform_filter1d
 from scipy.signal import fftconvolve
 
+from glow import refcache
 from glow.media import decode_audio, probe, show_path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -89,19 +89,15 @@ def fingerprint(path: str | Path) -> np.ndarray:
     return env.astype(np.float32)
 
 
+@refcache.kind("fingerprint", version=FINGERPRINT_VERSION)
+def _whole_fingerprint(path: Path, start_s: float, end_s: float) -> dict[str, np.ndarray]:
+    """Cache kind "fingerprint": the whole recording at once (the coarse search slides over all of it)."""
+    return {"env": fingerprint(path)}
+
+
 def reference_fingerprint(path: str | Path, cache_dir: Path | None = None) -> np.ndarray:
-    """Fingerprint of a reference, cached: one concert recording serves thousands of fan clips."""
-    path = Path(path)
-    cache_dir = cache_dir or ROOT / "runs" / "cache"
-    st = path.stat()
-    key = hashlib.sha1(f"{path.resolve()}|{st.st_size}|{st.st_mtime_ns}|{FINGERPRINT_VERSION}".encode()).hexdigest()[:16]
-    cached = cache_dir / f"sync_ref_{key}.npy"
-    if cached.exists():
-        return np.load(cached)
-    env = fingerprint(path)
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    np.save(cached, env)
-    return env
+    """Fingerprint of a reference, cached (glow/refcache.py): one concert recording serves thousands of fan clips."""
+    return refcache.get(path, "fingerprint", root=cache_dir)["env"]
 
 
 # ------------------------------------------------------------------ 2. coarse search
