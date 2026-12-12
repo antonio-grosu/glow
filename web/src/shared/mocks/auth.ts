@@ -62,7 +62,7 @@ function login(body: unknown): MockAnswer {
 
 function me(): MockAnswer {
   const found = accounts.find((a) => a.user.id === sessionStorage.getItem(SESSION_KEY));
-  return found ? { body: { user: { ...found.user, badges: mockBadges() } } } : error(401, 'not_signed_in', 'sign in first');
+  return found ? { body: { user: found.user, badges: mockBadges() } } : error(401, 'not_signed_in', 'sign in first');
 }
 
 export const authMocks: MockRoute[] = [

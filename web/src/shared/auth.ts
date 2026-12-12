@@ -32,8 +32,8 @@ export async function signUp(email: string, password: string, displayName: strin
 
 export async function restoreSession(): Promise<void> {
   try {
-    const { user } = await getJson<{ user: User }>('/api/me');
-    setState({ user, authChecked: true, demo: false });
+    const { user, badges } = await getJson<{ user: User; badges?: Badge[] }>('/api/me');
+    setState({ user: badges ? { ...user, badges } : user, authChecked: true, demo: false });
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) return setState({ user: null, authChecked: true, demo: false });
     setState({ user: sessionStorage.getItem(DEMO_KEY) === '1' ? DEMO_USER : null, authChecked: true, demo: true });
