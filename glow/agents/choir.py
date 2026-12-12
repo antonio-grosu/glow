@@ -132,7 +132,8 @@ def on_the_beat(frm: float, to: float, beats: list[float], max_s: float) -> tupl
 
 
 # ------------------------------------------------------------------ 2-3. who is in, the soundtrack
-def phones(clips: list[dict], syncs: list[dict], sents: list[dict | None], looks: list[dict | None]) -> tuple[list[dict], list[dict]]:
+def phones(clips: list[dict], syncs: list[dict], sents: list[dict | None],
+           looks: list[dict | None]) -> tuple[list[dict], list[dict]]:
     """One choir.json row per clip, and the phones SYNC placed for sure (rule 2) with what the plan needs of each."""
     rows, placed, keys = [], [], set()
     for i, (c, sy, se, lk) in enumerate(zip(clips, syncs, sents, looks, strict=True)):
@@ -572,7 +573,8 @@ def main() -> None:
     choir = json.loads((run_dir / "choir.json").read_text())
     for s in choir["shots"]:
         print(f"  {s['source']:20s} {s['master_in_s']:7.2f}-{s['master_out_s']:7.2f}  {s['reason']}")
-    for line in [f"left out {r['clip']}: {r['why_not']}" for r in choir["clips"] if not r["used"]] + choir["notes"] + report["problems"]:
+    left_out = [f"left out {r['clip']}: {r['why_not']}" for r in choir["clips"] if not r["used"]]
+    for line in left_out + choir["notes"] + report["problems"]:
         print(f"  {line}")
     for c in report.get("checks", []):
         print(f"{'PASS' if c['ok'] else 'FAIL'}  {c['name']:<18} {c['detail']}")
