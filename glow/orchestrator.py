@@ -1,7 +1,7 @@
 """GLOW orchestrator: runs the child agents on one fan clip, then validates, renders and checks the edit.
 
-Today the edit is made by rules only: SYNC -> SENT -> POW -> HOOK -> EDL. Milestone 6 adds the LLM planning step here
-(it will start from HOOK's EDL and the agents' JSON, and the validator keeps it inside the rules).
+SYNC -> SENT -> POW -> HOOK make the rule-based EDL; GLOW's planning step (glow/planner.py, milestone 6) asks Claude to
+improve it inside the rules and keeps the rule-based EDL if anything goes wrong; then validate, render, verify.
 """
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ def run_choir(clips: list[str | Path], part: dict, run_dir: str | Path | None = 
     from pathlib import Path
 
     from glow import edl as E
-    from glow import refcache
+    from glow import planner, refcache
     from glow.agents import choir as CHOIR
     from glow.agents import hook as HOOK
     from glow.agents import sent as SENT
@@ -79,9 +79,11 @@ def run_choir(clips: list[str | Path], part: dict, run_dir: str | Path | None = 
         hook = step("hook", lambda: HOOK.run(paths[i], sync=syncs[i], sent=choir["_hook_sent"],
                                              pow_res=choir["_hook_input"], run_dir=run_dir, metadata_path=metadata_path),
                     HOOK.summary)
-    CHOIR.after_hook(choir, hook["_edl"])                   # credits (US-20 AC7) on the final clip, HOOK included
 
-    edl = hook["_edl"]
+    plan = step("plan", lambda: planner.plan(hook["_edl"], planner.facts(syncs[i], choir["_hook_sent"], choir, hook,
+                                                                          metadata_path), run_dir), planner.summary)
+    edl, report["plan"] = plan["edl"], planner.report(plan)
+    CHOIR.after_hook(choir, edl)                            # credits (US-20 AC7) on the final clip, HOOK included
     edl_path = run_dir / "edit.edl.json"
     edl["metrics"] = E.compute_metrics(E.parse(edl))
     edl_path.write_text(json.dumps(edl, indent=2, ensure_ascii=False) + "\n")
@@ -111,6 +113,7 @@ def run(fan_clip: str | Path, run_dir: str | Path | None = None, render: bool = 
     on_step gets {"step", "state": "started"} before each step and {"step", "state": "done", "line"} after it, so
     the web app can show every agent's progress live. report["cache"] says what came from the reference cache:
     {hits (from earlier clips), misses (computed now), reused, seconds_saved, by_kind} (glow/refcache.counting)."""
+    from glow import planner
     from glow.render import render as render_edl
     from glow.verify import verify
 
@@ -141,7 +144,9 @@ def run(fan_clip: str | Path, run_dir: str | Path | None = None, render: bool = 
         pow_ = step("pow", lambda: POW.run(clip, sync=sync, sent=sent, run_dir=run_dir, metadata_path=metadata_path), POW.summary)
         hook = step("hook", lambda: HOOK.run(clip, sync=sync, sent=sent, pow_res=pow_, run_dir=run_dir, metadata_path=metadata_path), HOOK.summary)
 
-    edl = hook["_edl"]
+    plan = step("plan", lambda: planner.plan(hook["_edl"], planner.facts(sync, sent, pow_, hook, metadata_path), run_dir),
+                planner.summary)
+    edl, report["plan"] = plan["edl"], planner.report(plan)
     edl_path = run_dir / "edit.edl.json"
     edl["metrics"] = E.compute_metrics(E.parse(edl))
     edl_path.write_text(json.dumps(edl, indent=2, ensure_ascii=False) + "\n")
@@ -177,6 +182,7 @@ def run_crew(clips: list[str | Path], run_dir: str | Path | None = None, on_step
     from pathlib import Path
 
     from glow import edl as E
+    from glow import planner
     from glow.agents import crew as CREW
     from glow.agents import hook as HOOK
     from glow.agents import sent as SENT
@@ -216,7 +222,9 @@ def run_crew(clips: list[str | Path], run_dir: str | Path | None = None, on_step
     hook = step("hook", lambda: HOOK.run(paths[i], sync=syncs[i], sent=sents[i], pow_res=crew["_hook_input"], run_dir=run_dir,
                                          metadata_path=metadata_path), HOOK.summary)
 
-    edl = hook["_edl"]
+    plan = step("plan", lambda: planner.plan(hook["_edl"], planner.facts(syncs[i], sents[i], crew, hook, metadata_path),
+                                             run_dir), planner.summary)
+    edl, report["plan"] = plan["edl"], planner.report(plan)
     edl_path = run_dir / "edit.edl.json"
     edl["metrics"] = E.compute_metrics(E.parse(edl))
     edl_path.write_text(json.dumps(edl, indent=2, ensure_ascii=False) + "\n")
