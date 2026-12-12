@@ -1,16 +1,150 @@
-"""FastAPI backend for the GLOW web app (upload, live agent progress, results).
+"""FastAPI backend for the GLOW web app: upload a fan clip, follow the agents live, fetch the results.
 
-For now only a health check; upload and the agents come in the next milestones.
+    POST /api/runs?name=<file name>   body: the video's bytes          -> 201 {"id": ...}
+    GET  /api/runs/<id>/events        Server-Sent Events, one per step, then "finished" or "failed"; a "heartbeat"
+                                      event every 2 s while nothing happens, so a client notices a dead connection
+    GET  /api/runs/<id>/files/<name>  final.mp4, sync.json, sent.json, hook.json, edit.edl.json, glow.json
+
+Runs are processed one at a time, in the order they arrive, and are kept in memory: a restarted server forgets them
+(their files stay in runs/web/).
 Run: docker compose up   ->   http://127.0.0.1:8000/health
 """
-from fastapi import FastAPI
+import asyncio
+import json
+import logging
+import shutil
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from uuid import uuid4
 
-from glow import doctor
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, StreamingResponse
 
+from glow import doctor, orchestrator
+from glow.media import FFmpegError, probe
+
+RUNS_DIR = orchestrator.ROOT / "runs" / "web"
+VIDEO_SUFFIXES = {".mp4", ".mov", ".m4v"}
+MAX_UPLOAD_BYTES = 1024 ** 3
+RESULT_FILES = {"final.mp4", "sync.json", "sent.json", "hook.json", "edit.edl.json", "glow.json"}
+END_STATES = {"finished", "failed"}
+EVENT_POLL_S = 0.2
+HEARTBEAT_S = 2.0
+
+logger = logging.getLogger("glow.api")
 app = FastAPI(title="GLOW")
+worker = ThreadPoolExecutor(max_workers=1)
+
+
+@dataclass
+class Run:
+    id: str
+    dir: Path
+    clip: Path
+    events: list[dict] = field(default_factory=list)
+
+
+runs: dict[str, Run] = {}
 
 
 @app.get("/health")
 def health() -> dict:
     """Same checks as `python -m glow.doctor`, as JSON."""
     return doctor.as_dict(doctor.run_checks())
+
+
+@app.post("/api/runs", status_code=201)
+async def create_run(request: Request, name: str) -> dict:
+    """Store the uploaded clip and queue it for the agents."""
+    clip_name = Path(name).name
+    if Path(clip_name).suffix.lower() not in VIDEO_SUFFIXES or clip_name.startswith("."):
+        raise HTTPException(400, f"GLOW takes {', '.join(sorted(VIDEO_SUFFIXES))} videos, not '{name}'")
+    run_id = f"{Path(clip_name).stem}_{datetime.now():%Y%m%d-%H%M%S}_{uuid4().hex[:6]}"
+    run_dir = RUNS_DIR / run_id
+    clip = run_dir / "upload" / clip_name
+    clip.parent.mkdir(parents=True)
+    try:
+        await save_upload(request, clip)
+        await asyncio.to_thread(check_video, clip)
+    except Exception:
+        shutil.rmtree(run_dir)
+        raise
+    run = Run(id=run_id, dir=run_dir, clip=clip)
+    runs[run_id] = run
+    worker.submit(process, run)
+    return {"id": run_id}
+
+
+async def save_upload(request: Request, path: Path) -> None:
+    size = 0
+    with path.open("wb") as out:
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > MAX_UPLOAD_BYTES:
+                raise HTTPException(413, f"the clip is larger than {MAX_UPLOAD_BYTES // 1024 ** 2} MB")
+            out.write(chunk)
+    if size == 0:
+        raise HTTPException(400, "the upload is empty")
+
+
+def check_video(path: Path) -> None:
+    try:
+        info = probe(str(path))
+    except FFmpegError as e:
+        raise HTTPException(400, "the file is not a video GLOW can read") from e
+    if info["video"] is None or info["audio"] is None:
+        raise HTTPException(400, "the clip needs both picture and sound: SYNC finds the moment from the sound")
+
+
+def process(run: Run) -> None:
+    """Runs in the worker thread: the whole chain, every step reported as an event."""
+    try:
+        report = orchestrator.run(run.clip, run_dir=run.dir, log=logger.info, on_step=run.events.append)
+    except Exception as e:
+        logger.exception("run %s failed", run.id)
+        run.events.append({"state": "failed", "error": f"{type(e).__name__}: {e}"})
+        return
+    failed_checks = [c["name"] for c in report.get("checks", []) if not c["ok"]]
+    run.events.append({"state": "finished", "ok": report["ok"], "problems": report["problems"],
+                       "failed_checks": failed_checks, "seconds": report["seconds"]})
+
+
+def find_run(run_id: str) -> Run:
+    if run_id not in runs:
+        raise HTTPException(404, f"no run '{run_id}' (runs are forgotten when the server restarts)")
+    return runs[run_id]
+
+
+@app.get("/api/runs/{run_id}/events")
+def run_events(run_id: str) -> StreamingResponse:
+    """Every event of the run so far, then the new ones as they happen; the stream ends after the last one."""
+    run = find_run(run_id)
+
+    async def stream():
+        sent = 0
+        quiet_s = 0.0
+        while True:
+            for event in run.events[sent:]:
+                sent += 1
+                quiet_s = 0.0
+                yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+                if event["state"] in END_STATES:
+                    return
+            await asyncio.sleep(EVENT_POLL_S)
+            quiet_s += EVENT_POLL_S
+            if quiet_s >= HEARTBEAT_S:
+                quiet_s = 0.0
+                yield "event: heartbeat\ndata: {}\n\n"
+
+    return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/api/runs/{run_id}/files/{file_name}")
+def run_file(run_id: str, file_name: str) -> FileResponse:
+    run = find_run(run_id)
+    path = run.dir / file_name
+    if file_name not in RESULT_FILES or not path.exists():
+        raise HTTPException(404, f"run '{run_id}' has no file '{file_name}' (yet)")
+    return FileResponse(path)

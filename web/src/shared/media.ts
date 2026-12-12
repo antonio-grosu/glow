@@ -5,7 +5,7 @@ export const mediaUrl = (name: string, ext = 'mp4') => `/media/${name}.${ext}`;
 export const posterUrl = (name: string) => `/media/${name}.jpg`;
 
 export interface SentBin { t: number; energy: number; scream: number; singing: number; speech: number; cheering: number }
-export interface SentPeak { type: 'scream' | 'singing'; t: number; end: number; strength: number }
+export interface SentPeak { type: 'scream' | 'singing' | 'cheering'; t: number; end: number; strength: number }
 export interface SentData { clip: string; duration: number; step: number; bins: SentBin[]; peaks: SentPeak[]; mix_plan: { start: number; end: number; ambient_gain_db?: number; fan_gain_db?: number; reason: string }[] }
 export interface EdlSegment { source: string; in_s: number; out_s: number; at_s: number; master_in: number; speed: number; reason: string; audio: Record<string, unknown> }
 export interface Edl { output: { width: number; height: number; fps: number }; segments: EdlSegment[]; overlays: { type: string; text?: string; start_s: number; end_s: number }[]; metrics: { fan_pov_ratio: number; duration_s: number; cuts: number } }

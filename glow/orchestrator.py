@@ -22,9 +22,12 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def run(fan_clip: str | Path, run_dir: str | Path | None = None, render: bool = True, backup: bool = False,
-        log=print) -> dict:
+        log=print, on_step=lambda event: None) -> dict:
     """Process one fan clip end to end. Writes everything into run_dir (default runs/<clip>_<time>/) and returns a
-    report: one line per agent, the EDL problems (if any), the checks, the timings."""
+    report: one line per agent, the EDL problems (if any), the checks, the timings.
+
+    on_step gets {"step", "state": "started"} before each step and {"step", "state": "done", "line"} after it, so
+    the web app can show every agent's progress live."""
     from glow.render import render as render_edl
     from glow.verify import verify
 
@@ -34,25 +37,22 @@ def run(fan_clip: str | Path, run_dir: str | Path | None = None, render: bool = 
     seconds: dict[str, float] = {}
     report: dict = {"clip": show_path(clip), "run_dir": show_path(run_dir), "lines": [], "seconds": seconds}
 
-    def step(name: str, fn):
+    def step(name: str, fn, summary=None):
+        on_step({"step": name, "state": "started"})
         t0 = time.perf_counter()
         out = fn()
         seconds[name] = round(time.perf_counter() - t0, 2)
+        line = summary(out) if summary else None
+        if line:
+            report["lines"].append(line)
+            log(line)
+        on_step({"step": name, "state": "done", "line": line})
         return out
 
-    sync = step("sync", lambda: SYNC.run(clip, run_dir=run_dir))
-    report["lines"].append(SYNC.summary(sync))
-    log(report["lines"][-1])
-    sent = step("sent", lambda: SENT.run(clip, sync=sync, run_dir=run_dir))
-    report["lines"].append(SENT.summary(sent))
-    log(report["lines"][-1])
-    pow_ = step("pow", lambda: POW.run(clip, sync=sync, sent=sent, run_dir=run_dir))
-    report["lines"].append(POW.summary(pow_))
-    log(report["lines"][-1])
-
-    hook = step("hook", lambda: HOOK.run(clip, sync=sync, sent=sent, pow_res=pow_, run_dir=run_dir))
-    report["lines"].append(HOOK.summary(hook))
-    log(report["lines"][-1])
+    sync = step("sync", lambda: SYNC.run(clip, run_dir=run_dir), SYNC.summary)
+    sent = step("sent", lambda: SENT.run(clip, sync=sync, run_dir=run_dir), SENT.summary)
+    pow_ = step("pow", lambda: POW.run(clip, sync=sync, sent=sent, run_dir=run_dir), POW.summary)
+    hook = step("hook", lambda: HOOK.run(clip, sync=sync, sent=sent, pow_res=pow_, run_dir=run_dir), HOOK.summary)
 
     edl = hook["_edl"]
     edl_path = run_dir / "edit.edl.json"
