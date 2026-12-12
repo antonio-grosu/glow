@@ -425,15 +425,16 @@ NIGHT_ENDS = time(6, 0)                  # a festival night runs until the morni
 LOCAL_TIME = ZoneInfo("Europe/Bucharest")   # Costinești
 NEW_CODE_TRIES = 5                       # a code that is already taken is drawn again, at most this many times
 
-# The fan's posts at one festival, read only through their GLOW clip: a post made without GLOW has no clip, so this
-# join leaves it out, whatever columns BE-16 adds. Each with its latest stats snapshot, if any.
+# The posts the fan linked at one festival, read only through their GLOW clip: a post made without GLOW has no clip,
+# so this join leaves it out, whatever columns BE-16 adds. Each with its latest stats snapshot, if any. The fan who
+# linked it (p.user_id): a solo clip's owner, or the member of the crew who linked a crew edit's post (BE-13).
 POSTS_SQL = """
     SELECT p.id, p.clip_id, p.checked, p.verified, s.views, s.source
     FROM clip_posts p
     JOIN clips c ON c.id = p.clip_id
     LEFT JOIN post_stats s ON s.post_id = p.id
          AND s.fetched_at = (SELECT MAX(fetched_at) FROM post_stats WHERE post_id = p.id)
-    WHERE c.user_id = ? AND c.festival = ?
+    WHERE p.user_id = ? AND c.festival = ?
     ORDER BY p.linked_at, p.id"""
 # A crew edit the fan's own video is in (BE-13: context.crew.videos), whoever started it; the fan is the last `?`.
 IN_CREW_EDIT = """kind = 'crew' AND EXISTS (SELECT 1 FROM json_each(context, '$.crew.videos')
@@ -530,9 +531,10 @@ def evaluate(user_id: str, reason: str, now: datetime | None = None) -> list[Unl
     with db.transaction() as conn:
         have = {row["perk_id"] for row in conn.execute("SELECT perk_id FROM user_perks WHERE user_id = ?",
                                                        (user_id,)).fetchall()}
-        festival_ids = [row["festival"] for row in conn.execute(
-            f"SELECT DISTINCT festival FROM clips WHERE user_id = ? OR {IN_CREW_EDIT} ORDER BY festival",
-            (user_id, user_id)).fetchall()]
+        festival_ids = [row["festival"] for row in conn.execute(   # BE-13: also crew edits with their video or post
+            f"SELECT DISTINCT festival FROM clips WHERE user_id = ? OR {IN_CREW_EDIT}"
+            " OR id IN (SELECT clip_id FROM clip_posts WHERE user_id = ?) ORDER BY festival",
+            (user_id, user_id, user_id)).fetchall()]
         for festival in festival_ids:
             for unlock in newly_unlocked(read_facts(conn, user_id, festival), already=have):
                 if _store(conn, user_id, unlock, now):
@@ -560,8 +562,8 @@ def after_refresh(post_ids: Iterable[str]) -> None:
         return
     try:
         owners = [row["user_id"] for row in db.connect().execute(
-            f"SELECT DISTINCT c.user_id FROM clip_posts p JOIN clips c ON c.id = p.clip_id "
-            f"WHERE p.id IN ({', '.join('?' * len(ids))}) ORDER BY c.user_id", ids).fetchall()]
+            f"SELECT DISTINCT p.user_id FROM clip_posts p JOIN clips c ON c.id = p.clip_id "
+            f"WHERE p.id IN ({', '.join('?' * len(ids))}) ORDER BY p.user_id", ids).fetchall()]
     except Exception:
         logger.exception("perks not evaluated after the stats refresh of %d post(s)", len(ids))
         return

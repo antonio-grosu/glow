@@ -7,12 +7,13 @@ threads, never in async code.
   same time as a solo one), whose process() sends it here (process() below), the stored events and their stream
   (GET /api/runs/{id}/events), the run folder runs/web/<id>/, clips.finish (ClipSummary, ECHO's edit_features) and the
   staff share-out (BE-15; the starter's consent counts). A restart queues it like a solo clip, and it still runs CREW.
-- Starting one refuses, in this order: 404 not_found (not in the crew), 409 crew_run_in_progress (with the id of the
-  crew's edit that is queued or processing), 409 cannot_combine (with BE-11's why_not). The refusals are checked
-  first, then the videos are linked into a staging folder (a copy can take long, so never under the write lock), then
-  checked again inside BEGIN IMMEDIATE, where the row is saved and the folder renamed into place. Two members pressing
-  at the same moment: the second waits for the first's row, then gets crew_run_in_progress.
-- Its videos: the crew's placed videos of the event where its longest shared stretch is (BE-11's rule), hard-linked
+- Starting one refuses, in this order: 403 terms_not_accepted (the route), 404 not_found (not in the crew), 409
+  crew_run_in_progress (with the id of the crew's edit that is queued or processing), 409 cannot_combine (with
+  BE-11's why_not and why_not_code). The refusals are checked first, then the videos are linked into a staging folder
+  (a copy can take long, so never under the write lock), then checked again inside BEGIN IMMEDIATE, where the row is
+  saved and the folder renamed into place. Two members pressing at the same moment: the second waits for the first's
+  row, then gets crew_run_in_progress.
+- Its videos: the crew's placed angles of the event BE-11's can_combine found (group_clips.combine_event), hard-linked
   into the run's upload/ folder as NN_<video id>.<ext> (the fan's file name only in context.crew.videos). The event's
   metadata is kept with them (festivals.clip_metadata), as for a solo clip at upload.
 - Raw videos of a member who removed their video or left the crew: an ended edit (finished or failed) loses its link to
@@ -60,14 +61,12 @@ def _event(festival_id: str, event_id: str | None) -> festivals.Event | None:
 
 
 def choose_videos(videos: list[dict]) -> tuple[str, list[dict]]:
-    """The event whose placed videos share the longest stretch, and those videos (the first added first): what CREW
-    gets. Only called when why_not() is None, so one event has a shared stretch of at least 3 s."""
-    by_event: dict[str, list[dict]] = {}
-    for v in videos:
-        if v["status"] == "placed":
-            by_event.setdefault(v["event_id"], []).append(v)
-    event_id = max(by_event, key=lambda e: group_clips.longest_shared(group_clips.overlaps(by_event[e])))
-    return event_id, by_event[event_id]
+    """What CREW gets: the event BE-11's can_combine found (group_clips.combine_event: CREW will not refuse its videos
+    on the beat; the longest shared stretch first) and its placed angles, the first added first (a member's second copy
+    of one video is not another angle). Only called when why_not_code() is None, so there is such an event."""
+    event_id = group_clips.combine_event(videos)
+    angles = group_clips._angles([v for v in videos if v["status"] == "placed"])
+    return event_id, [v for v in angles if v["event_id"] == event_id]
 
 
 def _link(videos: list[dict], folder: Path) -> list[Path]:
@@ -93,16 +92,18 @@ def _in_progress(conn, group_id: str) -> dict | None:
 
 def _check(group_id: str, user_id: str) -> tuple[dict, list[dict]]:
     """The refusals of POST /runs, in order: 404 not_found, 409 crew_run_in_progress (+ id), 409 cannot_combine
-    (+ why_not). Returns the crew and its videos. Inside a transaction, it reads under the write lock."""
+    (+ why_not and why_not_code, BE-11's). Returns the crew and its videos. Inside a transaction, it reads under the
+    write lock."""
     group = groups.member_group(group_id, user_id)
     running = _in_progress(db.connect(), group_id)
     if running:
         raise ApiError(409, "crew_run_in_progress", "your crew's edit is already being made: follow it",
                        id=running["id"])
     videos = group_clips.crew_clips(group_id)
-    reason = group_clips.why_not(videos, group_clips.overlaps([v for v in videos if v["status"] == "placed"]))
-    if reason:
-        raise ApiError(409, CANNOT_COMBINE, reason, why_not=reason)
+    code = group_clips.why_not_code(videos, group_clips.overlaps([v for v in videos if v["status"] == "placed"]))
+    if code:
+        reason = group_clips.WHY_NOT[code]
+        raise ApiError(409, CANNOT_COMBINE, reason, why_not=reason, why_not_code=code)
     return group, videos
 
 
@@ -195,6 +196,17 @@ def readable(clip_id: str, user: dict) -> dict | None:
         return clip
     staff = clips.get_readable(clip_id, user)       # its owner (the starter, who left) or the staff member assigned
     return staff if staff is not None and staff["assigned_to"] == user["id"] else None
+
+
+def mine(clip_id: str, user_id: str) -> dict | None:
+    """The clip if this fan may act on it (link or unlink its TikTok post, glow/posts_api.py), else None: a solo clip's
+    owner, a crew edit's current members. Staff read the clips assigned to them (readable()) but never act for a fan."""
+    clip = clips.get(clip_id)
+    if clip is None:
+        return None
+    if clip["kind"] == "crew":
+        return clip if _member(clip["group_id"], user_id) else None
+    return clip if clip["user_id"] == user_id else None
 
 
 def _videos(clip: dict) -> list[dict]:

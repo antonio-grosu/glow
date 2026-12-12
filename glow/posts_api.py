@@ -38,7 +38,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Response
 
-from glow import auth, auth_api, clips, db, festivals, perks, posts, stats, tiktok
+from glow import auth, auth_api, crew_runs, db, festivals, perks, posts, stats, tiktok
 from glow.errors import ApiError
 
 router = APIRouter()
@@ -100,7 +100,7 @@ def clip_posts_of(clip_id: str) -> list[dict]:
 
 
 def _owned_clip(clip_id: str, user: dict) -> dict:
-    clip = clips.get_owned(clip_id, user["id"])
+    clip = crew_runs.mine(clip_id, user["id"])    # BE-13: a crew edit is every current member's; never staff
     if clip is None:
         raise ApiError(404, "not_found", f"no clip '{clip_id}'")
     return clip
