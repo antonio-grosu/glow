@@ -6,8 +6,10 @@ import { analyserFor, levels } from '../../shared/audio';
 import { count, fmtT, fmtViews } from '../../shared/format';
 import { go } from '../../shared/router';
 
+const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+
 /** Before / after with the festival planet behind (concept E). */
-export function Result({ clipId, beforeSrc, afterSrc, results, isChoir, simulated, onRerun }: { clipId: string; beforeSrc: string; afterSrc: string; results: RunScript['results']; isChoir: boolean; simulated: boolean; onRerun: () => void }) {
+export function Result({ clipId, beforeSrc, afterSrc, downloadSrc, results, isChoir, simulated, onRerun }: { clipId: string; beforeSrc: string; afterSrc: string; downloadSrc: string | null; results: RunScript['results']; isChoir: boolean; simulated: boolean; onRerun: () => void }) {
   const uni = useUniverse();
   const a = useRef<HTMLVideoElement>(null); const b = useRef<HTMLVideoElement>(null);
   const [sound, setSound] = useState<'after' | 'before'>('after');
@@ -57,9 +59,10 @@ export function Result({ clipId, beforeSrc, afterSrc, results, isChoir, simulate
         <button className={`btn wide ${posted ? 'done' : ''}`} onClick={() => setPosted(true)}>{posted ? '✓ Postat pe Instagram' : 'Postează pe Instagram'}</button>
         <div className="trio">
           <button className="btn-o" onClick={restart}>↻ Din nou</button>
-          <button className="btn-o">Salvează</button>
+          {downloadSrc ? <a className="btn-o" href={downloadSrc} download>Salvează</a> : <button className="btn-o">Salvează</button>}
           <button className="btn-o" onClick={() => go('/clips')}>Înapoi</button>
         </div>
+        {downloadSrc && IOS && <p className="save-hint">Pe iPhone, clipul se deschide: ține apăsat pe el ca să-l salvezi.</p>}
         {!isChoir && <button className="lnk" onClick={onRerun}>Trimite iar agenții în nucleu</button>}
       </div>
     </div>
