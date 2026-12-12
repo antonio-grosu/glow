@@ -5,13 +5,14 @@ Prints one line per check (OK / WARN / ERROR) with how to fix it. Exit code 1 if
 from __future__ import annotations
 
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from glow import fonts
+from glow import db, fonts
 
 ROOT = Path(__file__).resolve().parent.parent
 FFMPEG_NEEDS = {"encoders": ["libx264", "aac"], "filters": ["ebur128", "aeval", "ssim", "afade", "atrim", "overlay"]}
@@ -33,7 +34,7 @@ def run_checks() -> list[Check]:
     out: list[Check] = []
 
     v = sys.version_info
-    ok = v >= (3, 11)
+    ok = v >= (3, 12)  # glow/db.py needs 3.12 (sqlite3 autocommit)
     out.append(Check("python", "OK" if ok else "ERROR", f"{v.major}.{v.minor}.{v.micro}", "" if ok else "Use the Docker image (Python 3.12)."))
 
     for tool in ("ffmpeg", "ffprobe"):
@@ -79,7 +80,31 @@ def run_checks() -> list[Check]:
     except OSError as e:
         out.append(Check("runs/ writable", "ERROR", str(e), "Check the folder permissions of runs/"))
 
+    out.append(database_check())
     return out
+
+
+def database_check() -> Check:
+    """The database takes a write and every migration is applied. The doctor never applies them itself."""
+    try:
+        conn = db.connect()
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute("CREATE TABLE doctor_write_test (x)")  # a real write, undone right away
+        finally:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+        waiting = db.pending()
+        total = len(db.migration_files())
+    except (sqlite3.Error, OSError) as e:
+        return Check("database", "ERROR", f"{db.path()}: {e}",
+                     "Make the file and its folder writable, or point GLOW_DB at a writable place (README.md)")
+    except ValueError as e:  # a badly named migration file
+        return Check("database", "ERROR", str(e), "Rename it as glow/migrations/README.md says")
+    if waiting:
+        return Check("database", "ERROR", f"{len(waiting)} migration(s) not applied: {', '.join(waiting)}",
+                     "Run: docker compose run --rm glow python -m glow.db migrate (the API also does it when it starts)")
+    return Check("database", "OK", f"{db.path()}, writable, {total} migration(s) applied")
 
 
 def as_dict(checks: list[Check]) -> dict:

@@ -1,0 +1,212 @@
+"""The database layer: connections, transactions and the migration runner (glow/db.py), and the doctor's check.
+
+Every test runs on its own temporary database (tests/conftest.py) and its own temporary migrations folder.
+"""
+import os
+import re
+import sqlite3
+import threading
+from contextlib import closing
+
+import pytest
+
+from glow import db, doctor
+
+
+def write_migrations(folder, files: dict[str, str]):
+    folder.mkdir(exist_ok=True)
+    for name, sql in files.items():
+        (folder / name).write_text(sql)
+    return folder
+
+
+def tables() -> set[str]:
+    """Tables saved in the database file, read through a separate connection: only what was really committed."""
+    with closing(sqlite3.connect(db.path())) as other:
+        return {name for (name,) in other.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+
+
+def schema_migrations() -> list[dict]:
+    return db.connect().execute("SELECT version, name, applied_at FROM schema_migrations ORDER BY version").fetchall()
+
+
+def test_tests_never_touch_the_real_database(tmp_path):
+    assert db.path() == tmp_path / "glow.sqlite3"
+    assert db.path() != db.DEFAULT_PATH
+
+
+def test_glow_db_overrides_the_default_path(tmp_path, monkeypatch):
+    monkeypatch.delenv("GLOW_DB")
+    assert db.path() == db.ROOT / "runs" / "glow.sqlite3"  # only the name: this test opens nothing there
+
+    elsewhere = tmp_path / "elsewhere" / "other.sqlite3"
+    monkeypatch.setenv("GLOW_DB", str(elsewhere))
+    assert db.path() == elsewhere
+    db.connect().execute("CREATE TABLE t (x)")
+    assert elsewhere.exists()
+
+
+def test_connection_settings():
+    conn = db.connect()
+    row = conn.execute("SELECT 1 AS one, 'GLOW' AS name").fetchone()
+    assert type(row) is dict and row == {"one": 1, "name": "GLOW"}
+    assert conn.execute("PRAGMA journal_mode").fetchone() == {"journal_mode": "wal"}
+    assert conn.execute("PRAGMA foreign_keys").fetchone() == {"foreign_keys": 1}
+
+
+def test_foreign_keys_are_enforced():
+    conn = db.connect()
+    conn.execute("CREATE TABLE parent (id INTEGER PRIMARY KEY)")
+    conn.execute("CREATE TABLE child (parent_id INTEGER REFERENCES parent (id))")
+    with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
+        conn.execute("INSERT INTO child VALUES (42)")
+
+
+def test_one_connection_per_thread_and_per_file(tmp_path, monkeypatch):
+    first = db.connect()
+    assert db.connect() is first
+    other_thread = []
+    worker = threading.Thread(target=lambda: (other_thread.append(db.connect()), db.close()))
+    worker.start()
+    worker.join()
+    assert other_thread[0] is not first
+
+    monkeypatch.setenv("GLOW_DB", str(tmp_path / "second.sqlite3"))
+    assert db.connect() is not first
+
+
+def test_transaction_saves_everything_or_nothing():
+    conn = db.connect()
+    conn.execute("CREATE TABLE t (x INTEGER)")
+    with db.transaction() as tx:
+        tx.execute("INSERT INTO t VALUES (1)")
+        tx.execute("INSERT INTO t VALUES (2)")
+    with pytest.raises(ZeroDivisionError):
+        with db.transaction() as tx:
+            tx.execute("INSERT INTO t VALUES (3)")
+            1 / 0
+    assert not conn.in_transaction
+    with closing(sqlite3.connect(db.path())) as other:
+        assert other.execute("SELECT x FROM t ORDER BY x").fetchall() == [(1,), (2,)]
+
+
+def test_migrations_apply_in_order(tmp_path):
+    folder = write_migrations(tmp_path / "migrations", {
+        "010_c.sql": "ALTER TABLE b ADD COLUMN note TEXT;",
+        "001_a.sql": "CREATE TABLE a (id INTEGER PRIMARY KEY);",
+        "002_b.sql": "CREATE TABLE b (a_id INTEGER REFERENCES a (id));\nINSERT INTO a (id) VALUES (7);",
+        "README.md": "not a migration",
+    })
+    assert db.pending(folder) == ["001_a.sql", "002_b.sql", "010_c.sql"]
+    assert db.migrate(folder) == ["001_a.sql", "002_b.sql", "010_c.sql"]
+    rows = schema_migrations()
+    assert [(r["version"], r["name"]) for r in rows] == [(1, "001_a.sql"), (2, "002_b.sql"), (10, "010_c.sql")]
+    assert all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", r["applied_at"]) for r in rows)
+    assert {"a", "b", "schema_migrations"} <= tables()
+    assert db.pending(folder) == []
+
+
+def test_migrating_twice_changes_nothing(tmp_path):
+    folder = write_migrations(tmp_path / "migrations", {
+        "001_a.sql": "CREATE TABLE a (id INTEGER PRIMARY KEY, name TEXT);\nINSERT INTO a (name) VALUES ('once');",
+    })
+    assert db.migrate(folder) == ["001_a.sql"]
+    before = schema_migrations()
+    assert db.migrate(folder) == []
+    assert schema_migrations() == before
+    assert db.connect().execute("SELECT count(*) AS n FROM a").fetchone() == {"n": 1}
+
+
+def test_a_failing_migration_is_rolled_back_completely(tmp_path):
+    folder = write_migrations(tmp_path / "migrations", {
+        "001_good.sql": "CREATE TABLE good (x);",
+        # several statements succeed before the last one fails: none of them may stay
+        "002_bad.sql": "CREATE TABLE half (x);\nINSERT INTO half VALUES (1);\nINSERT INTO missing_table VALUES (1);",
+        "003_after.sql": "CREATE TABLE after (x);",
+    })
+    with pytest.raises(sqlite3.OperationalError, match="missing_table"):
+        db.migrate(folder)
+    assert not db.connect().in_transaction
+    assert "good" in tables()
+    assert "half" not in tables() and "after" not in tables()
+    assert [r["name"] for r in schema_migrations()] == ["001_good.sql"]
+    assert db.pending(folder) == ["002_bad.sql", "003_after.sql"]
+
+    (folder / "002_bad.sql").write_text("CREATE TABLE half (x);\nINSERT INTO half VALUES (1);")
+    assert db.migrate(folder) == ["002_bad.sql", "003_after.sql"]
+    assert {"good", "half", "after"} <= tables()
+
+
+def test_a_migration_may_not_end_the_transaction(tmp_path):
+    folder = write_migrations(tmp_path / "migrations", {"001_commits.sql": "CREATE TABLE t (x);\nCOMMIT;"})
+    with pytest.raises(RuntimeError, match="must not contain BEGIN, COMMIT or ROLLBACK"):
+        db.migrate(folder)
+    assert schema_migrations() == []
+
+
+@pytest.mark.parametrize("files, problem", [
+    ({"1_short.sql": ""}, "is not named NNN_<name>.sql"),
+    ({"001_a.sql": "", "001_b.sql": ""}, "share a number: 001_a.sql, 001_b.sql"),
+])
+def test_badly_named_migrations_are_refused(tmp_path, files, problem):
+    folder = write_migrations(tmp_path / "migrations", files)
+    with pytest.raises(ValueError, match=re.escape(problem)):
+        db.migrate(folder)
+
+
+def test_the_repo_migrations_folder_is_valid():
+    """glow/migrations/ exists, and every file in it is named and numbered correctly."""
+    assert db.MIGRATIONS.is_dir()
+    db.migration_files()
+
+
+def test_cli_migrate(tmp_path, monkeypatch, capsys):
+    folder = write_migrations(tmp_path / "migrations", {"001_a.sql": "CREATE TABLE a (x);"})
+    monkeypatch.setattr(db, "MIGRATIONS", folder)
+    monkeypatch.setattr("sys.argv", ["glow.db", "migrate"])
+    db.main()
+    db.main()
+    assert capsys.readouterr().out.splitlines() == [f"{db.path()}: applied 001_a.sql",
+                                                    f"{db.path()}: up to date, nothing to apply"]
+
+
+def test_doctor_database_ok():
+    check = doctor.database_check()
+    assert (check.name, check.status) == ("database", "OK")
+    assert str(db.path()) in check.detail
+
+
+def test_doctor_reports_pending_migrations_without_applying_them(tmp_path, monkeypatch):
+    folder = write_migrations(tmp_path / "migrations", {"001_a.sql": "CREATE TABLE a (x);"})
+    monkeypatch.setattr(db, "MIGRATIONS", folder)
+    check = doctor.database_check()
+    assert check.status == "ERROR"
+    assert check.detail == "1 migration(s) not applied: 001_a.sql"
+    assert "python -m glow.db migrate" in check.fix
+    assert db.pending() == ["001_a.sql"] and "a" not in tables()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
+def test_doctor_reports_a_database_it_cannot_write(tmp_path, monkeypatch):
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o555)
+    monkeypatch.setenv("GLOW_DB", str(locked / "glow.sqlite3"))
+    try:
+        check = doctor.database_check()
+    finally:
+        locked.chmod(0o755)
+    assert check.status == "ERROR"
+    assert "unable to open database file" in check.detail
+    assert "GLOW_DB" in check.fix
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
+def test_doctor_reports_a_read_only_database_file():
+    with closing(sqlite3.connect(db.path())) as setup:
+        setup.execute("PRAGMA journal_mode = WAL")
+        setup.execute("CREATE TABLE t (x)")
+    db.path().chmod(0o444)
+    check = doctor.database_check()
+    assert check.status == "ERROR"
+    assert "attempt to write a readonly database" in check.detail

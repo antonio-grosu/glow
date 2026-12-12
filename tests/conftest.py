@@ -1,4 +1,5 @@
-"""Shared test setup. Tests that need video files are skipped (with the reason) when footage/ is empty."""
+"""Shared test setup. Tests that need video files are skipped (with the reason) when footage/ is empty.
+Every test gets its own empty database file (GLOW_DB), so no test touches runs/glow.sqlite3."""
 import copy
 import json
 from pathlib import Path
@@ -13,6 +14,25 @@ needs_footage = pytest.mark.skipif(
     not HAVE_FOOTAGE,
     reason="no test footage: run `docker compose run --rm glow python scripts/use_synthetic_footage.py` (see README.md)",
 )
+
+
+@pytest.fixture(autouse=True)
+def temp_database(tmp_path, monkeypatch):
+    """Point GLOW_DB at a fresh file in this test's temporary folder; close this thread's connections afterwards."""
+    from glow import db as database
+
+    monkeypatch.setenv("GLOW_DB", str(tmp_path / "glow.sqlite3"))
+    yield
+    database.close()
+
+
+@pytest.fixture
+def db(temp_database):
+    """A connection to this test's database, with every migration in glow/migrations/ applied."""
+    from glow import db as database
+
+    database.migrate()
+    return database.connect()
 
 
 @pytest.fixture
