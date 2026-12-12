@@ -1,6 +1,8 @@
 """BE-15: GLOW clips assigned evenly to staff (glow/assign.py), the staff review queue (glow/staff_api.py), staff access
 to the clips assigned to them, the activate/deactivate command and migration 010."""
+import hashlib
 import json
+import re
 import shutil
 import sqlite3
 import threading
@@ -56,10 +58,11 @@ def add_clip(owner: dict, runs: Path, *, status="finished", ok=True, kind="solo"
         (run_dir / name).write_bytes(content)
     created = START + timedelta(seconds=_count)        # uploaded in this order, each edit finished 1 minute later
     db.connect().execute(
-        "INSERT INTO clips (id, user_id, kind, original_name, run_dir, festival, event_id, context, status, ok,"
-        " created_at, finished_at) VALUES (?, ?, ?, 'clip.mp4', ?, ?, 'beachplease-2026-n4-main', ?, ?, ?, ?, ?)",
+        "INSERT INTO clips (id, user_id, kind, original_name, run_dir, festival, event_id, context, status, ok, events,"
+        " created_at, finished_at) VALUES (?, ?, ?, 'clip.mp4', ?, ?, 'beachplease-2026-n4-main', ?, ?, ?, ?, ?, ?)",
         (clip_id, owner["id"], kind, str(run_dir), festival, json.dumps({**CONTEXT, "festival": festival}), status,
-         int(ok) if status == "finished" else None, auth.iso(created),
+         int(ok) if status == "finished" else None,
+         json.dumps([{"state": "finished", "ok": ok}] if status == "finished" else []), auth.iso(created),
          auth.iso(created + timedelta(minutes=1)) if status == "finished" else None))
     return clip_id
 
@@ -73,6 +76,34 @@ def shares() -> dict:
 
 def assigned_to(clip_id: str) -> str | None:
     return db.connect().execute("SELECT assigned_to FROM clips WHERE id = ?", (clip_id,)).fetchone()["assigned_to"]
+
+
+FILES = {"final.mp4": b"the edit", "poster.jpg": b"\xff\xd8\xff",
+         "glow.json": b'{"lines": ["SYNC: ok"], "seconds": {}}',
+         "sync.json": b'{"status": "ok"}', "sent.json": b'{"peaks": []}', "hook.json": b'{"caption": {"text": "POV"}}',
+         "edit.edl.json": b'{"metrics": {"duration_s": 1.0}}'}
+HANDLE, TIKTOK_NAME, TITLE = "ana.popescu07", "Ana P Official", "drop-ul la Yeat cu gasca mea"
+
+
+def six_urls(clip_id: str) -> list[str]:
+    """Every file, detail and events URL of a clip."""
+    return [f"/api/clips/{clip_id}", f"/api/clips/{clip_id}/download", f"/api/clips/{clip_id}/original",
+            f"/api/clips/{clip_id}/poster.jpg", f"/api/runs/{clip_id}/files/final.mp4", f"/api/runs/{clip_id}/events"]
+
+
+def link_post(clip_id: str, owner: dict, video_id: str, snapshots=()) -> str:
+    """A TikTok post linked to the clip as BE-06 stores it (TikTok's author name, title and @handle included), with
+    these (fetched_at, views, shares, source) stats snapshots."""
+    post_id = f"p_{video_id[-6:]}"
+    db.connect().execute(
+        "INSERT INTO clip_posts (id, clip_id, user_id, platform, url, video_id, author_name, author_url, title,"
+        " checked, linked_at) VALUES (?, ?, ?, 'tiktok', ?, ?, ?, ?, ?, 1, '2026-07-10T02:00:00Z')",
+        (post_id, clip_id, owner["id"], f"https://www.tiktok.com/@{HANDLE}/video/{video_id}", video_id, TIKTOK_NAME,
+         f"https://www.tiktok.com/@{HANDLE}", TITLE))
+    for fetched_at, views, shares, source in snapshots:
+        db.connect().execute("INSERT INTO post_stats (post_id, fetched_at, views, likes, comments, shares, source)"
+                             " VALUES (?, ?, ?, 0, 0, ?, ?)", (post_id, fetched_at, views, shares, source))
+    return post_id
 
 
 # --- the assignment rule -------------------------------------------------------------------------------------------
@@ -89,8 +120,8 @@ def test_30_finished_clips_and_3_staff_give_10_each(setup):
 def test_a_tie_goes_to_whoever_got_a_clip_longest_ago_never_first(setup):
     a, b, c = make_staff(3)
     conn = db.connect()
-    conn.execute("UPDATE users SET last_assigned_at = '2026-07-10T00:00:02.000Z' WHERE id = ?", (a["id"],))
-    conn.execute("UPDATE users SET last_assigned_at = '2026-07-10T00:00:01.000Z' WHERE id = ?", (b["id"],))
+    conn.execute("UPDATE users SET last_assigned_seq = 2 WHERE id = ?", (a["id"],))
+    conn.execute("UPDATE users SET last_assigned_seq = 1 WHERE id = ?", (b["id"],))
     assert assign.assign_finished(add_clip(setup["fan"], setup["runs"])) == c["id"]     # never assigned: first
     conn.execute("UPDATE clips SET review_status = 'approved', reviewed_by = assigned_to")  # all at 0 open again
     assert assign.assign_finished(add_clip(setup["fan"], setup["runs"])) == b["id"]     # then the longest ago
@@ -157,13 +188,16 @@ def test_a_newer_version_without_the_usage_clause_takes_consent_back(setup, tmp_
         terms.clear_cache()
 
 
-def test_a_crew_edit_counts_as_one_clip(setup):
+def test_a_crew_edit_is_one_row_assigned_like_any_clip_and_counts_once(setup):
+    """A crew edit (kind 'crew', BE-13) is one clips row whatever the crew's size: it weighs one open clip. If it ever
+    counted more, b would not get two clips in a row below."""
     a, b = make_staff(2)
     crew = add_clip(setup["fan"], setup["runs"], kind="crew")
     assert assign.assign_finished(crew) == a["id"]
-    assert assign.assign_finished(add_clip(setup["fan"], setup["runs"])) == b["id"]
-    assert shares() == {a["id"]: 1, b["id"]: 1}
-    assert assign.workload()[0]["open"] == 1
+    got = [assign.assign_finished(add_clip(setup["fan"], setup["runs"])) for _ in range(3)]
+    assert got == [b["id"], a["id"], b["id"]]                           # 1-0, then 1-1 (a served longer ago), 2-1
+    assert shares() == {a["id"]: 2, b["id"]: 2}
+    assert [row["open"] for row in assign.workload()] == [2, 2]
 
 
 def test_assigning_again_changes_nothing(setup):
@@ -180,8 +214,8 @@ def test_concurrent_finishes_stay_even(setup, monkeypatch):
     ids = [add_clip(setup["fan"], setup["runs"], status="processing") for _ in range(30)]
     next_staff = assign._next_staff
 
-    def slow_next_staff(conn):
-        found = next_staff(conn)
+    def slow_next_staff(conn, owner_id):
+        found = next_staff(conn, owner_id)
         locked.append(holds_write_lock(conn))
         time.sleep(0.005)
         return found
@@ -357,18 +391,21 @@ def test_a_staff_clip_is_the_clip_summary_with_a_fan_label_and_the_review(client
     sign_in(client, "staff0@beachplease.ro")
     [listed] = client.get("/api/staff/clips").json()["clips"]
     clip = clips.get(clip_id)
+    label = "Fan #" + hashlib.sha256(setup["fan"]["id"].encode()).hexdigest()[:8]    # computed here, independently
     assert listed == {
-        "id": clip_id, "kind": "solo", "original_name": "clip.mp4", "festival": "beachplease",
+        "id": clip_id, "kind": "solo", "festival": "beachplease",             # no original_name: it can name the fan
         "event": CONTEXT["event"], "recorded_at": None, "status": "finished", "ok": True, "error": None,
         "created_at": clip["created_at"], "finished_at": clip["finished_at"], "duration_s": None, "sync": None,
         "caption": None, "poster_url": f"/api/clips/{clip_id}/poster.jpg",
         "before_url": f"/api/clips/{clip_id}/original", "after_url": f"/api/runs/{clip_id}/files/final.mp4",
         "download_url": f"/api/clips/{clip_id}/download",
-        "fan_label": listed["fan_label"], "fan_tiktok": None, "review": None, "posts": []}
-    assert listed["fan_label"].startswith("Fan #") and len(listed["fan_label"]) == 9
-    other = add_clip(setup["fan"], setup["runs"])
-    assign.assign_finished(other)
-    assert client.get("/api/staff/clips").json()["clips"][0]["fan_label"] == listed["fan_label"]  # same fan, same label
+        "fan_label": label, "fan_tiktok": None, "review": None, "posts": []}
+    assert setup["fan"]["id"] not in label and setup["fan"]["id"][2:] not in label
+    other_fan = users.create_user("bogdan@yahoo.com", PASSWORD, terms_version=terms.current().version)
+    for owner in (setup["fan"], other_fan):
+        assign.assign_finished(add_clip(owner, setup["runs"]))
+    labels = [c["fan_label"] for c in client.get("/api/staff/clips").json()["clips"]]
+    assert labels[1:] == [label, label] and labels[0] not in (label,)   # same fan, same label; another fan, another
 
     r = client.patch(f"/api/staff/clips/{clip_id}", json={"review_status": "approved", "note": "  repost la 21:00 "})
     assert r.status_code == 200
@@ -470,18 +507,240 @@ def test_the_workload_shows_everyones_share(client, setup):
         {"user_id": c["id"], "display_name": "Radu", "active": False, "open": 0, "reviewed": 0}]}
 
 
-def test_no_staff_answer_names_the_fan(client, setup):
+def test_staff_see_the_linked_posts_numbers_and_not_who_posted(client, setup, monkeypatch):
+    """StaffClip.posts: the link by video id, the latest snapshot's views and shares, their source. The same on the
+    queue and on the staff member's GET /api/clips/{id}; the owner still gets the whole Post."""
+    monkeypatch.setenv("GLOW_STATS_SIMULATED", "1")
     make_staff(1)
-    clip_id = add_clip(setup["fan"], setup["runs"], files={"final.mp4": b"the edit"})
+    clip_id, second = (add_clip(setup["fan"], setup["runs"], files=FILES) for _ in range(2))
+    assign.assign_finished(clip_id)
+    link_post(clip_id, setup["fan"], "7312345678901234567",
+              [("2026-07-10T03:00:00Z", 100, 2, "simulated"), ("2026-07-10T04:00:00Z", 2500, 40, "simulated")])
+    link_post(second, setup["fan"], "7312345678901234568")              # no snapshot yet
+    sign_in(client, "staff0@beachplease.ro")
+    queue = {c["id"]: c for c in client.get("/api/staff/clips").json()["clips"]}
+    assert queue[clip_id]["posts"] == [{"url": "https://m.tiktok.com/v/7312345678901234567.html",
+                                        "latest": {"views": 2500, "shares": 40}, "source": "simulated"}]
+    assert queue[second]["posts"] == [{"url": "https://m.tiktok.com/v/7312345678901234568.html", "latest": None,
+                                       "source": "simulated"}]          # the provider that will make the first one
+    detail = client.get(f"/api/clips/{clip_id}").json()
+    assert {k: v for k, v in detail.items() if k not in ("lines", "problems", "failed_checks", "seconds")} == \
+        queue[clip_id]
+    sign_in(client, FAN_EMAIL)
+    [post] = client.get(f"/api/clips/{clip_id}").json()["posts"]
+    assert post["author_name"] == TIKTOK_NAME and post["title"] == TITLE and HANDLE in post["url"]
+
+
+def test_no_staff_answer_names_the_fan(client, setup):
+    """Every answer a staff member can reach for a clip assigned to them: the queue (both filters), the review, the
+    workload, the clip's detail, its events, every result file of its run, and the download's headers."""
+    make_staff(1)
+    clip_id = add_clip(setup["fan"], setup["runs"], files=FILES)
+    assign.assign_finished(clip_id)
+    link_post(clip_id, setup["fan"], "7312345678901234567", [("2026-07-10T04:00:00Z", 2500, 40, "simulated")])
+    sign_in(client, "staff0@beachplease.ro")
+    answers = {"queue": client.get("/api/staff/clips").text,
+               "review": client.patch(f"/api/staff/clips/{clip_id}", json={"review_status": "approved"}).text,
+               "queue approved": client.get("/api/staff/clips", params={"status": "approved"}).text,
+               "workload": client.get("/api/staff/workload").text,
+               "detail": client.get(f"/api/clips/{clip_id}").text,
+               "events": client.get(f"/api/runs/{clip_id}/events").text,
+               "download headers": str(dict(client.get(f"/api/clips/{clip_id}/download").headers))}
+    for name in sorted(api.RESULT_FILES - {"final.mp4"}):
+        r = client.get(f"/api/runs/{clip_id}/files/{name}")
+        assert r.status_code == 200, name
+        answers[name] = r.text
+    assert '"posts":[{"url":"https://m.tiktok.com/v/7312345678901234567.html"' in answers["detail"]
+    secrets = (FAN_EMAIL, "ana.popescu", FAN_NAME, setup["fan"]["id"], TIKTOK_NAME, HANDLE, TITLE)
+    for where, text in answers.items():
+        for secret in secrets:
+            assert secret not in text, (where, secret)
+
+
+# --- consent taken back (BE-20: a newer terms version without the usage clause) ------------------------------------
+
+@pytest.fixture
+def clause_versions(setup, tmp_path, monkeypatch):
+    """Terms 2026-12-12 (with the usage clause, accepted by the setup's fan), 2027-01-01 (without it) and 2027-02-01
+    (with it again)."""
+    folder = tmp_path / "terms"
+    folder.mkdir()
+    shutil.copy(terms.TERMS_DIR / "2026-12-12.md", folder)
+    text = (folder / "2026-12-12.md").read_text()
+    (folder / "2027-01-01.md").write_text(text.replace("usage_clause: true", "usage_clause: false"))
+    (folder / "2027-02-01.md").write_text(text)
+    monkeypatch.setattr(terms, "TERMS_DIR", folder)
+    terms.clear_cache()
+    yield folder
+    terms.clear_cache()
+
+
+def test_a_fan_who_takes_consent_back_leaves_every_staff_answer(client, setup, clause_versions):
+    a, b = make_staff(2)
+    hers = [add_clip(setup["fan"], setup["runs"], files=FILES) for _ in range(4)]
+    for clip_id in hers:
+        assign.assign_finished(clip_id)                                 # a, b, a, b
+    reviewed, new = [clip_id for clip_id in hers if assigned_to(clip_id) == a["id"]]
+    assert assign.review(reviewed, a["id"], "approved", None)
+    terms.accept(setup["fan"]["id"], "2027-01-01")                      # she takes the usage clause back
+
+    sign_in(client, "staff0@beachplease.ro")
+    assert client.get("/api/staff/clips").json() == {"clips": [], "next": None, "open_count": 0}
+    assert client.get("/api/staff/clips", params={"status": "approved"}).json()["clips"] == []
+    assert [(row["open"], row["reviewed"]) for row in client.get("/api/staff/workload").json()["staff"]] == \
+        [(0, 0), (0, 0)]
+    for clip_id in (reviewed, new):
+        for url in six_urls(clip_id):
+            assert client.get(url).status_code == 404, url
+        r = client.patch(f"/api/staff/clips/{clip_id}", json={"review_status": "approved"})
+        assert (r.status_code, r.json()["code"]) == (404, "not_found")
+    assert clips.get(new)["review_status"] == "new"                     # never approved
+    assert clips.get(reviewed)["review_status"] == "approved"           # the decision stays recorded
+
+    his = add_clip(users.create_user("bogdan@yahoo.com", PASSWORD, terms_version="2026-12-12"), setup["runs"])
+    assign.assign_finished(his)                                         # the next share-out releases her new clips
+    assert [assigned_to(clip_id) for clip_id in hers] == [a["id"] if clip_id == reviewed else None for clip_id in hers]
+    assert assigned_to(his) is not None
+    assign.activate(a["id"])
+    assert sum(assigned_to(clip_id) is not None for clip_id in hers) == 1   # nor are they shared out again
+
+    sign_in(client, FAN_EMAIL)
+    assert len(client.get("/api/clips").json()["clips"]) == 4           # she still has all of hers
+
+    terms.accept(setup["fan"]["id"], "2027-02-01")                      # the clause again: they come back
+    assign.assign_waiting()
+    assert all(assigned_to(clip_id) for clip_id in hers)
+
+
+def test_the_consent_check_in_sql_agrees_with_terms(setup, clause_versions):
+    text = (clause_versions / "2027-01-01.md").read_text()
+    (clause_versions / "2027-03-01.md").write_text(text)                # without the clause; removed below
+    terms.clear_cache()
+    fans = {name: users.create_user(f"{name}@x.ro", PASSWORD) for name in ("none", "yes", "withdrew", "back", "gone")}
+    for name, versions in (("yes", ["2026-12-12"]), ("withdrew", ["2026-12-12", "2027-01-01"]),
+                           ("back", ["2027-01-01", "2027-02-01"]), ("gone", ["2026-12-12", "2027-03-01"])):
+        for version in versions:
+            terms.accept(fans[name]["id"], version)
+    (clause_versions / "2027-03-01.md").unlink()                        # a version taken back no longer counts
+    terms.clear_cache()
+    expected = {"none": False, "yes": True, "withdrew": False, "back": True, "gone": True}
+    for name, fan in fans.items():
+        in_sql = db.connect().execute(f"SELECT {assign.consent(':user')} AS ok",
+                                      {"user": fan["id"], **assign.consent_params()}).fetchone()["ok"]
+        assert (bool(in_sql), terms.has_usage_clause(fan["id"])) == (expected[name], expected[name]), name
+
+
+# --- staff accounts: their own clips, retry, deactivation, `active`, the command ------------------------------------
+
+def test_a_staff_members_own_clip_never_goes_to_them(setup):
+    a, b = make_staff(2)
+    terms.accept(a["id"], terms.current().version)                      # staff can accept the terms and upload
+    own = add_clip(a, setup["runs"])
+    assert assign.assign_finished(own) == b["id"]
+    assign.deactivate(b["id"])                                          # only a is active: their own clip waits
+    assert assigned_to(own) is None
+    fan_clip = add_clip(setup["fan"], setup["runs"])
+    assert assign.assign_finished(fan_clip) == a["id"]                  # and the share-out goes on past it
+    assert assigned_to(own) is None
+
+
+def test_only_the_owner_can_retry_a_run(client, setup):
+    make_staff(1)
+    clip_id = add_clip(setup["fan"], setup["runs"], files=FILES)
     assign.assign_finished(clip_id)
     sign_in(client, "staff0@beachplease.ro")
-    answers = [client.get("/api/staff/clips").text, client.get("/api/staff/workload").text,
-               client.patch(f"/api/staff/clips/{clip_id}", json={"review_status": "approved"}).text,
-               client.get("/api/staff/clips", params={"status": "approved"}).text,
-               client.get(f"/api/clips/{clip_id}").text]
-    for text in answers:
-        for secret in (FAN_EMAIL, "ana.popescu", FAN_NAME, setup["fan"]["id"]):
-            assert secret not in text
+    assert client.get(f"/api/runs/{clip_id}/events").status_code == 200    # staff may read it
+    r = client.post(f"/api/runs/{clip_id}/retry")
+    assert (r.status_code, r.json()["code"]) == (404, "not_found")
+    sign_in(client, FAN_EMAIL)
+    assert client.post(f"/api/runs/{clip_id}/retry").json()["code"] == "not_failed"
+
+
+def test_after_deactivation_the_released_clips_are_gone_and_the_reviewed_ones_stay(client, setup):
+    a, b = make_staff(2)
+    ids = [add_clip(setup["fan"], setup["runs"], files=FILES) for _ in range(4)]
+    for clip_id in ids:
+        assign.assign_finished(clip_id)
+    reviewed, released = ids[0], ids[2]                                 # a's two clips
+    assert assign.review(reviewed, a["id"], "approved", None)
+    assign.deactivate(a["id"])
+    assert (assigned_to(reviewed), assigned_to(released)) == (a["id"], b["id"])
+    sign_in(client, "staff0@beachplease.ro")
+    for url in six_urls(released):
+        assert client.get(url).status_code == 404, url
+    assert client.patch(f"/api/staff/clips/{released}", json={"review_status": "approved"}).status_code == 404
+    for url in six_urls(reviewed):
+        assert client.get(url).status_code == 200, url
+    assert client.patch(f"/api/staff/clips/{reviewed}", json={"review_status": "rejected"}).status_code == 200
+    body = client.get("/api/staff/clips").json()
+    assert ([c["id"] for c in body["clips"]], body["open_count"]) == ([reviewed], 0)
+
+
+def test_a_staff_user_says_whether_they_are_active_a_fan_has_no_such_field(client, setup):
+    [a] = make_staff(1)
+    r = client.post("/api/auth/login", json={"email": "staff0@beachplease.ro", "password": PASSWORD})
+    assert r.json()["user"]["active"] is True
+    assign.deactivate(a["id"])
+    assert client.get("/api/me").json()["user"]["active"] is False
+    sign_in(client, FAN_EMAIL)
+    assert "active" not in client.get("/api/me").json()["user"]
+
+
+def test_adding_a_staff_account_shares_out_the_waiting_clips_and_list_shows_active(setup, capsys):
+    waiting = [add_clip(setup["fan"], setup["runs"]) for _ in range(2)]
+    for clip_id in waiting:
+        assert assign.assign_finished(clip_id) is None                  # nobody to give them to
+    users.main(["add-staff", "--email", "nou@beachplease.ro", "--name", "Nou", "--random-password"])
+    member = users.find_user("nou@beachplease.ro")
+    assert f"clips assigned: {member['id']} +2; 0 waiting" in capsys.readouterr().out
+    assert [assigned_to(clip_id) for clip_id in waiting] == [member["id"]] * 2
+    users.main(["deactivate", "--email", "nou@beachplease.ro"])
+    capsys.readouterr()
+    users.main(["list"])
+    out = capsys.readouterr().out
+    assert re.search(rf"{member['id']}\s+staff\s+no\s", out) and re.search(rf"{setup['fan']['id']}\s+fan\s+-\s", out)
+
+
+def test_an_error_in_the_share_out_leaves_the_run_finished_and_names_the_clip(setup, monkeypatch, caplog):
+    [a] = make_staff(1)
+    clip_id = add_clip(setup["fan"], setup["runs"], status="queued")
+    monkeypatch.setattr(orchestrator, "run", fake_orchestrator())
+    monkeypatch.setattr(api, "write_poster", lambda run_dir, upload: None)
+    next_staff = assign._next_staff
+
+    def locked(conn, owner_id):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(assign, "_next_staff", locked)
+    api.process(clip_id)                                                # does not raise
+    assert (clips.get(clip_id)["status"], assigned_to(clip_id)) == ("finished", None)
+    assert f"clip {clip_id} finished but is not assigned yet" in caplog.text and "database is locked" in caplog.text
+    assert not db.connect().in_transaction
+    monkeypatch.setattr(assign, "_next_staff", next_staff)
+    assert assign.assign_waiting() == ([(clip_id, a["id"])], 0)          # the next share-out takes it
+
+
+def test_an_error_in_the_startup_share_out_does_not_stop_glow(setup, monkeypatch, caplog):
+    def locked():
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(assign, "assign_waiting", locked)
+    with TestClient(app) as browser:
+        assert browser.get("/api/festivals").status_code == 200
+    assert "startup: the waiting clips are not assigned yet" in caplog.text
+
+
+def test_ties_inside_one_share_out_follow_who_was_served_longest_ago(setup):
+    """6 clips shared out at once (same millisecond): a was served last, b before, c never. The sequence keeps the
+    rule's order, C B A C B A, where times alone would give C B A A B C."""
+    a, b, c = make_staff(3)
+    db.connect().execute("UPDATE users SET last_assigned_seq = 2 WHERE id = ?", (a["id"],))
+    db.connect().execute("UPDATE users SET last_assigned_seq = 1 WHERE id = ?", (b["id"],))
+    for _ in range(6):
+        add_clip(setup["fan"], setup["runs"])
+    made, waiting = assign.assign_waiting()
+    names = {a["id"]: "A", b["id"]: "B", c["id"]: "C"}
+    assert "".join(names[to] for _, to in made) == "CBACBA" and waiting == 0
 
 
 # --- the end of a run, startup, and the migration ------------------------------------------------------------------
@@ -511,7 +770,7 @@ def test_startup_assigns_the_clips_missed_by_a_crash(setup):
 def test_the_migration_applies_on_an_empty_database(db):
     columns = {table: {row["name"]: row for row in db.execute(f"SELECT * FROM pragma_table_info('{table}')")}
                for table in ("users", "clips")}
-    assert {"active", "last_assigned_at"} <= columns["users"].keys()
+    assert {"active", "last_assigned_at", "last_assigned_seq"} <= columns["users"].keys()
     assert {"assigned_to", "assigned_at", "review_status", "review_note", "reviewed_by", "reviewed_at"} <= \
         columns["clips"].keys()
     assert columns["clips"]["review_status"]["dflt_value"] == "'new'"
