@@ -60,6 +60,7 @@ def main() -> None:
         "_note": SIMULATED,
         "event": "Beach, Please! 2026 (test mini-event)",
         "festival": "Beach, Please!",          # facts HOOK may put in a caption
+        "festival_id": "beachplease",          # glow/festivals.py: which festival, and so which logo POW shows
         "place": "Costinești",
         "master_timeline": "seconds from the start of the official recording (the stage feed); every source is placed on it",
         "sets": [{

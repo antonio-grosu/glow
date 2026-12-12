@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from datetime import datetime, timezone
 from functools import cache
 from pathlib import Path
 
@@ -45,6 +46,29 @@ def probe(path: str) -> dict:
         res["audio"] = {"sample_rate": int(audio["sample_rate"]), "channels": int(audio["channels"]),
                         "duration": float(audio.get("duration", res["duration"]))}
     return res
+
+
+def creation_time(path: str | Path) -> datetime | None:
+    """When the file says it was recorded: the container's `creation_time` tag (UTC unless it carries an offset), or
+    None when it has none or ffprobe cannot read it. Only this tag is read: location tags are never looked at."""
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format_tags=creation_time", "-of", "json",
+                          str(path)], capture_output=True, text=True)
+    if out.returncode != 0:
+        return None
+    text = json.loads(out.stdout).get("format", {}).get("tags", {}).get("creation_time")
+    try:
+        t = datetime.fromisoformat(text)
+    except (TypeError, ValueError):
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def write_frame(video: Path, t: float, out: Path, width: int) -> None:
+    """Save the frame at `t` seconds as a JPEG `width` pixels wide (the height keeps the picture's shape)."""
+    run(["ffmpeg", "-y", "-v", "error", "-ss", f"{t:.3f}", "-i", str(video), "-frames:v", "1",
+         "-vf", f"scale={width}:-2", "-q:v", "3", str(out)])
+    if not out.exists():
+        raise FFmpegError(f"{video.name} has no frame at {t:.3f} s")
 
 
 def with_constant_frame_rate(path: Path, out_dir: Path) -> Path:
@@ -116,3 +140,18 @@ def show_path(path: str | Path) -> str:
 def command_hint(cmd: str) -> str:
     """How to type a command: with the docker prefix when we are running inside the container."""
     return f"docker compose run --rm glow {cmd}" if Path("/.dockerenv").exists() else cmd
+
+
+def audio_delay(path: str | Path) -> float:
+    """How long after the start of the file its sound starts (s, >= 0; often a few ms in camera files). ffmpeg -ss X
+    reads from time X of the file, but from 0 it starts at the first audio sample: that decode is this much early.
+    Not cached: a reference replaced at the same path must be read again."""
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=start_time:stream=codec_type,start_time",
+                          "-of", "json", str(path)], capture_output=True, text=True)
+    if out.returncode != 0:
+        raise FFmpegError(f"ffprobe cannot read {path}: {out.stderr.strip()}")
+    info = json.loads(out.stdout)
+    audio = next((s for s in info["streams"] if s["codec_type"] == "audio"), {})
+    starts = [d.get("start_time") for d in (audio, info.get("format", {}))]
+    a, f = (float(x) if x not in (None, "N/A") else 0.0 for x in starts)
+    return max(0.0, a - f)
