@@ -435,7 +435,7 @@ def run(clip_path: str | Path, sync: dict | None = None, sent: dict | None = Non
     if sync.get("status") == "ok":
         ref = ROOT / sync["reference"]
         off = sync["ref_offset_s"]               # clip t=0 inside the reference: reference time - off = clip time
-        music = {**music_map(ref, off, off + duration, offset_s=-off), "heard_from": sync["reference"]}
+        music = {**music_map(ref, off, off + duration, offset_s=-off, cached=True), "heard_from": sync["reference"]}
     else:
         music = {**music_map(clip, 0.0, duration, with_drops=False), "heard_from": show_path(clip) + " (SYNC not ok)"}
     t1 = time.perf_counter()

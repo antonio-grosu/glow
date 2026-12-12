@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from glow import edl as E
+from glow import refcache
 from glow.agents import hook as HOOK
 from glow.agents import pow as POW
 from glow.agents import sent as SENT
@@ -27,7 +28,8 @@ def run(fan_clip: str | Path, run_dir: str | Path | None = None, render: bool = 
     report: one line per agent, the EDL problems (if any), the checks, the timings.
 
     on_step gets {"step", "state": "started"} before each step and {"step", "state": "done", "line"} after it, so
-    the web app can show every agent's progress live."""
+    the web app can show every agent's progress live. report["cache"] says what came from the reference cache:
+    {hits (from earlier clips), misses (computed now), reused, seconds_saved, by_kind} (glow/refcache.counting)."""
     from glow.render import render as render_edl
     from glow.verify import verify
 
@@ -52,10 +54,11 @@ def run(fan_clip: str | Path, run_dir: str | Path | None = None, render: bool = 
         return out
 
     clip = step("constant_fps", lambda: with_constant_frame_rate(clip, run_dir / "constant_fps"))
-    sync = step("sync", lambda: SYNC.run(clip, run_dir=run_dir), SYNC.summary)
-    sent = step("sent", lambda: SENT.run(clip, sync=sync, run_dir=run_dir), SENT.summary)
-    pow_ = step("pow", lambda: POW.run(clip, sync=sync, sent=sent, run_dir=run_dir), POW.summary)
-    hook = step("hook", lambda: HOOK.run(clip, sync=sync, sent=sent, pow_res=pow_, run_dir=run_dir), HOOK.summary)
+    with refcache.counting() as report["cache"]:
+        sync = step("sync", lambda: SYNC.run(clip, run_dir=run_dir), SYNC.summary)
+        sent = step("sent", lambda: SENT.run(clip, sync=sync, run_dir=run_dir), SENT.summary)
+        pow_ = step("pow", lambda: POW.run(clip, sync=sync, sent=sent, run_dir=run_dir), POW.summary)
+        hook = step("hook", lambda: HOOK.run(clip, sync=sync, sent=sent, pow_res=pow_, run_dir=run_dir), HOOK.summary)
 
     edl = hook["_edl"]
     edl_path = run_dir / "edit.edl.json"
