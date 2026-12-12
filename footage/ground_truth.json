@@ -255,5 +255,72 @@
         "snr_db": 21.8
       }
     }
+  },
+  "music": {
+    "bpm": 150,
+    "first_beat_s": 0.0,
+    "drops_s": [
+      10.0,
+      20.4
+    ],
+    "_note": "master timeline: a beat every 60/bpm s from first_beat_s (web/tools/footage/audio.py)"
+  },
+  "look": {
+    "_note": "blocked: clip-time intervals where something is in front of the lens (the generator's); blocked_visible: the part where it hides at least about a quarter of the picture (by eye); shake: the generator's handheld amount (1 = a normal phone, 0.03 = a tripod)",
+    "fan_01": {
+      "blocked": [
+        [
+          14.2,
+          15.1
+        ]
+      ],
+      "blocked_visible": [
+        [
+          14.4,
+          14.933
+        ]
+      ],
+      "shake": 1.0
+    },
+    "fan_02": {
+      "blocked": [],
+      "blocked_visible": [],
+      "shake": 0.8
+    },
+    "fan_03": {
+      "blocked": [],
+      "blocked_visible": [],
+      "shake": 0.7
+    },
+    "fan_04": {
+      "blocked": [],
+      "blocked_visible": [],
+      "shake": 0.6
+    },
+    "fan_05": {
+      "blocked": [],
+      "blocked_visible": [],
+      "shake": 0.9
+    },
+    "fan_06": {
+      "blocked": [],
+      "blocked_visible": [],
+      "shake": 1.1
+    },
+    "stage_cam": {
+      "blocked": [],
+      "blocked_visible": [],
+      "shake": 0.03
+    },
+    "drone": {
+      "blocked": [],
+      "blocked_visible": [],
+      "shake": 0.02
+    },
+    "behind": {
+      "blocked": [],
+      "blocked_visible": [],
+      "shake": 0.03
+    }
   }
 }

@@ -39,6 +39,7 @@
       "name": "stage_cam",
       "file": "footage/official/stage_cam.mp4",
       "kind": "official",
+      "role": "close",
       "master_offset_s": 0.0,
       "width": 1280,
       "height": 720
@@ -47,6 +48,7 @@
       "name": "drone",
       "file": "footage/official/drone.mp4",
       "kind": "official",
+      "role": "wide",
       "master_offset_s": 0.0,
       "width": 1280,
       "height": 720
@@ -55,6 +57,7 @@
       "name": "behind",
       "file": "footage/official/behind.mp4",
       "kind": "official",
+      "role": "crowd",
       "master_offset_s": 0.0,
       "width": 1280,
       "height": 720

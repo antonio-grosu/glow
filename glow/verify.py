@@ -23,22 +23,21 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
-from scipy.ndimage import binary_dilation, uniform_filter
+from scipy.ndimage import binary_dilation, maximum_filter1d, uniform_filter
 from scipy.signal import correlate
 
 from glow import edl as E
 from glow import fonts
 from glow.media import decode_audio, decode_frames, pick_frames, probe, run, show_path
 from glow.overlays import logo_png, text_png
-from glow.render import AUDIO_SR, _fit, near_factor
+from glow.render import AUDIO_SR, LIMIT_DB, _fit, near_factor, sound_runs
 
 TW, TH = 180, 320            # size at which frames are compared (small enough to ignore grain and codec noise)
 SEARCH = 5                   # source frames searched on each side of the expected one
 MIN_SSIM = 0.85
 TIE = 0.002                  # SSIM difference treated as a tie (static shots)
 MAX_AUDIO_LAG_MS = 1.0
-GAIN_TOLERANCE_DB = 2.0     # the limiter pulls the loudest moments down a little: a scream lifted +4 dB at a drop
-                            # comes out ~1.5 dB lower as a whole (measured); the lift itself is checked by 'near gains'
+GAIN_TOLERANCE_DB = 1.0     # level of a segment vs what the EDL asks, read where the limiter is idle (_quiet_level)
 LOUDNESS_TOLERANCE = 1.0
 NEAR_TOLERANCE_DB = 1.0
 NEAR_MEASURABLE = 0.1        # the near sound must be at least -20 dB vs the rest of the segment to measure its gain
@@ -78,6 +77,32 @@ def _loudness(path: Path) -> tuple[float, float]:
     i = float(re.search(r"I:\s+(-?[\d.]+) LUFS", summary).group(1))
     tp = float(re.search(r"Peak:\s+(-?[\d.]+|-inf) dBFS", summary).group(1))
     return i, tp
+
+
+def _quiet_level(seg: np.ndarray, expected: np.ndarray, ceiling_db: float):
+    """Level (dB) of the rendered sound vs what the EDL asks, read only where the limiter cannot have acted: where the
+    rendered sound itself stays 2 dB under the limiter's ceiling for 60 ms on each side (its attack and release; a
+    limited sound sits at the ceiling). Decided on the output, so a wrong gain in the EDL cannot hide a segment.
+    Returns (level, seconds read) or None if less than 50 ms qualifies."""
+    reach = int(0.06 * AUDIO_SR)
+    idle = (maximum_filter1d(np.abs(seg), size=2 * reach + 1) < 10 ** ((ceiling_db - 2.0) / 20)) & \
+        (maximum_filter1d(np.abs(expected), size=2 * reach + 1) > 1e-3)                     # not silence either
+    if idle.sum() < 0.05 * AUDIO_SR:
+        return None
+    level = 20 * np.log10((np.sqrt(np.mean(seg[idle] ** 2)) + 1e-12) / (np.sqrt(np.mean(expected[idle] ** 2)) + 1e-12))
+    return float(level), float(idle.sum() / AUDIO_SR)
+
+
+def _limiter_ceiling(video: Path) -> float:
+    """The limiter ceiling the renderer used for this clip (it can lower it to keep AAC from clipping): read from
+    render.json next to the clip if it is this clip's report, else the usual ceiling."""
+    try:
+        report = json.loads((video.parent / "render.json").read_text())
+        if Path(report["out"]).name == video.name:
+            return float(report["loudness"]["limit_db"])
+    except (OSError, KeyError, ValueError, TypeError):
+        pass
+    return LIMIT_DB
 
 
 def _contact_sheet(edl: E.EDL, out_frames_rgb: list[tuple[str, Image.Image]], path: Path) -> None:
@@ -175,7 +200,7 @@ def verify(data: dict | E.EDL, video: str | Path, root: Path = E.ROOT) -> dict:
         if near is not None:
             near = np.pad(near, (0, max(0, len(fan) - len(near))))[: len(fan)]
         guard, search = int(0.05 * AUDIO_SR), int(0.2 * AUDIO_SR)
-        near_rows = []
+        near_rows, pairs = [], []
         for i, s in enumerate(edl.segments):
             o0 = starts[i] * AUDIO_SR // fps + guard
             o1 = (starts[i] + frames[i]) * AUDIO_SR // fps - guard
@@ -193,6 +218,7 @@ def verify(data: dict | E.EDL, video: str | Path, root: Path = E.ROOT) -> dict:
             level = 20 * np.log10((np.sqrt(np.mean(seg ** 2)) + 1e-9) / (np.sqrt(np.mean(matched ** 2)) + 1e-9))
             audio_rows.append({"segment": i + 1, "lag_ms": round(lag / AUDIO_SR * 1000, 3), "level_db": round(float(level), 2),
                                "gain_db": s.audio.gain_db})
+            pairs.append((seg, matched))
             if near is not None:
                 # least squares: out = alpha * (fan - near) + beta * near  ->  near gain actually applied = beta / alpha
                 nr = near[f0 + lag:f0 + lag + len(seg)]
@@ -205,27 +231,46 @@ def verify(data: dict | E.EDL, video: str | Path, root: Path = E.ROOT) -> dict:
         checks.append(_check("sound in place", audio_rows and max(lags) <= MAX_AUDIO_LAG_MS,
                              f"{len(audio_rows)} segments, largest offset {max(lags) if lags else '?'} ms (max {MAX_AUDIO_LAG_MS} ms), "
                              f"incl. {sum(edl.sources[s.source].kind == 'official' for s in edl.segments)} segments where the picture is an official camera"))
-        # level per segment relative to the median: must follow the EDL gains (limiter may shave a little off peaks)
-        rel = [r["level_db"] - r["gain_db"] for r in audio_rows]
-        med = float(np.median(rel)) if rel else 0.0
-        off = [round(x - med, 2) for x in rel]
-        checks.append(_check("segment gains", rel and max(abs(x) for x in off) <= GAIN_TOLERANCE_DB,
-                             f"level minus EDL gain is within {max(abs(x) for x in off) if off else '?'} dB across segments (max {GAIN_TOLERANCE_DB} dB)"))
+        # level per segment: must follow the EDL gains. Only the limiter may change levels on top of them, and only
+        # where the sound is loud, so the level is read where it cannot have acted (see _quiet_level). The master gain
+        # (the same for the whole clip) is the median over segments.
+        ceiling = _limiter_ceiling(video)
+        quiet = [_quiet_level(seg, m, ceiling) for seg, m in pairs]
+        got = [q[0] - r["gain_db"] for r, q in zip(audio_rows, quiet, strict=True) if q]
+        master = float(np.median(got)) if got else 0.0
+        measured = []
+        for r, q in zip(audio_rows, quiet if audio_rows else [], strict=True):
+            r["quiet_s"] = round(q[1], 2) if q else 0.0
+            r["level_vs_plan_db"] = round(q[0] - r["gain_db"] - master, 2) if q else None
+            if q:
+                measured.append(r)
+        bad = [r for r in measured if abs(r["level_vs_plan_db"]) > GAIN_TOLERANCE_DB]
+        worst = max(measured, key=lambda r: abs(r["level_vs_plan_db"])) if measured else None
+        checks.append(_check("segment gains", bool(measured) and not bad,
+                             f"{len(measured) - len(bad)}/{len(measured)} measurable segments at the level the EDL asks "
+                             f"(+-{GAIN_TOLERANCE_DB} dB, read where the limiter is idle; {len(audio_rows) - len(measured)} too loud "
+                             f"throughout to read); largest difference {worst['level_vs_plan_db'] if worst else '?'} dB"))
         if near is not None:
             errs = [abs(r["measured_db"] - r["near_gain_db"]) for r in near_rows]
             checks.append(_check("near gains", near_rows and max(errs) <= NEAR_TOLERANCE_DB,
                                  f"sound near the phone raised/lowered as planned in {sum(e <= NEAR_TOLERANCE_DB for e in errs)}/{len(near_rows)} "
                                  f"measurable segments (largest error {max(errs) if errs else '?':.2f} dB, max {NEAR_TOLERANCE_DB} dB)"))
-        # clicks: the biggest sample jump at a cut must not exceed what the music itself does nearby
+        # clicks: where the sound jumps to another moment, the biggest sample jump at the cut must not exceed what the
+        # music itself does nearby. Where the sound runs on across a cut it is one piece of the recording (the
+        # renderer takes it in one go), so the only thing to check there is that it is in place (above).
+        jumps = [r["segments"][0][0] for r in sound_runs(edl)][1:]
         diff = np.abs(np.diff(song))
         worst_click = 0.0
-        for st in starts[1:]:
-            b = st * AUDIO_SR // fps
+        for i in jumps:
+            b = starts[i] * AUDIO_SR // fps
             near = diff[max(0, b - 48):b + 48]
             around = np.concatenate([diff[max(0, b - 9600):max(0, b - 480)], diff[b + 480:b + 9600]])
             if len(near) and len(around):
                 worst_click = max(worst_click, float(near.max() / (around.max() + 1e-9)))
-        checks.append(_check("no clicks at cuts", worst_click <= 1.0, f"largest jump at a cut is {worst_click:.2f}x the largest jump in the music around it"))
+        runs_on = len(edl.segments) - 1 - len(jumps)
+        checks.append(_check("no clicks at cuts", worst_click <= 1.0,
+                             f"largest jump at the {len(jumps)} cut(s) where the sound jumps in time is {worst_click:.2f}x the "
+                             f"largest jump in the music around it; at {runs_on} cut(s) the sound runs on in one piece"))
         i_lufs, tp = _loudness(video)
         checks.append(_check("loudness", abs(i_lufs - edl.audio.loudness_lufs) <= LOUDNESS_TOLERANCE,
                              f"{i_lufs} LUFS (target {edl.audio.loudness_lufs} +-{LOUDNESS_TOLERANCE})"))

@@ -9,10 +9,10 @@ GLOW turns a fan's shaky concert video from Beach, Please! / NIBIRU into a clip 
 keeping the fan's real emotion. A chain of small "agents" does it:
 
 ```
-fan clip ──> SYNC ──> SENT ──> (POW, HOOK: next) ──> EDL ──> renderer ──> final clip ──> verify
-             where in   where the                  the edit as   ffmpeg              frame-by-frame and
-             the concert fan feels                 JSON                             sample-by-sample checks
-             it was     something
+fan clip ──> SYNC ──> SENT ──> POW ──> EDL ──> renderer ──> final clip ──> verify      (HOOK: next)
+             where in   where the  what is   the edit   ffmpeg              frame-by-frame and
+             the concert fan feels seen,     as JSON                        sample-by-sample checks
+             it was     something  cut on the beat
 ```
 
 Then read in [CLAUDE.md](../CLAUDE.md):
@@ -30,19 +30,21 @@ main                          the empty repo skeleton (GitHub's main does not ev
  └─ design/ae-universe-studio PR #1  the web app UI (React + Three.js, in web/)
      └─ backend/edl-render    PR #2  Docker, EDL format + validator, renderer, checker   (backend step 1)
          └─ backend/sync      PR #3  SYNC: where a clip sits in the concert                (backend step 2)
-             └─ backend/sent  PR #4  SENT: the fan's emotion + mix plan                   (backend step 3)  <- newest
+             └─ backend/sent  PR #4  SENT: the fan's emotion + mix plan                   (backend step 3)
+                 └─ backend/pow PR #5  POW + the first automatic edit (python -m glow.run) (backend step 4)  <- newest
 ```
 
-**Always start from the newest branch** (today `backend/sent`) and open your PR **against that branch**, not
-against `main`, so your PR shows only your changes:
+**Always start from the newest branch** (today `backend/pow`) and open your PR **against that branch**, not
+against `main`, so your PR shows only your changes. (Exception: the YAMNet work in SENT starts from `backend/sent`, as
+[sent-yamnet.md](sent-yamnet.md) says; it does not need POW.)
 
 ```bash
 git clone https://github.com/antonio-grosu/glow.git && cd glow # first time only (the repo is private: ask to be added)
 git fetch origin
-git checkout -b backend/<your-topic> origin/backend/sent
+git checkout -b backend/<your-topic> origin/backend/pow
 # ... work, commit ...
 git push -u origin backend/<your-topic>
-gh pr create --base backend/sent      # or on github.com: "base: backend/sent"
+gh pr create --base backend/pow       # or on github.com: "base: backend/pow"
 ```
 
 The PRs are merged in order (#1, then #2, ...). After a merge, GitHub moves the next PR's base to `main`; if it
@@ -92,8 +94,8 @@ agents never read it) are already in git.
 ## 5. Run the tests
 
 ```bash
-docker compose run --rm glow pytest            # ~95 tests, about 4 minutes
-docker compose run --rm glow pytest -m slow    # SYNC on a 1-hour reference, about 1 minute
+docker compose run --rm glow pytest            # ~160 tests, about 4 minutes
+docker compose run --rm glow pytest -m slow    # SYNC on a 1-hour reference, every phone end to end, a 2-minute clip (~2.5 min)
 ```
 
 Everything must pass before you open a PR. Tests that need the footage are **skipped**, not failed, when it is missing.
@@ -108,17 +110,22 @@ The reason is printed at the end, so read the summary line.
 | `glow/verify.py` | Checks a rendered clip against its sources: every sampled frame is the exact source frame, the sound is within 1 ms, plus gains, clicks, loudness and clipping. `python -m glow.verify <edl.json> <final.mp4>` |
 | `glow/agents/sync.py` | SYNC: finds where a fan clip sits in the concert from its sound (rhythm fingerprint + GCC-PHAT). `python -m glow.agents.sync <clip>` |
 | `glow/agents/sent.py` | SENT: removes the concert to get the sound near the phone (`near.wav`), measures it every 0.5 s, classifies screams / singing / talking / cheering, ranks peaks, plans the mix. `python -m glow.agents.sent <clip>`, `--eval` |
+| `glow/agents/pow.py` | POW: picks the part of the clip worth posting (from beat to beat) and what is seen at every moment: the fan's view, the stage cam over a blocked view, the drone / crowd cam at a drop, slow motion on the scream. Writes the EDL. `python -m glow.agents.pow <clip>` |
+| `glow/music.py`, `glow/look.py` | POW's two measurements: beats + drops heard in the concert's sound (`python -m glow.music <file>`); is the fan's picture usable, frame by frame: shake, blocked, dark (`python -m glow.look <clip>`) |
+| `glow/orchestrator.py`, `glow/run.py` | GLOW: runs SYNC → SENT → POW, validates, renders and checks. `python -m glow.run <clip>` |
 | `glow/overlays.py`, `fonts.py`, `media.py`, `doctor.py`, `api.py` | Captions and logo, fonts, ffmpeg helpers, the environment check, the (still tiny) web API |
 | `scripts/` | One-off tools: the test footage, SENT's ground truth, the end-to-end demos (`sync_demo_edl.py`, `sent_demo_edl.py`) |
-| `tests/` | pytest. `sync_cases.py` builds the hard cases (noise, cheap phone, 1-hour reference, ...) |
+| `tests/` | pytest. `sync_cases.py` and `look_cases.py` build the hard cases (noise, cheap phone, 1-hour reference; a dark, blocked, violently shaken or flashing picture) |
 | `web/` | The web app UI ([web/README.md](../web/README.md)); separate from the backend for now |
 
 Every agent writes its result to `runs/<id>/` (JSON + a debug plot). `runs/` is not in git. To see the whole chain
 working at once:
 
 ```bash
-docker compose run --rm glow python scripts/sent_demo_edl.py      # SYNC -> SENT -> EDL -> render -> verify
+docker compose run --rm glow python -m glow.run footage/fans/fan_01.mp4      # SYNC -> SENT -> POW -> EDL -> render -> verify
 ```
+
+Open `runs/<folder it printed>/pow.png` to see why POW cut where it did, and watch `final.mp4`.
 
 ## 7. Rules of the repo
 
