@@ -6,6 +6,9 @@ import { analyserFor, levels } from '../../shared/audio';
 import { count, fmtT, fmtViews } from '../../shared/format';
 import { go } from '../../shared/router';
 import { PostLink } from './PostLink';
+import { PostStats } from './PostStats';
+import { sourceLabel, type Snapshot } from '../../shared/stats';
+import type { Post } from '../../shared/posts';
 
 const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
 
@@ -14,6 +17,8 @@ export function Result({ clipId, beforeSrc, afterSrc, downloadSrc, postClipId, r
   const uni = useUniverse();
   const a = useRef<HTMLVideoElement>(null); const b = useRef<HTMLVideoElement>(null);
   const [sound, setSound] = useState<'after' | 'before'>('after');
+  const [post, setPost] = useState<Post | null>(null);
+  const [latest, setLatest] = useState<Snapshot | null>(null);
   const clip = CLIPS.find((c) => c.id === clipId);
   const views = clip?.views ?? 31200; const raw = isChoir ? 24600 : clip?.rawViewsEstimate ?? 9800;
   useEffect(() => {
@@ -55,8 +60,10 @@ export function Result({ clipId, beforeSrc, afterSrc, downloadSrc, postClipId, r
             <div className="hi"><span style={{ height: '100%' }} /><b>{fmtViews(views)}</b><small>{isChoir ? 'CHOIR' : 'cu GLOW'}</small></div>
           </div>
           <p>{isChoir ? 'Pentru contul festivalului și al artistului: același refren din 214 unghiuri.' : `Brut: cam ${fmtViews(raw)}. Cu hook pe țipăt și tăieturi pe beat: ${(views / raw).toFixed(1).replace('.', ',')}× mai mult.`}</p>
+          {post && latest && <p className="echo-real">Postarea ta: <b>{fmtViews(latest.views)}</b> vizualizări <em>{sourceLabel(latest.source)}</em></p>}
         </Hud>
-        {postClipId && <PostLink clipId={postClipId} />}
+        {postClipId && <PostLink clipId={postClipId} onPost={setPost} />}
+        {postClipId && post && <PostStats key={post.id} clipId={postClipId} post={post} onLatest={setLatest} />}
         <div className="trio">
           <button className="btn-o" onClick={restart}>↻ Din nou</button>
           {downloadSrc ? <a className="btn-o" href={downloadSrc} download>Salvează</a> : <button className="btn-o">Salvează</button>}

@@ -8,8 +8,10 @@ type Linked = { kind: 'loading' } | { kind: 'error'; message: string } | { kind:
 type Sending = { kind: 'idle' } | { kind: 'sending' } | { kind: 'failed'; message: string; retry: boolean };
 
 /** "Ai postat clipul?": the fan pastes the link of the TikTok post they made themselves. GLOW never posts (Q6). */
-export function PostLink({ clipId }: { clipId: string }) {
+export function PostLink({ clipId, onPost }: { clipId: string; onPost: (post: Post | null) => void }) {
   const [linked, setLinked] = useState<Linked>({ kind: 'loading' });
+  const post = linked.kind === 'ready' ? linked.post : null;
+  useEffect(() => { onPost(post); }, [post, onPost]);
   useEffect(() => {
     let active = true;
     fetchClip(clipId).then(

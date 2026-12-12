@@ -7,6 +7,7 @@ import { go } from '../../shared/router';
 import { useStore } from '../../shared/store';
 import { isBackendReady } from '../../shared/backend';
 import { errorCopy } from '../../shared/errors';
+import { fetchMyTotals, type MyTotals } from '../../shared/stats';
 import {
   appendPage, BADGE, badgeOf, canRetry, fetchClip, fetchClips, isWorking, POLL_MS, retryClip, titleOf, whenOf, whereOf, whyFailed, withUpdates,
   type ClipBadge, type ClipSummary,
@@ -98,7 +99,7 @@ function ClipList({ clips, hasMore, more, stale, onMore, onQueued }: { clips: Cl
   const [filter, setFilter] = useState<BadgeFilter>('all');
   return (
     <>
-      <SimulatedKpis />
+      <MyKpis />
       <div className="filters">
         {BADGE_FILTERS.map(([k, l]) => (
           <button key={k} className={filter === k ? 'on' : ''} aria-pressed={filter === k} onClick={() => setFilter(k)}>{l}<i>{clips.filter((clip) => inBadge(clip, k)).length}</i></button>
@@ -175,15 +176,43 @@ function ClipCard({ clip, i, onQueued }: { clip: ClipSummary; i: number; onQueue
   );
 }
 
-/** The totals stay placeholder numbers, labelled "simulat", until the post stats exist (FE-05). */
+/** The placeholder clips' totals, labelled "simulat". Completion is never shown (Q7). */
 function SimulatedKpis() {
   const views = CLIPS.filter((c) => c.status === 'posted').reduce((s, c) => s + (c.views ?? 0), 0);
   return (
     <div className="kpis">
       <div><b>{fmtViews(views)}</b><span>vizualizări <em>simulat</em></span></div>
-      <div><b>71%</b><span>văzute complet <em>simulat</em></span></div>
       <div><b>1</b><span>clip în CHOIR</span></div>
     </div>
+  );
+}
+
+type Totals = { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; totals: MyTotals };
+
+/** The fan's totals from the linked posts (US-05 AC6), labelled "simulat" when any number is simulated. */
+function MyKpis() {
+  const [load, setLoad] = useState<Totals>({ kind: 'loading' });
+  useEffect(() => {
+    let active = true;
+    fetchMyTotals().then(
+      (totals) => { if (active) setLoad({ kind: 'ready', totals }); },
+      (error: unknown) => { if (active) setLoad({ kind: 'error', message: errorCopy(error) }); },
+    );
+    return () => { active = false; };
+  }, []);
+  const totals = load.kind === 'ready' ? load.totals : null;
+  const shown = (n: number | undefined) => (n === undefined ? '…' : fmtViews(n));
+  const simulated = totals?.simulated && <em>simulat</em>;
+  return (
+    <>
+      <div className="kpis">
+        <div><b>{shown(totals?.views)}</b><span>vizualizări {simulated}</span></div>
+        <div><b>{shown(totals?.shares)}</b><span>distribuiri {simulated}</span></div>
+        <div><b>{shown(totals?.posts)}</b><span>{totals?.posts === 1 ? 'clip postat' : 'clipuri postate'}</span></div>
+      </div>
+      {totals?.posts === 0 && <p className="clips-note">Leagă un TikTok ca să vezi statistici.</p>}
+      {load.kind === 'error' && <p className="clips-note" role="alert">Totalurile nu s-au încărcat. {load.message}</p>}
+    </>
   );
 }
 
