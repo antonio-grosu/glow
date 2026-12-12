@@ -38,6 +38,15 @@ def _find_clip(clip_id: str, user: dict) -> dict:
     return clip
 
 
+def _summary_for(clip: dict, user: dict) -> dict:
+    """The owner's ClipSummary; for the staff member the clip is assigned to, the StaffClip (BE-15), which carries
+    nothing that names the fan: no file name, no TikTok author name, title or @handle."""
+    if clip["user_id"] == user["id"]:
+        return summary(clip)
+    from glow import staff_api   # here, not at the top: staff_api builds on this module's summary()
+    return staff_api.staff_clip(clip)
+
+
 def _has_edit(clip: dict) -> bool:
     return clip["status"] == "finished" and (Path(clip["run_dir"]) / EDIT).exists()
 
@@ -79,11 +88,12 @@ def list_clips(limit: int = Query(20, ge=1, le=50), before: str | None = None,
 
 @router.get("/api/clips/{clip_id}")
 def clip_detail(clip_id: str, user: dict = Depends(auth_api.current_user)) -> dict:
-    """One clip: its summary, the agents' report lines and timings (glow.json), and what failed."""
+    """One clip: its summary (a StaffClip for staff), the agents' report lines and timings (glow.json), and what
+    failed."""
     clip = _find_clip(clip_id, user)
     report_path = Path(clip["run_dir"]) / "glow.json"
     report = json.loads(report_path.read_text()) if report_path.exists() else {}
-    return {**summary(clip), "lines": report.get("lines", []), "problems": clip.get("problems") or [],
+    return {**_summary_for(clip, user), "lines": report.get("lines", []), "problems": clip.get("problems") or [],
             "failed_checks": clip.get("failed_checks") or [], "seconds": report.get("seconds", {})}
 
 
