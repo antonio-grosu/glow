@@ -16,8 +16,12 @@ the current version. Each file opens with simple `key: value` lines between two 
   who accepted such a version are assigned to staff (BE-15).
 - `draft: true`: a placeholder until the festival's legal text arrives (Q19); the app shows it as a draft.
 
-Files only: no database and no HTTP here. Every file is checked when the texts are first read, and a broken one raises
-TermsError naming the file, so GLOW never starts with broken terms.
+Every file is checked when the texts are first read (at API startup), and a broken one raises TermsError naming the
+file, so GLOW never starts with broken terms. A new version is read when GLOW restarts. Versions are only ever added:
+acceptances refer to them by name.
+
+Who accepted which version, and when, is the `terms_acceptances` table (migration 014_terms.sql). The endpoints and the
+upload guard are in glow/terms_api.py; no HTTP here.
 """
 from __future__ import annotations
 
@@ -26,6 +30,8 @@ from dataclasses import dataclass
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
+
+from glow import auth, db
 
 ROOT = Path(__file__).resolve().parent.parent
 TERMS_DIR = ROOT / "data" / "terms"     # tests point this at a temporary folder
@@ -81,6 +87,41 @@ def public(terms: Terms) -> dict:
 def clear_cache() -> None:
     """Forget the texts read so far, so the next call reads TERMS_DIR again (tests)."""
     _load.cache_clear()
+
+
+def is_current(version: object) -> bool:
+    """True if `version` is the current version (what sign-up and POST /api/terms/accept must send)."""
+    return version == current().version
+
+
+# --- who accepted what (the terms_acceptances table) ---------------------------------------------------------------
+
+def accept(user_id: str, version: str) -> None:
+    """Record that this user accepted `version` now. Accepting it again keeps the first time. Inside a
+    `db.transaction()` block it is part of that transaction (sign-up saves the account and this row together)."""
+    if get(version) is None:
+        raise ValueError(f"no terms version {version!r}")
+    db.connect().execute("INSERT OR IGNORE INTO terms_acceptances (user_id, version, accepted_at) VALUES (?, ?, ?)",
+                         (user_id, version, auth.iso(auth.utc_now())))
+
+
+def accepted_version(user_id: str) -> str | None:
+    """The newest version this user accepted, or None."""
+    row = db.connect().execute("SELECT MAX(version) AS version FROM terms_acceptances WHERE user_id = ?",
+                               (user_id,)).fetchone()
+    return row["version"]
+
+
+def user_terms(user_id: str) -> dict:
+    """The `terms` block of the API's User: {"current_version", "accepted_version" (None if none)}."""
+    return {"current_version": current().version, "accepted_version": accepted_version(user_id)}
+
+
+def has_usage_clause(user_id: str) -> bool:
+    """True if the user accepted any version with the usage clause: the festival may use their GLOW clips, so BE-15
+    may assign them to staff."""
+    rows = db.connect().execute("SELECT version FROM terms_acceptances WHERE user_id = ?", (user_id,)).fetchall()
+    return any(version_has_usage_clause(row["version"]) for row in rows)
 
 
 # --- reading the files ---------------------------------------------------------------------------------------------
