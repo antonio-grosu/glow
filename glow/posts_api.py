@@ -147,6 +147,7 @@ def unlink_post(clip_id: str, post_id: str, user: dict = Depends(auth_api.curren
         deleted = conn.execute("DELETE FROM clip_posts WHERE id = ? AND clip_id = ? AND user_id = ?",
                                (post_id, clip_id, user["id"])).rowcount
     if not deleted:
+        _owned_clip(clip_id, user)                  # 404 "no clip" for a fan who cannot act on it at all
         raise ApiError(404, "not_found", f"no post '{post_id}' on clip '{clip_id}'")
     logger.info("post %s unlinked from clip %s by %s", post_id, clip_id, user["id"])
     return Response(status_code=204)
