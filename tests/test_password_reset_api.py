@@ -9,9 +9,10 @@ import threading
 from datetime import timedelta
 
 import pytest
+from fastapi import BackgroundTasks
 from fastapi.testclient import TestClient
 
-from glow import api, auth, db, mail, terms, users
+from glow import api, auth, db, mail, password_reset_api, terms, users
 
 EMAIL, PASSWORD = "ana.popescu@gmail.com", "Costinesti-2026 drop"
 NEW_PASSWORD = "nibiru pana dimineata 2027"
@@ -20,13 +21,15 @@ EXPIRED = {"detail": "this link has expired or was already used: ask for a new o
 
 
 class FakeProvider:
-    """Keeps every email instead of sending it; fails the first `failures` attempts."""
+    """Keeps every email instead of sending it; fails the first `failures` attempts, and every attempt while `down`."""
 
     def __init__(self, failures: int = 0):
-        self.failures, self.attempts, self.sent = failures, 0, []
+        self.failures, self.attempts, self.sent, self.down = failures, 0, [], False
 
     def send(self, to, subject, text):
         self.attempts += 1
+        if self.down:
+            raise ConnectionRefusedError(111, "Connection refused")
         if self.attempts <= self.failures:
             raise smtplib.SMTPRecipientsRefused({to: (550, b"5.1.1 mailbox unavailable")})
         self.sent.append({"to": to, "subject": subject, "text": text})
@@ -34,8 +37,8 @@ class FakeProvider:
 
 @pytest.fixture(autouse=True)
 def plain_http(monkeypatch):
-    monkeypatch.delenv("GLOW_HTTPS", raising=False)
-    monkeypatch.delenv("GLOW_PUBLIC_URL", raising=False)
+    for name in ("GLOW_HTTPS", "GLOW_PUBLIC_URL", "GLOW_SMTP_HOST", "GLOW_SMTP_PORT", "GLOW_MAIL_FROM"):
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture
@@ -160,6 +163,112 @@ def test_staff_accounts_use_the_same_flow(client, outbox):
     assert r.status_code == 200 and r.json()["user"]["role"] == "staff"
 
 
+def test_the_request_does_the_same_work_for_every_email(monkeypatch):
+    """Before answering, the handler only checks the format and queues send_reset_link: it never looks the account up
+    or touches the database, so the 202's timing cannot tell registered emails from unknown ones."""
+    def must_not_run(*args, **kwargs):
+        raise AssertionError("the request handler touched the database")
+    monkeypatch.setattr(password_reset_api.users, "find_user", must_not_run)
+    monkeypatch.setattr(password_reset_api.db, "connect", must_not_run)
+    monkeypatch.setattr(password_reset_api.db, "transaction", must_not_run)
+    for email in (EMAIL, "nobody@gmail.com"):
+        background = BackgroundTasks()
+        assert password_reset_api.request_reset(background, {"email": email}) == {"sent": True}
+        [task] = background.tasks
+        assert task.func is password_reset_api.send_reset_link and task.args == (email,) and task.kwargs == {}
+
+
+def test_a_mail_outage_keeps_the_link_that_arrived(client, outbox):
+    signup(client)
+    ask(client)                                             # arrives
+    outbox.down = True
+    for _ in range(3):
+        assert ask(client).status_code == 202               # never arrive
+    assert len(outbox.sent) == 1
+    [row] = resets()                                        # the failed links were deleted ...
+    assert row["used_at"] is None                           # ... and voided nothing
+    assert confirm(browser(), token_in(outbox.sent[0])).status_code == 200
+
+
+def test_links_that_were_not_sent_do_not_count_towards_the_limit(client, outbox):
+    signup(client)
+    ask(client)
+    outbox.down = True
+    for _ in range(3):
+        ask(client)
+    outbox.down = False
+    ask(client)
+    ask(client)                                             # 3 links sent within the hour ...
+    ask(client)                                             # ... so this one sends nothing
+    assert len(outbox.sent) == 3 and len(resets()) == 3
+    assert confirm(browser(), token_in(outbox.sent[0])).json() == EXPIRED    # voided by the later links that arrived
+    assert confirm(browser(), token_in(outbox.sent[2])).status_code == 200
+
+
+def test_of_two_links_sent_at_once_the_newer_one_works(client, outbox, monkeypatch):
+    """Link A is still being sent when link B is made and sent. B voids A; A's late send must not void B."""
+    signup(client)
+    real_send = outbox.send
+
+    def send_b_first(to, subject, text):
+        if not outbox.sent and outbox.attempts == 0:        # A's send: let B go out first
+            outbox.attempts += 1
+            password_reset_api.send_reset_link(EMAIL)
+            return outbox.sent.append({"to": to, "subject": subject, "text": text})
+        return real_send(to, subject, text)
+
+    monkeypatch.setattr(outbox, "send", send_b_first)
+    ask(client)
+    link_b, link_a = (token_in(e) for e in outbox.sent)
+    assert confirm(browser(), link_a).json() == EXPIRED
+    assert confirm(browser(), link_b).status_code == 200
+
+
+def test_an_https_server_without_smtp_prints_no_link(client, monkeypatch, capsys, caplog):
+    monkeypatch.setenv("GLOW_HTTPS", "1")
+    monkeypatch.setenv("GLOW_PUBLIC_URL", "https://glow.example.ro")
+    signup(client)
+    capsys.readouterr()
+    assert ask(client).json() == {"sent": True}
+    out = capsys.readouterr().out
+    assert "/#/reset/" not in out and "console provider" not in out
+    assert "password reset needs GLOW_SMTP_HOST on an HTTPS server" in caplog.text
+    assert resets() == []
+
+
+@pytest.mark.parametrize("public_url", [None, "http://glow.example.ro"])
+def test_an_https_server_without_an_https_public_url_sends_nothing(client, outbox, monkeypatch, caplog, public_url):
+    monkeypatch.setenv("GLOW_HTTPS", "1")
+    monkeypatch.setenv("GLOW_SMTP_HOST", "smtp.example.com")
+    if public_url:
+        monkeypatch.setenv("GLOW_PUBLIC_URL", public_url)
+    signup(client)
+    assert ask(client).json() == {"sent": True}
+    assert outbox.sent == [] and resets() == []
+    assert "password reset needs GLOW_PUBLIC_URL" in caplog.text and MASKED in caplog.text
+
+
+def test_an_https_server_with_smtp_and_its_public_url_sends(client, outbox, monkeypatch):
+    monkeypatch.setenv("GLOW_HTTPS", "1")
+    monkeypatch.setenv("GLOW_SMTP_HOST", "smtp.example.com")
+    monkeypatch.setenv("GLOW_PUBLIC_URL", "https://glow.example.ro")
+    signup(client)
+    ask(client)
+    assert f"https://glow.example.ro/#/reset/{token_in(outbox.sent[0])}" in outbox.sent[0]["text"]
+
+
+def test_an_address_that_would_be_delivered_elsewhere_gets_no_email(client, capsys, caplog):
+    """An account stored as "x<victim@corp.ro>" (sign-up used to accept it) would have its email delivered to
+    victim@corp.ro. The real providers refuse it, and the link is deleted."""
+    odd = "x<victim@corp.ro>"
+    users.create_user("plain@corp.ro", PASSWORD)
+    db.connect().execute("UPDATE users SET email = ? WHERE email = 'plain@corp.ro'", (odd,))
+    capsys.readouterr()
+    assert ask(client, odd).status_code in (202, 400)       # 400 once sign-up refuses such addresses (BE-02)
+    assert "GLOW email" not in capsys.readouterr().out
+    assert resets() == []
+
+
 # --- confirming ----------------------------------------------------------------------------------------------------
 
 def test_confirm_sets_the_password_signs_out_everywhere_and_signs_this_browser_in(client, outbox):
@@ -262,6 +371,8 @@ def test_a_provider_that_fails_twice_still_gets_202_and_is_logged_masked(client,
     r = ask(client)
     assert r.status_code == 202 and r.json() == {"sent": True}
     assert provider.attempts == 2 and provider.sent == []
+    assert resets() == []                                   # the link that never arrived is gone
+    assert "email not sent, link deleted" in caplog.text
     mail_lines = [rec.getMessage() for rec in caplog.records if rec.name == mail.logger.name]
     assert len(mail_lines) == 2 and all(MASKED in line and "SMTPRecipientsRefused" in line for line in mail_lines)
     assert EMAIL not in caplog.text and "mailbox unavailable" not in caplog.text
@@ -288,7 +399,7 @@ def test_logs_hold_no_token_link_or_full_email(client, outbox, caplog):
         ask(client)                                         # the last one is over the limit
     text = caplog.text
     assert MASKED in text and "n•••@gmail.com" in text
-    assert "link created" in text and "no account" in text and "nothing sent" in text and "new password" in text
+    assert "link sent" in text and "no account" in text and "nothing sent" in text and "new password" in text
     for secret in (token, "/#/reset/", EMAIL, "ana.popescu", "nobody@gmail.com", PASSWORD, NEW_PASSWORD):
         assert secret not in text
 
