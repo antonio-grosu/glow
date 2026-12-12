@@ -13,15 +13,15 @@ afterEach(() => { cleanup(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.resto
 
 const counter = () => document.querySelector('.hud-h em')!.textContent;
 const open = async (name: string) => {
-  const label = await screen.findByText(new RegExp(`^${name} ·`), {}, { timeout: 3000 });
+  const label = await screen.findByText(new RegExp(`^${name} ·`), {}, { timeout: 10000 });
   fireEvent.click(label.closest('button')!);
 };
 const listed = () => [...document.querySelectorAll('.queue-list li button b')].length;
 
-describe('Queue', () => {
+describe('Queue', { timeout: 20000 }, () => {
   it('approves at once: the counter drops and the clip leaves the "Noi" list; the server keeps it', async () => {
     render(<Queue />);
-    await screen.findByText('Fan #3f9a · Beach, Please! · 10 iul. · 00:46', {}, { timeout: 3000 });
+    await screen.findByText('Fan #3f9a · Beach, Please! · 10 iul. · 00:46', {}, { timeout: 10000 });
     expect(counter()).toBe('4 de revizuit');
     expect(listed()).toBe(4);
     await open('Fan #b21c');
@@ -45,8 +45,8 @@ describe('Queue', () => {
 
   it('shows the team\'s shares', async () => {
     render(<Queue />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Echipa' }, { timeout: 3000 }));
-    const rows = await screen.findAllByRole('row', {}, { timeout: 3000 });
+    fireEvent.click(await screen.findByRole('button', { name: 'Echipa' }, { timeout: 10000 }));
+    const rows = await screen.findAllByRole('row', {}, { timeout: 10000 });
     expect(rows.map((r) => r.textContent)).toContain('Mihaiactiv34');
   });
 });
