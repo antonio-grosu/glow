@@ -29,7 +29,7 @@ export function Upload() {
 
   const pick = (id: string) => { setSel(id); setLocal(null); uni?.pulse(0.7); };
   const onFile = (f?: File | null) => { if (!f) return; setLocal({ url: URL.createObjectURL(f), name: f.name }); setSel('fan_01'); uni?.pulse(0.9); };
-  const start = () => { if (!sel) return; setState({ selected: sel, localFile: local?.url ?? null }); go(`/studio/${sel}`); };
+  const start = () => { if (!sel) return; setState({ selected: sel, localFile: local?.url ?? null, localName: local?.name ?? null }); go(`/studio/${sel}`); };
 
   return (
     <div className={`upload ${sel ? 'has-sel' : ''} ${drag ? 'drag' : ''}`}

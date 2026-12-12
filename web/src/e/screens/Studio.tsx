@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCore, useUniverse } from '../App';
-import { mediaUrl, useClipData } from '../../shared/media';
+import { useGlowRun } from '../../shared/backend';
+import { mediaUrl } from '../../shared/media';
+import { buildRun } from '../../shared/pipeline';
 import { getState } from '../../shared/store';
 import { CoreStudio } from '../core/CoreStudio';
 import { Result } from './Result';
@@ -16,14 +18,15 @@ type Stage = 'dive' | 'core' | 'result';
 export function Studio({ clipId, startInResult, onResult, onCore }: { clipId: string; startInResult: boolean; onResult: (v: boolean) => void; onCore: (v: boolean) => void }) {
   const uni = useUniverse();
   const core = useCore();
-  const data = useClipData(clipId);
   const [stage, setStage] = useState<Stage>(startInResult ? 'result' : 'dive');
   const [run, setRun] = useState(0);
   const timers = useRef<number[]>([]);
   const isChoir = clipId === 'choir';
-  const local = getState().localFile;
-  const beforeSrc = local ?? mediaUrl(isChoir ? 'fan_04' : clipId.startsWith('fan_') ? clipId : 'fan_01');
-  const afterName = isChoir ? 'choir' : 'glow_fan_01';
+  const { localFile, localName } = getState();
+  const beforeSrc = localFile ?? mediaUrl(isChoir ? 'fan_04' : clipId.startsWith('fan_') ? clipId : 'fan_01');
+  const glowRun = useGlowRun({ clipId, beforeSrc, clipName: localName ?? `${clipId}.mp4`, attempt: run, live: !isChoir && (!startInResult || run > 0) });
+  const script = useMemo(() => buildRun(glowRun.input), [glowRun.input]);
+  const rerun = () => { setRun((r) => r + 1); setStage('dive'); };
 
   useEffect(() => { onResult(stage === 'result'); }, [stage, onResult]);
 
@@ -52,9 +55,9 @@ export function Studio({ clipId, startInResult, onResult, onCore }: { clipId: st
   return (
     <>
       {stage === 'dive' && <div className="warp-flash" key={run} />}
-      {stage === 'core' && <CoreStudio key={run} clipId={clipId} onDone={toResult} />}
-      {stage === 'result' && data && (
-        <Result clipId={clipId} beforeSrc={beforeSrc} afterName={afterName} data={data} isChoir={isChoir} onRerun={() => { setRun((r) => r + 1); setStage('dive'); }} />
+      {stage === 'core' && <CoreStudio key={run} clipId={clipId} beforeSrc={beforeSrc} glowRun={glowRun} script={script} onDone={toResult} onRetry={rerun} />}
+      {stage === 'result' && glowRun.afterSrc && (
+        <Result clipId={clipId} beforeSrc={beforeSrc} afterSrc={glowRun.afterSrc} results={script.results} isChoir={isChoir} simulated={glowRun.mode === 'simulated'} onRerun={rerun} />
       )}
     </>
   );

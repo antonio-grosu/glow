@@ -2,8 +2,8 @@
 import { useSyncExternalStore } from 'react';
 import type { FestivalId } from './data';
 
-export interface AppState { signedIn: boolean; festival: FestivalId; selected: string | null; localFile: string | null }
-let state: AppState = { signedIn: sessionStorage.getItem('glow.signedIn') === '1', festival: (sessionStorage.getItem('glow.festival') as FestivalId) || 'beachplease', selected: null, localFile: null };
+export interface AppState { signedIn: boolean; festival: FestivalId; selected: string | null; localFile: string | null; localName: string | null }
+let state: AppState = { signedIn: sessionStorage.getItem('glow.signedIn') === '1', festival: (sessionStorage.getItem('glow.festival') as FestivalId) || 'beachplease', selected: null, localFile: null, localName: null };
 const subs = new Set<() => void>();
 export const getState = () => state;
 export function setState(p: Partial<AppState>) {

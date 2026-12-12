@@ -117,10 +117,10 @@ The reason is printed at the end, so read the summary line.
 | `glow/agents/hook.py` | HOOK: puts 1–2 s of the strongest moment at the start (a flash-forward) with a Romanian "POV: …" caption made only from measured facts. `python -m glow.agents.hook <clip>` |
 | `glow/music.py`, `glow/look.py` | POW's two measurements: beats + drops heard in the concert's sound (`python -m glow.music <file>`); is the fan's picture usable, frame by frame: shake, blocked, dark (`python -m glow.look <clip>`) |
 | `glow/orchestrator.py`, `glow/run.py` | GLOW: runs SYNC → SENT → POW → HOOK, validates, renders and checks. `python -m glow.run <clip>` |
-| `glow/overlays.py`, `fonts.py`, `media.py`, `doctor.py`, `api.py` | Captions and logo, fonts, ffmpeg helpers, the environment check, the (still tiny) web API |
+| `glow/overlays.py`, `fonts.py`, `media.py`, `doctor.py`, `api.py` | Captions and logo, fonts, ffmpeg helpers, the environment check, the web API (upload a clip, follow its agents live, fetch the results) |
 | `scripts/` | One-off tools: the test footage, SENT's ground truth, the end-to-end demos (`sync_demo_edl.py`, `sent_demo_edl.py`) |
 | `tests/` | pytest. `sync_cases.py` and `look_cases.py` build the hard cases (noise, cheap phone, 1-hour reference; a dark, blocked, violently shaken or flashing picture) |
-| `web/` | The web app UI ([web/README.md](../web/README.md)); separate from the backend for now |
+| `web/` | The web app UI ([web/README.md](../web/README.md)); talks to `glow/api.py` through Vite's proxy |
 
 Every agent writes its result to `runs/<id>/` (JSON + a debug plot). `runs/` is not in git. To see the whole chain
 working at once:
