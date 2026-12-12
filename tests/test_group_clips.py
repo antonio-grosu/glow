@@ -13,6 +13,8 @@ import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -30,6 +32,13 @@ CLIP_KEYS = {"id", "user", "original_name", "duration_s", "status", "sync", "mas
              "poster_url", "video_url", "added_at", "mine"}
 TIMELINE_KEYS = {"clips", "overlaps", "can_combine", "why_not", "edits"}
 EVENT_ID = "beachplease-2026-n4-main"
+# The test event (night 4 of Beach, Please! 2026, like festivals.py's SIMULATED_EVENT), its reference ready. Only the
+# fields every version of festivals.Event has, so the tests hold whether events come from footage/metadata.json or
+# from the database (BE-17).
+TEST_EVENT = festivals.Event(id=EVENT_ID, festival="beachplease", name="Beach, Please! 2026 (test mini-event)",
+                             stage="Main Stage", night="Noaptea 4", reference="ready",
+                             starts_at=datetime.fromisoformat("2026-07-09T20:00:00+03:00"),
+                             ends_at=datetime.fromisoformat("2026-07-10T04:00:00+03:00"))
 FAN_01_TIME = "2026-07-10T00:41:00+03:00"
 
 
@@ -40,9 +49,16 @@ def stand_in() -> dict:
     return G.build()
 
 
+def with_events(monkeypatch, events: list, metadata: dict | Path) -> None:
+    """The beachplease events festivals.resolve sees, and the metadata file (per event id, or one for all) SYNC gets."""
+    monkeypatch.setattr(festivals, "events_for", lambda f: list(events) if f == "beachplease" else [])
+    monkeypatch.setattr(festivals, "metadata_for", lambda event, out=None:
+                        metadata[event.id] if isinstance(metadata, dict) else metadata)
+
+
 def _env(tmp_path, monkeypatch, stand_in, record_jobs: bool):
     monkeypatch.setattr(api, "RUNS_DIR", tmp_path / "web")
-    monkeypatch.setattr(festivals, "METADATA", stand_in["metadata"])     # the test event, its reference ready
+    with_events(monkeypatch, [TEST_EVENT], stand_in["metadata"])        # the stand-in's reference is the concert
     queued: list[str] = []
     if record_jobs:
         monkeypatch.setattr(group_clips_api, "queue", queued.append)
@@ -310,11 +326,8 @@ def test_no_reference_is_409_before_anything_is_stored(env, fan, monkeypatch, wh
     ana = fan("ana")
     group_id = crew(ana, festival="galaxia" if why == "a festival without events" else "beachplease")
     params = {"recorded_at": "2026-08-01T22:00:00+03:00"} if why == "no event at that time" else {}
-    if why == "no ready reference":                    # the event is there, its reference file is not (yet)
-        meta = json.loads(festivals.METADATA.read_text()) | {"reference_audio": str(env.tmp / "missing.wav")}
-        (env.tmp / "meta.json").write_text(json.dumps(meta))
-        monkeypatch.setattr(festivals, "METADATA", env.tmp / "meta.json")
-        assert [e.reference for e in festivals.events_for("beachplease")] == ["none"]
+    if why == "no ready reference":                    # the event is there, its reference is not ready (yet)
+        with_events(monkeypatch, [replace(TEST_EVENT, reference="processing")], env.tmp / "unused.json")
     read = []
     monkeypatch.setattr(api, "save_upload", lambda request, path: read.append(path))     # never reached
     r = drop(ana, group_id, video(env.tmp), **params)
@@ -475,7 +488,7 @@ def test_a_crash_in_sync_fails_the_video_and_is_logged(env, fan, monkeypatch, ca
 
 def test_a_reference_gone_before_sync_is_not_placed(env, fan, monkeypatch):
     ana, group_id, clip_id = dropped(env, fan)
-    monkeypatch.setattr(festivals, "METADATA", env.tmp / "missing.json")
+    with_events(monkeypatch, [], env.tmp / "unused.json")
     group_clips.sync_clip(clip_id)
     row = rows()[0]
     assert row["status"] == "not_placed" and "no event with an official recording" in json.loads(row["sync"])["reason"]
@@ -483,13 +496,9 @@ def test_a_reference_gone_before_sync_is_not_placed(env, fan, monkeypatch):
 
 def test_sync_searches_the_candidate_events_newest_first_until_one_places_it(env, fan, monkeypatch, tmp_path):
     """Two events (stages) are candidates: the newest's reference does not have the video, the other's does."""
-    from dataclasses import replace
-
-    [simulated] = festivals.events_for("beachplease")
     small_meta, main_meta = tmp_path / "small.json", tmp_path / "main.json"
-    small = replace(simulated, id="small-stage", starts_at=simulated.starts_at.replace(hour=21), metadata=small_meta)
-    main = replace(simulated, metadata=main_meta)
-    monkeypatch.setattr(festivals, "events_for", lambda f: [main, small])
+    small = replace(TEST_EVENT, id="small-stage", stage="Small Stage", starts_at=TEST_EVENT.starts_at.replace(hour=21))
+    with_events(monkeypatch, [TEST_EVENT, small], {"small-stage": small_meta, EVENT_ID: main_meta})
     calls = []
     monkeypatch.setattr(SYNC, "run", fake_sync(calls=calls, by_metadata={small_meta: ("not_found", None, "nowhere"),
                                                                          main_meta: ("ok", 3.25, None)}))
@@ -781,6 +790,7 @@ def test_end_to_end_the_stand_in_phones_land_where_they_were_filmed(live, stand_
 def test_end_to_end_fan_01_to_fan_04_overlap_as_in_the_ground_truth(tmp_path, monkeypatch):
     """BE-11's done-when: dropping fan_01 ... fan_04 gives the overlaps of footage/ground_truth.json within 1 ms."""
     monkeypatch.setattr(api, "RUNS_DIR", tmp_path / "web")
+    with_events(monkeypatch, [TEST_EVENT], ROOT / "footage" / "metadata.json")
     worker = ThreadPoolExecutor(max_workers=1)
     monkeypatch.setattr(api, "worker", worker)
     truth = json.loads((ROOT / "footage" / "ground_truth.json").read_text())["fans"]
