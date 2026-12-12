@@ -70,6 +70,26 @@ You only install Docker.
     At startup it creates the database `runs/glow.sqlite3` and applies the migrations in `glow/migrations/` that are
     missing. By hand: `docker compose run --rm glow python -m glow.db migrate`.
 
+### Accounts
+
+Fans sign up and sign in with an email and a password (`POST /api/auth/signup`, `/api/auth/login`, `/api/auth/logout`,
+`GET /api/me`; contract in `docs/planning/user-stories-plan.md`, BE-02). Staff accounts cannot be made by signing up;
+the team makes them with `glow.users`:
+
+```bash
+docker compose run --rm glow python -m glow.users add-staff --email ana@example.com --name "Ana"   # asks for the password twice
+docker compose run --rm -T glow python -m glow.users add-staff --email ana@example.com             # no terminal: prints a random one, once
+docker compose run --rm glow python -m glow.users list                                             # emails are shown masked
+docker compose run --rm glow python -m glow.users set-password --email ana@example.com            # also signs the account out everywhere
+```
+
+- The session is the `glow_session` cookie (HttpOnly, SameSite=Lax, 30 days). On the server, behind HTTPS, set
+  `GLOW_HTTPS=1` so the cookie is also `Secure` (browsers then send it over HTTPS only; leave it unset on the laptop).
+- Logins are limited to 5 failures per email and 20 per IP in 15 minutes. The IP is the one uvicorn sees: behind a
+  reverse proxy start uvicorn with `--proxy-headers --forwarded-allow-ips=<the proxy's IP>`, or every fan shares the
+  proxy's IP (and its limit). GLOW does not read `X-Forwarded-For` itself.
+- Passwords are stored only as scrypt hashes, session tokens only as SHA-256; logs show emails masked (`a•••@gmail.com`).
+
 ### Good to know
 
 - `docker compose run --rm glow <command>` runs one command in a fresh container and removes it afterwards.
