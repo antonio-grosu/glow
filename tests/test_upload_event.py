@@ -156,6 +156,24 @@ def test_a_ready_reference_that_does_not_cover_the_time_says_so():
                       "GLOW cannot place clips from outside it")
 
 
+def test_a_file_time_outside_a_ready_recording_is_a_hint_not_a_refusal(caplog):
+    """Review of PR #37, finding 5 (team decision): the file's own time inside an event whose ready recording does not
+    reach it (a phone clock off by more than COVERS_SLACK, a re-encoded file) is ignored, as on main: the clip is
+    already uploaded. The fan's own time keeps the refusal, and so does a file time inside an event not ready yet."""
+    n4 = event("n4", "2026-07-09T20:00:00+03:00", "2026-07-10T04:00:00+03:00",
+               covers=("2026-07-09T21:00:00+03:00", "2026-07-09T23:00:00+03:00"))
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        r = festivals.pick(BP, [N3, n4], file_time=t("2026-07-10T01:00:00+03:00"), now=NOW)
+    assert ([e.id for e in r.candidates], r.recorded_at, r.recorded_at_source) == (["n4", "n3"], None, None)
+    assert "the file's time 2026-07-10T01:00:00+03:00 is ignored: outside the official recording of Beach, Please!" \
+        in caplog.text
+    assert "does not cover" in refused("no_reference", festivals.pick, BP, [N3, n4], t("2026-07-10T01:00:00+03:00"))
+    beach = event("beach", "2026-07-09T21:00:00+03:00", "2026-07-10T02:00:00+03:00", reference="processing",
+                  stage="Beach Stage")
+    assert "not ready yet" in refused("no_reference", festivals.pick, BP, [N3, n4, beach],
+                                      file_time=t("2026-07-10T01:00:00+03:00"), now=NOW)
+
+
 @pytest.mark.parametrize("far", ["0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-14:00"])
 def test_a_far_out_file_time_is_ignored_without_crashing(far):
     """Review of BE-03, finding 5: logging such a time must not raise OverflowError."""
@@ -344,7 +362,7 @@ def test_upload_with_the_fans_time(client, reference, clip):
     body = r.json()
     assert body == {"id": body["id"], "festival": "beachplease",
                     "event": {"id": "beachplease-2026-n4-main", "name": "Beach, Please! 2026 (test mini-event)",
-                              "stage": "Main Stage", "night": "Noaptea 4"},
+                              "stage": "Main Stage", "night": "Noaptea 4", "simulated": True},
                     "candidates": 1, "recorded_at": "2026-07-09T21:41:00Z", "recorded_at_source": "fan"}
     [clip_id] = client.queued
     row = clips.get(clip_id)
@@ -368,6 +386,34 @@ def test_a_file_time_outside_the_event_is_ignored(client, reference, tmp_path):
     body = r.json()
     assert (body["event"]["id"], body["candidates"], body["recorded_at"], body["recorded_at_source"]) == \
         ("beachplease-2026-n4-main", 1, None, None)                    # the only candidate, chosen without a time
+
+
+def test_a_file_time_outside_the_recording_still_gets_the_clip_in(client, reference, tmp_path):
+    """Review of PR #37, finding 5: a 26 s reference, a phone clock 1 h 40 min behind: 201 (it was 409 after the
+    whole upload), the event chosen as without a time."""
+    from glow import db
+    db.connect().execute("UPDATE event_references SET duration_s = 26, recording_started_at = '2026-07-09T21:40:59Z' "
+                         "WHERE id = 'ref_test'")
+    body = make_clip(tmp_path / "tagged.mp4", creation_time="2026-07-09T20:00:00Z")    # inside the night, not the span
+    r = upload(client, body, festival="beachplease")
+    assert r.status_code == 201, r.json()
+    assert (r.json()["event"]["id"], r.json()["recorded_at"], r.json()["recorded_at_source"]) == (SEED, None, None)
+
+
+def test_a_file_time_inside_an_event_not_ready_is_409_and_the_upload_is_deleted(client, reference, tmp_path):
+    """Review of BE-03, finding 1, through the API: night 3 is ready, so the upload is stored; its file says night 4,
+    whose recording is not ready, so it is refused after all, deleted and never queued."""
+    from glow import db
+    n3 = events.create_event({"festival": "beachplease", "stage": "Main Stage", "night": "Noaptea 3",
+                              "starts_at": "2026-07-08T17:00:00Z", "ends_at": "2026-07-09T01:00:00Z"}, None)
+    db.connect().execute("INSERT INTO event_references (id, event_id, path, kind, status, created_at) "
+                         "VALUES ('ref_n3', ?, ?, 'video', 'ready', '2026-07-08T17:00:00Z')", (n3["id"], str(reference)))
+    reference_status("processing")
+    body = make_clip(tmp_path / "tagged.mp4", creation_time="2026-07-09T21:41:00Z")
+    r = upload(client, body, festival="beachplease")
+    assert (r.status_code, r.json()["code"]) == (409, "no_reference")
+    assert "not ready yet" in r.json()["detail"]
+    assert nothing_stored() and client.queued == []
 
 
 def test_upload_without_any_time(client, reference, clip):

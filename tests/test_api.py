@@ -271,7 +271,7 @@ def test_a_finished_clips_summary_and_detail(owned, monkeypatch):
     assert listed == {
         "id": clip_id, "kind": "solo", "original_name": "clip.mp4", "festival": "beachplease",
         "event": {"id": "beachplease-2026-n4-main", "name": "Beach, Please! 2026 (test mini-event)",
-                  "stage": "Main Stage", "night": "Noaptea 4"},
+                  "stage": "Main Stage", "night": "Noaptea 4", "simulated": True},
         "recorded_at": None, "status": "finished", "ok": True, "error": None, "created_at": clip["created_at"],
         "finished_at": clip["finished_at"], "duration_s": 16.6,
         "sync": {"status": "ok", "artist": "Yeat", "song": "Talk", "section": "chorus"},

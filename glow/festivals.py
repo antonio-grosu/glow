@@ -10,9 +10,10 @@ The events and their references are in the database (glow/events.py, BE-17): `ev
 1. A time from the fan is strict: the events whose [starts_at - 1 h, ends_at + 1 h] contains it must have a reference
    that is ready (and covers that time, when its span is known). None of them: 409 no_reference, before the upload is
    stored. Only some of them: those are the candidates, and none is named as certain (the clip may be from another).
-2. A time from the file (`creation_time`) is a hint: ignored when implausible or outside every event (phone clocks and
-   re-encoded files are often wrong). Inside an event it counts like the fan's time, so an event whose reference is
-   not ready refuses the clip (409, after the upload; the API deletes it) instead of sending it to another night.
+2. A time from the file (`creation_time`) is a hint: ignored when implausible, outside every event, or outside the
+   span of the events' ready recordings (phone clocks and re-encoded files are often wrong, and the clip is already
+   uploaded). Inside an event whose reference is not ready it counts like the fan's time and refuses the clip (409,
+   after the upload; the API deletes it) instead of sending it to another night.
 3. No usable time: the festival's events with a ready reference are the candidates (newest first, at most 8).
    None: 409 no_reference.
 """
@@ -71,11 +72,11 @@ class Event:
     reference_id: str | None = None                   # the ready reference the agents get (metadata_for)
 
     def public(self) -> dict:
-        return {"id": self.id, "name": self.name, "stage": self.stage, "night": self.night}
+        return {"id": self.id, "name": self.name, "stage": self.stage, "night": self.night, "simulated": self.simulated}
 
     def listing(self) -> dict:
         return {**self.public(), "starts_at": iso(self.starts_at), "ends_at": iso(self.ends_at),
-                "reference": self.reference, "simulated": self.simulated}
+                "reference": self.reference}
 
     def around(self, t: datetime) -> bool:
         """t is inside the event, give or take WINDOW_SLACK."""
@@ -160,14 +161,16 @@ def parse_recorded_at(text: str | None, now: datetime | None = None) -> datetime
 
 
 def _at(festival: Festival, events: list[Event], t: datetime, source: str) -> Resolution | None:
-    """The events around t whose reference is usable then (rules 1 and 2); None when no event is around t.
-    409 no_reference when none of them is usable."""
+    """The events around t whose reference is usable then (rules 1 and 2); None when no event is around t, or when
+    the time is the file's and only falls outside the events' ready recordings. 409 no_reference when none is usable."""
     around = [e for e in events if e.around(t)]
     if not around:
         return None
     usable = [e for e in around if e.usable_at(t)]
     if not usable:
         if all(e.reference == "ready" for e in around):      # ready, but the recording does not reach that time
+            if source == "file":                             # a phone clock minutes off: a hint, not a refusal
+                return None
             raise ApiError(409, "no_reference", f"the official recording of {festival.name} does not cover "
                            f"{iso(t)}: GLOW cannot place clips from outside it")
         raise ApiError(409, "no_reference", f"the official recording of {festival.name} at {iso(t)} "
@@ -191,7 +194,8 @@ def pick(festival: Festival, events: list[Event], recorded_at: datetime | None =
         if found:
             return found
         logger.info("the file's time %s is ignored: %s", file_time.isoformat(),     # iso() fails on years like 0001
-                    problem or f"no {festival.name} event then")
+                    problem or (f"outside the official recording of {festival.name}"
+                                if any(e.around(file_time) for e in events) else f"no {festival.name} event then"))
     usable = [e for e in events if e.usable_at(None)]
     if not usable:
         raise ApiError(409, "no_reference", f"{festival.name} has no event with an official recording yet: "
