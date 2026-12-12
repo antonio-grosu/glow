@@ -1,4 +1,3 @@
-import type { KeyboardEvent } from 'react';
 import type { MascotLine } from '../../shared/mascot-copy';
 
 export interface MascotSaysProps {
@@ -6,8 +5,10 @@ export interface MascotSaysProps {
   /** this line's place in what Glow says here (0-based), and how many lines there are */
   step: number;
   total: number;
+  /** the lines are first-run tips: the × says "Sari peste sfaturi" while some are left */
+  tips?: boolean;
   onNext: () => void;
-  /** the × (and Escape): closes the bubble, skipping the lines that are left */
+  /** the × (and Escape, anywhere on the page: MascotSpot): closes the bubble, skipping the lines that are left */
   onClose: () => void;
   /** "Ascunde-l pe Glow" */
   onHide: () => void;
@@ -18,12 +19,11 @@ export interface MascotSaysProps {
  * ("2 din 3") as text, a keyboard-reachable × and "Ascunde-l pe Glow". MascotSpot puts it inside an aria-live
  * region next to the crab, so screen readers hear each line; the crab itself is decorative and aria-hidden.
  */
-export function MascotSays({ line, step, total, onNext, onClose, onHide }: MascotSaysProps) {
+export function MascotSays({ line, step, total, tips, onNext, onClose, onHide }: MascotSaysProps) {
   const last = step >= total - 1;
-  const close = total > 1 && !last ? 'Sari peste sfaturi' : 'Închide';
-  const onKeyDown = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
+  const close = tips && !last ? 'Sari peste sfaturi' : 'Închide';
   return (
-    <div className="glow-says" data-sim={line.simulated ? '1' : undefined} onKeyDown={onKeyDown}>
+    <div className="glow-says" data-sim={line.simulated ? '1' : undefined}>
       <div className="glow-says-head">
         <b className="glow-name">Glow</b>
         {line.simulated && <span className="glow-sim">simulat</span>}

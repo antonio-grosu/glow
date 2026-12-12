@@ -1,32 +1,43 @@
 /**
- * Which screen Glow may appear on: a plain function of what is on screen, so it is easy to test.
+ * Which screen Glow may appear on, from what the page shows: plain functions, so they are easy to test.
  *
- * An allow-list: Glow appears only on the fan screens listed here. Every other screen (login, upload, the studio's
- * agents, staff, anything added later) gets no Glow until someone adds it on purpose.
+ * An allow-list: Glow appears only on the fan screens listed in placeFor. Every other screen (login, the session
+ * check, upload, the studio's agents, staff, anything added later) gets no Glow until someone adds it on purpose.
  */
 
 export type GlowPlace = 'clips' | 'result';
 
 export interface OnScreen {
-  signedIn: boolean;
-  /** the hash route's name (shared/router.ts) */
-  route: string;
+  /** the screen App.tsx shows (`.e-root[data-screen]`): it already knows who is signed in and who may open what */
+  screen: string | null;
   /** the before/after videos are on screen (Result, also at the end of a studio run) */
   resultShown: boolean;
   /** the studio's agents are on screen (GLOW's core) */
   agentsShown: boolean;
+  /** the result is a replay, not this clip's edit (Result's kicker says "simulat") */
+  resultSimulated: boolean;
 }
 
-/** The screen the app shows for a route, the way App.tsx picks it (signed out: login; signed in: never login). */
-export function screenOf(signedIn: boolean, route: string): string {
-  if (!signedIn) return 'login';
-  return route === 'login' ? 'clips' : route;
+export const NOTHING_ON_SCREEN: OnScreen = { screen: null, resultShown: false, agentsShown: false, resultSimulated: false };
+
+/** What is on screen: App.tsx marks its root (`data-screen`, `data-result`, `data-core`); Result shows the pair. */
+export function readPage(page: ParentNode = document): OnScreen {
+  const root = page.querySelector('.e-root');
+  return {
+    screen: root?.getAttribute('data-screen') ?? null,
+    resultShown: !!root?.hasAttribute('data-result') && !!page.querySelector('.result .pair'),
+    agentsShown: !!root?.hasAttribute('data-core'),
+    // best effort: if the markup changes, Glow still labels ECHO's numbers as simulated, it only skips the replay line
+    resultSimulated: /simulat/i.test(page.querySelector('.result .r-left .kicker')?.textContent ?? ''),
+  };
 }
+
+export const sameScreen = (a: OnScreen, b: OnScreen) =>
+  a.screen === b.screen && a.resultShown === b.resultShown && a.agentsShown === b.agentsShown && a.resultSimulated === b.resultSimulated;
 
 export function placeFor(s: OnScreen): GlowPlace | null {
-  const screen = screenOf(s.signedIn, s.route);
   if (s.agentsShown) return null;                                       // never over the studio's agents
-  if (screen === 'clips') return 'clips';
-  if ((screen === 'result' || screen === 'studio') && s.resultShown) return 'result';
+  if (s.screen === 'clips') return 'clips';
+  if ((s.screen === 'result' || s.screen === 'studio') && s.resultShown) return 'result';
   return null;
 }

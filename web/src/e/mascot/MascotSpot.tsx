@@ -1,9 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent } from 'react';
 import { moodFor, moodWhileSpeaking, type CrabMood, type MascotLine } from '../../shared/mascot-copy';
-import { Mascot } from './Mascot';
+import { Mascot, stripHeight } from './Mascot';
 import { MascotSays } from './MascotSays';
-import { readFlag, seenKey, setMascotHidden, useMascotHidden, writeFlag } from './prefs';
-import { bubbleFromLeft, crabSize, laneWidth, overlaps, standOn as standOnBox, stripHeight } from './spot';
+import { markSeen, setMascotHidden, useMascotHidden, wasSeen } from './prefs';
+import {
+  BUBBLE_ABOVE_PX, BUBBLE_BESIDE_PX, bubbleAt, bubbleFromLeft, crabSize, fitBubble, laneWidth, overlaps,
+  standOn as standOnBox, type Box, type BubblePlace,
+} from './spot';
 import { CRAB_PNG, groundPx } from './stage';
 import './mascot.css';
 
@@ -12,52 +15,132 @@ const INTRO_MS = 1200;
 /** A happy line: one hop (Celebrate is 1.8 s), then Glow stands and lets the fan read. */
 const CELEBRATE_MS = 2000;
 
+/** One way to fit Glow on a screen. MascotSpot tries a place's layouts in order and keeps the first that fits. */
+export interface Layout {
+  /** the crab's height in px (default: crabSize for the window) */
+  size?: number;
+  /** the bubble's widest, in px (default BUBBLE_ABOVE_PX above the crab, BUBBLE_BESIDE_PX beside it) */
+  bubble?: number;
+  /** tighter type and buttons in the bubble, so a narrow one stays short (mascot.css `[data-compact]`) */
+  compact?: boolean;
+}
+const ONE_LAYOUT: readonly Layout[] = [{}];
+
 export interface MascotSpotProps {
   /** which screen: its fallback corner in mascot.css (`.glow-spot--<place>`) */
   place: string;
   /** what Glow says here, one line after another; empty: Glow is just there */
   lines: readonly MascotLine[];
+  /** the lines are first-run tips: the × skips them ("Sari peste sfaturi") */
+  tips?: boolean;
   /** say the lines only the first time this browser opens the screen (flag `glow.mascot.seen.<once>`) */
   once?: string;
   /** a CSS selector: the crab stands on the top edge of this element (its right end); else the place's corner */
   standOn?: string;
-  /** CSS selectors Glow must never cover (e.g. the before/after videos): if it would, it stays away, no WebGL */
+  /** CSS selectors Glow must never cover (e.g. the before/after videos): where no layout keeps clear of them,
+   *  Glow stays away and no WebGL is created */
   avoid?: readonly string[];
+  /** the layouts to try, in order (default: one, the crab's usual size) */
+  layouts?: readonly Layout[];
   /** while Glow is hidden, show a small "Arată-l pe Glow" link in its place */
   offerShow?: boolean;
   /** the bubble beside the crab (towards the middle of the screen) instead of above it: for screens with little height */
   beside?: boolean;
 }
 
+/** What measuring found: the crab's size in the first layout that fits, or that Glow stays away. */
+type Fit = { size: number } | 'away';
+
+/** Sizes the lane for a crab `size` px tall and puts it on `at` (else the place's corner, from the CSS). */
+function putLane(el: HTMLElement, size: number, at: { left: number; bottom: number } | null) {
+  const ground = groundPx(size);
+  const s = el.style;
+  s.setProperty('--lane-w', `${laneWidth(size)}px`);
+  s.setProperty('--strip-h', `${stripHeight(size)}px`);
+  s.setProperty('--ground', `${ground}px`);
+  s.setProperty('--crab-top', `${ground + size + 10}px`);
+  s.left = at ? `${at.left}px` : '';
+  s.right = at ? 'auto' : '';
+  s.bottom = at ? `${at.bottom}px` : '';
+}
+
+/** Puts the bubble (relative to the lane) and points its tail at the crab. */
+function putBubble(el: HTMLElement, b: BubblePlace, laneW: number, fromLeft: boolean) {
+  el.style.setProperty('--bubble-x', `${b.x}px`);
+  el.style.setProperty('--bubble-w', `${b.width}px`);
+  el.style.setProperty('--tail-x', `${Math.round(laneW / 2 - b.x - 7)}px`);
+  el.dataset.side = fromLeft ? 'left' : 'right';
+}
+
+/**
+ * Tries each layout in turn: puts the lane and the bubble, measures them, and keeps the first layout that covers
+ * nothing in `avoid` (the bubble may get narrower, and slide, to keep clear: spot.ts fitBubble). This runs in a layout
+ * effect, before the browser paints, so the layouts tried are never seen.
+ */
+function settle(el: HTMLElement, o: { layouts: readonly Layout[]; standOn?: string; avoid: readonly string[]; beside: boolean }): Fit {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const anchor = o.standOn ? document.querySelector(o.standOn)?.getBoundingClientRect() : undefined;
+  const theirs: Box[] = o.avoid.flatMap((sel) => [...document.querySelectorAll(sel)].map((e) => e.getBoundingClientRect()));
+  // the bubble's wrapper has no transform: the bubble itself scales in, and a box taken mid-animation would be too small
+  const live = el.querySelector('.glow-says-live');
+  for (const layout of o.layouts) {
+    const size = layout.size ?? crabSize(vw);
+    putLane(el, size, anchor && anchor.width > 0 ? standOnBox(anchor, { width: vw, height: vh }, size, groundPx(size)) : null);
+    el.toggleAttribute('data-compact', !!layout.compact);
+    const lane = el.getBoundingClientRect();
+    if (theirs.some((t) => overlaps(lane, t))) continue;
+    const opts = { beside: o.beside, fromLeft: bubbleFromLeft(lane, vw), max: layout.bubble ?? (o.beside ? BUBBLE_BESIDE_PX : BUBBLE_ABOVE_PX) };
+    const hit: Box[] = [];
+    let bubble: BubblePlace | null = bubbleAt(lane, vw, opts);
+    while (bubble) {
+      putBubble(el, bubble, lane.width, opts.fromLeft);
+      const mine = live?.getBoundingClientRect();
+      const now = mine ? theirs.filter((t) => overlaps(mine, t)) : [];
+      if (!now.length) return { size };
+      if (now.some((t) => hit.includes(t))) break;           // narrower did not clear it: try the next layout
+      hit.push(...now);
+      bubble = fitBubble(lane, hit, vw, opts);
+    }
+  }
+  return 'away';
+}
+
+const sameFit = (a: Fit | null, b: Fit) => a === b || (typeof a === 'object' && a !== null && typeof b === 'object' && a.size === b.size);
+const dialogOpen = () =>
+  [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open]')].some((d) => d.getClientRects().length > 0);
+
 /**
  * Glow in one place of the app: Pica's crab (Mascot) in a lane just wider than itself, with its speech bubble
- * above it. MascotHost picks the place and the lines, e.g. on Clipurile mele:
+ * above or beside it. MascotHost picks the place and the lines, e.g. on Clipurile mele:
  *
- *     <MascotSpot place="clips" lines={SCRIPTS.clipsFirstRun} once="clips-tips" standOn=".probes-legend" offerShow />
+ *     <MascotSpot place="clips" lines={SCRIPTS.clipsFirstRun} tips once="clips-tips" standOn=".probes-legend" offerShow />
  *
  * - While a line shows the crab stands (it may hop for a happy line); the lane is too narrow for it to walk away.
- * - The crab is decorative (aria-hidden); the bubble sits in an aria-live="polite" region.
+ * - The crab is decorative (aria-hidden); the bubble sits in an aria-live="polite" region, above the crab's tap area.
+ * - Escape closes the bubble wherever the keyboard is, unless a dialog is open; when the bubble or the "Arată-l pe
+ *   Glow" link goes away with the keyboard in it, the keyboard goes back where it came from.
  * - "Ascunde-l pe Glow" hides Glow everywhere (prefs.ts); hidden, no Mascot is mounted, so no WebGL is created.
+ *   Nor is one before Glow is measured, or where it stays away.
  * - Reduced motion: Mascot shows a still pose; the bubble appears without animation.
  * - Never on staff screens or over the studio's agents: MascotHost places it on fan screens only (places.ts),
  *   and `avoid` keeps it off the before/after videos.
  */
-export function MascotSpot({ place, lines, once, standOn, avoid, offerShow, beside }: MascotSpotProps) {
+export function MascotSpot({ place, lines, tips, once, standOn, avoid, layouts = ONE_LAYOUT, offerShow, beside }: MascotSpotProps) {
   const hidden = useMascotHidden();
   const spot = useRef<HTMLDivElement>(null);
   const showLink = useRef<HTMLButtonElement>(null);
   const focusShow = useRef(false);
+  const back = useRef<HTMLElement | null>(null);
   const [ready, setReady] = useState(false);
-  const [, setResized] = useState(0);
-  const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null);
-  const [fromLeft, setFromLeft] = useState(true);
-  const [blocked, setBlocked] = useState(false);
-  const [open, setOpen] = useState(() => lines.length > 0 && !(once && readFlag(seenKey(once))));
+  const [, setMeasure] = useState(0);
+  const [fit, setFit] = useState<Fit | null>(null);       // null: not measured yet, so no crab (and no WebGL) yet
+  const [open, setOpen] = useState(() => lines.length > 0 && !(once && wasSeen(once)));
   const [step, setStep] = useState(0);
   const [calm, setCalm] = useState(false);
 
-  const size = crabSize(window.innerWidth);
-  const ground = groundPx(size);
+  const size = fit !== null && fit !== 'away' ? fit.size : 0;   // 0: not measured yet, or Glow stays away
+  const shown = size > 0;
   const current = ready && open ? lines[Math.min(step, lines.length - 1)] : undefined;
 
   // the crab's mood: what the line is about, standing while it talks; one hop for a happy line, then it stands
@@ -70,58 +153,90 @@ export function MascotSpot({ place, lines, once, standOn, avoid, offerShow, besi
   }, [base, step]);
   const mood: CrabMood = base === 'celebrate' && calm ? 'idle' : base;
 
-  // come in after the screen's entrance, then follow the window's size
+  // come in after the screen's entrance
   useEffect(() => {
     const t = window.setTimeout(() => setReady(true), INTRO_MS);
-    let raf = 0;
-    const onResize = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => setResized((n) => n + 1)); };
-    window.addEventListener('resize', onResize);
-    return () => { window.clearTimeout(t); cancelAnimationFrame(raf); window.removeEventListener('resize', onResize); };
+    return () => window.clearTimeout(t);
   }, []);
 
-  // where the lane goes: on top of `standOn`, else the place's corner (CSS); then which way the bubble opens and
-  // whether Glow would cover anything in `avoid`. Runs after every render (a few rects): only changes cause a render.
-  useLayoutEffect(() => {
+  // measure again when the window, the anchor, what Glow avoids or the screen change size (late fonts, new content)
+  const avoidKey = (avoid ?? []).join(',');
+  useEffect(() => {
     if (!ready) return;
-    const anchor = standOn ? document.querySelector(standOn)?.getBoundingClientRect() : undefined;
-    const next = anchor && anchor.width > 0 ? standOnBox(anchor, { width: window.innerWidth, height: window.innerHeight }, size, ground) : null;
-    if (next?.left !== pos?.left || next?.bottom !== pos?.bottom) { setPos(next); return; }   // measure again once placed
+    let raf = 0;
+    const again = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => setMeasure((n) => n + 1)); };
+    const ro = new ResizeObserver(again);
+    for (const sel of [standOn, ...avoidKey.split(','), 'main.e-screen']) if (sel) document.querySelectorAll(sel).forEach((e) => ro.observe(e, { box: 'border-box' }));
+    window.addEventListener('resize', again);
+    return () => { ro.disconnect(); cancelAnimationFrame(raf); window.removeEventListener('resize', again); };
+  }, [ready, standOn, avoidKey]);
+
+  // where Glow goes, after every render (a few boxes; only a change causes another render)
+  useLayoutEffect(() => {
     const el = spot.current;
-    if (!el) return;
-    const lane = el.getBoundingClientRect();
-    const left = bubbleFromLeft(lane, window.innerWidth);
-    if (left !== fromLeft) setFromLeft(left);
-    // the bubble's box from its wrapper, which has no transform: the bubble itself scales in, and a rect taken
-    // mid-animation would be too small (it once let the bubble cover a video's corner)
-    const mine = [lane, el.querySelector('.glow-says-live')?.getBoundingClientRect()].filter((r): r is DOMRect => !!r);
-    const theirs = (avoid ?? []).flatMap((sel) => [...document.querySelectorAll(sel)].map((e) => e.getBoundingClientRect()));
-    const hit = mine.some((m) => theirs.some((t) => overlaps(m, t)));
-    if (hit !== blocked) setBlocked(hit);
+    if (!ready || !el) return;
+    const next = settle(el, { layouts, standOn, avoid: avoid ?? [], beside: !!beside });
+    setFit((prev) => (sameFit(prev, next) ? prev : next));
   });
 
-  // after "Ascunde-l pe Glow", the keyboard lands on "Arată-l pe Glow" (where offered)
-  useEffect(() => { if (hidden && focusShow.current) { focusShow.current = false; showLink.current?.focus(); } }, [hidden]);
+  /** The keyboard goes back where it was before it came into Glow, else to the screen itself; never to the page's top. */
+  const focusBack = () => {
+    const to = back.current?.isConnected ? back.current : null;
+    to?.focus({ preventScroll: true });
+    if (to && document.activeElement === to) return;
+    const screen = document.querySelector<HTMLElement>('main.e-screen');
+    if (!screen) return;
+    if (!screen.hasAttribute('tabindex')) { screen.tabIndex = -1; screen.dataset.glowFocus = ''; }
+    screen.focus({ preventScroll: true });
+  };
+  /** Call before the bubble or the link goes away: with the keyboard in it, it would land on the page's top. */
+  const leaving = () => { if (spot.current?.contains(document.activeElement)) focusBack(); };
+  const onFocus = (e: FocusEvent) => {
+    const from = e.relatedTarget;
+    if (from instanceof HTMLElement && !spot.current?.contains(from)) back.current = from;
+  };
 
-  const markSeen = () => { if (once) writeFlag(seenKey(once), true); };
-  const close = () => { setOpen(false); markSeen(); };
-  const hide = () => { markSeen(); setOpen(false); focusShow.current = true; setMascotHidden(true); };
+  const close = () => { leaving(); setOpen(false); if (once) markSeen(once); };
+  const hide = () => {
+    if (once) markSeen(once);
+    if (offerShow) focusShow.current = !!spot.current?.contains(document.activeElement);   // then onto "Arată-l pe Glow"
+    else leaving();
+    setOpen(false);
+    setMascotHidden(true);
+  };
+  const show = () => { leaving(); setMascotHidden(false); };
+
+  // after "Ascunde-l pe Glow", the keyboard lands on "Arată-l pe Glow" (where offered and Glow fits)
+  useEffect(() => {
+    if (!hidden || !focusShow.current) return;
+    focusShow.current = false;
+    if (showLink.current) showLink.current.focus(); else focusBack();
+  });
+
+  // Escape closes the bubble wherever the keyboard is, unless something else took it or a dialog is open
+  const closeNow = useRef(close);
+  closeNow.current = close;
+  const speaking = !!current && shown && !hidden;
+  useEffect(() => {
+    if (!speaking) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || dialogOpen()) return;
+      e.preventDefault();
+      closeNow.current();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [speaking]);
 
   if (hidden && !offerShow) return null;
-  const style = {
-    pointerEvents: 'none',
-    '--lane-w': `${laneWidth(size)}px`,
-    '--strip-h': `${stripHeight(size, ground)}px`,
-    '--ground': `${ground}px`,
-    '--crab-top': `${ground + size + 10}px`,
-    ...(pos && { left: pos.left, right: 'auto', bottom: pos.bottom }),
-  } as CSSProperties;
-  const cls = `glow-spot glow-spot--${place} ${fromLeft ? 'glow-from-left' : 'glow-from-right'}${beside ? ' glow-beside' : ''}${blocked ? ' is-blocked' : ''}`;
+  const cls = `glow-spot glow-spot--${place}${beside ? ' glow-beside' : ''}${shown ? '' : ' is-blocked'}`;
 
+  // geometry (CSS variables, left / bottom, data-side, data-compact) is set by settle(), not by React
   if (hidden) {
     return (
-      <div ref={spot} className={cls} style={style} data-ready={ready || undefined}>
-        {ready && !blocked && (
-          <button ref={showLink} type="button" className="glow-show" onClick={() => setMascotHidden(false)}>
+      <div ref={spot} className={cls} style={{ pointerEvents: 'none' }} data-ready={ready || undefined} onFocus={onFocus}>
+        {shown && (
+          <button ref={showLink} type="button" className="glow-show" onClick={show}>
             <img src={CRAB_PNG} alt="" width={22} height={22} />Arată-l pe Glow
           </button>
         )}
@@ -129,13 +244,13 @@ export function MascotSpot({ place, lines, once, standOn, avoid, offerShow, besi
     );
   }
   return (
-    <div ref={spot} className={cls} style={style} data-ready={ready || undefined}>
+    <div ref={spot} className={cls} style={{ pointerEvents: 'none' }} data-ready={ready || undefined} onFocus={onFocus}>
       <div className="glow-crab" aria-hidden="true">
-        {ready && !blocked && <Mascot mood={mood} size={size} />}
+        {shown && <Mascot mood={mood} size={size} />}
       </div>
       <div className="glow-says-live" aria-live="polite">
         {current && (
-          <MascotSays line={current} step={step} total={lines.length} onNext={() => setStep((s) => s + 1)} onClose={close} onHide={hide} />
+          <MascotSays line={current} step={step} total={lines.length} tips={tips} onNext={() => setStep((s) => s + 1)} onClose={close} onHide={hide} />
         )}
       </div>
     </div>
