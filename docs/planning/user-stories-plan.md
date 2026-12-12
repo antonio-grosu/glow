@@ -9,9 +9,9 @@ How to read this file:
 
 1. [System map](#1-system-map): what the code is today
 2. [Gap analysis](#2-gap-analysis-per-story): what each story already has and what is missing
-3. [Enhanced user stories](#3-enhanced-user-stories) US-01 … US-20
-4. [Backend tickets](#4-backend-tickets) BE-01 … BE-22, API contract first
-5. [Frontend tickets](#5-frontend-tickets) FE-01 … FE-19
+3. [Enhanced user stories](#3-enhanced-user-stories) US-01 … US-21
+4. [Backend tickets](#4-backend-tickets) BE-01 … BE-23, API contract first
+5. [Frontend tickets](#5-frontend-tickets) FE-01 … FE-20
 6. [Assignments and Planka placement](#6-assignments-and-planka-placement)
 7. [Assumptions, open questions and risks](#7-assumptions-open-questions-and-risks)
 
@@ -42,13 +42,14 @@ How they map to the stories below:
 | 9. *(team decision, 2026-12-12)* Email and password instead of SMS | **US-01** rewritten · **US-18** Reset a forgotten password *(follows from it)* |
 | 10. *(team request, 2026-12-12)* Gamified perks with a mascot | **US-19** Play along with Licu, GLOW's mascot · FE-07 rewritten as a constellation |
 | 11. *(added 2026-12-12)* CHOIR, step 4 of the stage demo (CLAUDE.md §10), left out of the first plan | **US-20** One CHOIR clip from many phones at the same chorus |
+| 12. *(added 2026-12-12)* GLOW's LLM planning step (CLAUDE.md §5, milestone 6), left out of the first plan | **US-21** GLOW plans the edit with an LLM, inside the rules |
 
 Stories were split wherever a team story was over 8 points (INVEST). US-01 is the only story the team did not write. It is
 a technical enabler (accounts and roles) that five of the team's stories need, and it is marked as such.
 
-> **Timing.** The hackathon is today and tomorrow (12–13 Dec 2026, 24 h). The whole plan is 120 ticket points; the
-> **Must** stories are 46. Section 6 proposes the cut line. CHOIR is now US-20. DIRECTOR and the LLM planning step
-> (CLAUDE.md milestones 6–7) are still not planned here, but they compete for the same hours.
+> **Timing.** The hackathon is today and tomorrow (12–13 Dec 2026, 24 h). The whole plan is 127 ticket points; the
+> **Must** stories are 53. Section 6 proposes the cut line. CHOIR is US-20 and the LLM planning step is US-21. DIRECTOR
+> (CLAUDE.md milestone 7) is still not planned here, but it competes for the same hours.
 
 ### Team decisions (2026-12-12)
 
@@ -1128,6 +1129,65 @@ chorus, so that the festival's and the artist's accounts get a post that shows t
 
 ---
 
+### US-21 · GLOW plans the edit with an LLM, inside the rules *(milestone 6)*
+
+**Where it comes from:** CLAUDE.md §5 (GLOW, the orchestrator, "asks an LLM (tool calling) to produce an Edit Decision
+List … Validates the EDL, then renders"), §9 milestone 6, and HOOK's note that "the LLM writes better captions from the
+same facts". Added on 2026-12-12: the first plan left it out.
+
+**Story:** As a **fan**, I want GLOW's AI to choose the moments and write the caption of my clip from what the agents
+measured, and tell me why it cut where it did, so that my clip feels made for me and I trust what GLOW did with my video.
+
+**Priority:** Must · **Estimate:** 8 (7) · **Tickets:** BE-23, FE-20
+
+**Why Must:** the rule-based edit already works, but the LLM is the "AI agents" part the jury will look for, and
+CLAUDE.md §5 defines GLOW by it.
+
+**How it works (v1)**
+
+1. The agents run as today: SYNC → SENT → POW → HOOK, or CREW / CHOIR → HOOK. Their EDL is the **rule-based plan**.
+2. GLOW sends the LLM a compact list of facts plus that plan:
+   - facts: the event, the artist and song only when SYNC is `ok`, SENT's peaks, beats and drops, LOOK's unusable stretches, the official cameras that can be used;
+   - the rule-based plan;
+   - the fixed rules: CLAUDE.md §4, the style guide, the EDL schema.
+3. The LLM returns an EDL through a tool, with a plain-language reason for its changes. Examples of what it may change:
+   - a better caption;
+   - a different opening moment among SENT's peaks;
+   - where a cutaway goes;
+   - the clip's start and end.
+4. `glow.edl.validate()` checks it. Problems go back to the LLM in plain words, and it gets at most 2 more tries.
+5. If the LLM still fails, does not answer in time, refuses, or no API key is set, GLOW renders the rule-based plan and says so. **The demo can never break because of the LLM.**
+
+**Acceptance criteria**
+
+1. **Given** a fan clip, **when** GLOW runs, **then** the studio shows a "GLOW planifică montajul" step between HOOK and the render, with a one-line result (e.g. "GLOW: deschid cu țipătul de la drop, caption nou").
+2. **Given** the LLM's EDL passes the validator, **then** it is rendered and passes every `glow.verify` check, exactly like a rule-based EDL.
+3. **Given** the LLM's EDL breaks a rule (fan footage under 60%, an official camera while SYNC is not `ok`, sound that was never recorded…), **then** the problems go back to the LLM, and after at most 3 tries in total GLOW uses the rule-based plan.
+4. **Given** the LLM fails, times out, refuses, or no key is set, **then** the rule-based plan is rendered, the run report says "plan: reguli", and the clip is still ready within the 2-minute target.
+5. **Given** a finished clip, **when** I open the result, **then** I see "De ce așa" with 2–4 short reasons in Romanian, taken from the LLM's report (or from the rules' reasons when the rules planned it).
+6. **Given** the caption, **then** it uses only facts GLOW measured or was given: it names the artist and song only when SYNC is `ok`, and keeps HOOK's limits (≤ 90 characters, ≤ 3 lines, every character drawable).
+7. **Given** any run, **then** `glow.json` records which plan was used (`llm` or `rules`), the number of tries, the validator's problems, the tokens used and the seconds taken.
+
+**Edge cases and validation**
+
+- The LLM never sees raw audio or video, only the agents' measured facts (CLAUDE.md §11: debuggable, explainable).
+- An EDL that refers to a file, camera or moment not in the facts is refused by the validator (cuts outside the files, sources that do not exist).
+- The same clip run twice may get a different caption. That is accepted; the rules' plan stays deterministic.
+
+**Non-functional**
+
+- Performance: the planning step adds at most 20 s per clip and keeps the whole run under 2 minutes (CLAUDE.md §7). On timeout, the rules' plan is used.
+- Cost: the fixed rules and schema are cached (prompt caching), and only the clip's compact facts change per request. Tokens and cost per clip are logged.
+- Privacy: no faces or images go to the LLM; the facts are numbers and labels. The server's API key lives in its git-ignored env file.
+- Honesty (CLAUDE.md §4.3): the LLM can only rearrange real footage and change gains within the validator's limits. It cannot add sound or footage.
+
+**Out of scope:** the LLM watching the video (vision), choosing official cameras that POW did not offer, a chat with
+the fan about the edit, fine-tuning, and ECHO's learning loop.
+
+**Dependencies:** none. It wraps the agents and the validator that are already merged. Fans see the reasons once FE-20 is built.
+
+---
+
 ## 4. Backend tickets
 
 ### API conventions (apply to every ticket)
@@ -1910,6 +1970,40 @@ chorus, so that the festival's and the artist's accounts get a post that shows t
   - The render was watched and listened to.
   - The placeholder CHOIR clip in the web app can be replaced by this render, labelled with what it really is.
 
+### BE-23 · GLOW's LLM planning step: EDL by tool call, validated, with a fallback to the rules
+
+- **Parent:** US-21 · **Assignee:** Antonio Grosu · **Estimate:** 5 · **Depends on:** none (the agents, `glow/edl.py` and `glow/orchestrator.py` are merged)
+- **Description:** a planner between HOOK and the render, for every flow (`run`, `run_crew`, `run_choir`). It asks Claude
+  for an EDL through a tool call, checks it with `glow.edl.validate()`, returns the problems for at most 2 more tries,
+  and falls back to the rule-based EDL on any failure.
+- **Start from:** `glow/planner.py` (new), `glow/orchestrator.py` (`run`, `run_crew`, `run_choir`: the line `edl = hook["_edl"]`), `glow/edl.py` (`validate`, `compute_metrics`; `python -m glow.edl schema` gives the JSON Schema), `glow/agents/hook.py` (caption rules), `style/beachplease_style.md`, `CLAUDE.md` §4–§6, `requirements.txt` (`anthropic==2.18.0`, already pinned), `tests/test_planner.py` (new)
+- **Contract (Python):**
+  - `planner.plan(rule_edl, facts, run_dir, timeout_s=20) -> {"edl", "used": "llm" | "rules", "tries", "problems", "reasons": [...], "tokens": {...}, "seconds", "why_rules": str | None}`. It writes `runs/<run_id>/planner.json` (the facts sent, every reply, the validator's problems) so the step can be debugged.
+  - `planner.facts(sync, sent, pow_or_crew_or_choir, hook, metadata) -> dict`: a compact summary of the agents' results, not the raw bins.
+  - In each `run*`, `edl = planner.plan(hook["_edl"], …)["edl"]`, reported as a step `{"step": "plan", "line": "GLOW: …"}`. Nothing else in the orchestrator changes, which keeps merges with other branches simple.
+- **Claude API** (from the `claude-api` reference, checked 2026-12-12):
+  - **Model and thinking:** `claude-opus-5-5` with adaptive thinking. Set `output_config.effort` explicitly (start at `medium`, the model's default, and measure `high`). Non-streaming, `max_tokens` around 16000.
+  - **No forced tool calls:** forced `tool_choice` (`any` / `tool`) returns a 400 on this model. Use one strict tool, `submit_edl`, with `strict: true`, `additionalProperties: false` and `required` fields, `tool_choice` `auto`, and a system prompt that tells the model to answer only by calling `submit_edl`.
+  - **Validation:** validate the tool input yourself with `glow.edl.parse()` and `validate()`. If the EDL schema cannot be made strict-compatible, keep the tool non-strict and rely on the same local validation.
+  - **Retry loop:** send the validator's problems back as a `tool_result` with `is_error: true`, then ask again. 3 tries in total.
+  - **Refusals:** check `stop_reason` before reading content (`refusal`, `max_tokens`). Turn on the server-side refusal fallback: the beta endpoint, `betas=["server-side-fallback-2026-07-01"]`, `fallbacks="default"`.
+  - **Prompt caching:** the fixed rules, the style guide and the tool schema go first, with `cache_control`; the clip's facts go after. Check `usage.cache_read_input_tokens` on the second clip.
+  - **Timeouts and errors:** `client.with_options(timeout=…, max_retries=1)`. `anthropic.APIConnectionError`, `APITimeoutError`, `RateLimitError` and `APIStatusError` all fall back to the rules. A missing key falls back without calling.
+  - **Credentials:** `ANTHROPIC_API_KEY` in the server's git-ignored env file; locally, `ant auth login` or the key.
+- **Subtasks:**
+  - [ ] `planner.facts()`: a compact, deterministic summary of the agents' results (sorted keys, rounded numbers, so the cache and tests stay stable)
+  - [ ] System prompt from CLAUDE.md §4 and §6 and the style guide; the `submit_edl` tool from the EDL schema, plus a `reasons` field in Romanian
+  - [ ] Call, local validation, and up to 2 retries with the validator's problems as `is_error` tool results
+  - [ ] Fallback to the rules on a refusal, timeout, API error, missing key or 3 failed tries; `why_rules` says which
+  - [ ] Caption check: artist and song only when SYNC is `ok`, plus HOOK's length, line and character limits
+  - [ ] Hook `planner.plan` into `run`, `run_crew` and `run_choir`, with the `plan` step; record it in `glow.json` and `planner.json`
+  - [ ] Tests with a fake Claude client (no network): a valid EDL, an invalid one fixed on retry, still invalid after 3 tries, timeout, refusal, no key
+  - [ ] On the real API with the 6 synthetic phones: every render passes `glow.verify`, watched and listened to; tokens, cost and seconds per clip in the PR
+- **Done when:**
+  - All 6 synthetic phones are planned by the LLM, pass the validator and every `glow.verify` check, and were watched and listened to (CLAUDE.md §11).
+  - Run without a key, the same command renders the rules' plan, reports `used: "rules"`, and takes the same time as today.
+  - The PR reports tokens, cost and the planner's seconds per clip, and shows two clips' captions and reasons side by side with the rules' version.
+
 ---
 
 ## 5. Frontend tickets
@@ -2248,6 +2342,20 @@ chorus, so that the festival's and the artist's accounts get a post that shows t
   - [ ] Tests: level and quest calculation, one celebration per perk, the watermark on DEMO cards
 - **Done when:** in Chrome (desktop and 390 px), linking a first post (mocks, then the real API) raises the level, shows the celebration once, and "Distribuie" downloads or shares a card with the right badge; a DEMO perk's card carries the watermark.
 
+### FE-20 · Show GLOW's planning step and "De ce așa" (why this edit)
+
+- **Parent:** US-21 · **Assignee:** Steze Stez · **Estimate:** 2 · **API:** BE-23 (the SSE `plan` step; `planner.json` through the run's files)
+- **Description:** in the studio, GLOW's planning appears as its own step after HOOK. On the result screen, the fan sees
+  2–4 short reasons for the edit, from the LLM or from the rules.
+- **Start from:** `web/src/shared/pipeline.ts` (the studio script), `web/src/e/core/CoreStudio.tsx`, `web/src/shared/backend.ts` (events and files), `web/src/e/screens/Result.tsx`, `web/src/shared/mocks/`
+- **Subtasks:**
+  - [ ] Mocks: a `plan` step and `planner.json` with `used: "llm"`, with `used: "rules"`, and with no file (older runs)
+  - [ ] Studio: a GLOW "planifică montajul" step between HOOK and the render, with its one-line result
+  - [ ] Result: "De ce așa" with 2–4 reasons; a small "plan din reguli" note when the rules planned it
+  - [ ] Simulated mode keeps today's labelled behaviour
+  - [ ] Tests: step mapping, reasons with and without the LLM
+- **Done when:** in Chrome (desktop and 390 px), a live run shows the planning step and the reasons; a run without the LLM shows the rules' reasons and the note.
+
 ---
 
 ## 6. Assignments and Planka placement
@@ -2301,18 +2409,20 @@ Each person owns one coherent area, so nobody alternates between unrelated ticke
 | FE-16 Terms at sign-up | 2 | | | ✔ | |
 | BE-21 Password reset by email | 2 | | ✔ | | |
 | BE-22 CHOIR agent (montage) | 5 | ✔ | | | |
+| BE-23 LLM planning step (EDL by tool call, fallback to rules) | 5 | ✔ | | | |
 | FE-17 Forgot-password and reset screens | 2 | | | ✔ | |
 | FE-18 Licu, the mascot | 3 | | | ✔ | |
 | FE-19 Glow levels, quests, celebration, share card | 3 | | | | ✔ |
-| **Total** | **120** | **36** | **31** | **26** | **27** |
+| FE-20 Planning step + "De ce așa" | 2 | | | | ✔ |
+| **Total** | **127** | **41** | **31** | **26** | **29** |
 
-Backend 67 points, frontend 53. David and Steze differ by 1 point. Antonio has 5 more than Razvan because of CHOIR (BE-22), which can start now, while most of his other cards wait on BE-02.
+Backend 72 points, frontend 55. David and Steze differ by 3 points. Antonio has 10 more than Razvan because of CHOIR (BE-22) and the LLM planning step (BE-23): both can start now, while most of his other cards wait on BE-02. If Razvan frees up first, BE-23 can move to him.
 
 ### Priority and the cut line (24-hour hackathon)
 
 | Order | Stories | Points | Why |
 | --- | --- | --- | --- |
-| **1 · Must** | US-01, US-17, US-14, US-02, US-03, US-11, US-20 | 46 | The demo flow (CLAUDE.md §10: upload → live agents → before/after) on real accounts. Fans accept the terms, and a staff member uploads the event's reference first, because no fan upload works without one. Plus the ECHO panel the demo script requires. |
+| **1 · Must** | US-01, US-17, US-14, US-02, US-03, US-11, US-20, US-21 | 53 | The demo flow (CLAUDE.md §10: upload → live agents → before/after) on real accounts. Fans accept the terms, and a staff member uploads the event's reference first, because no fan upload works without one. Plus the ECHO panel the demo script requires. |
 | **2 · Should** | US-04, US-05 (simulated provider), US-13, US-15, US-18, US-08, US-09, US-10, US-12 | 50 | Measurable reach on stage (link + stats, GLOW vs posts without GLOW), speed at scale (cache), CREW (milestone 7), and the staff queue the festival can use right away |
 | **3 · Could** | US-06, US-07, US-19, US-16 | 24 | Need TikTok's sandbox or review (US-06), and the festival's approval of real perks (US-07, US-16). US-19 (Licu) builds on US-07, but Licu alone is a good pitch moment: worth a slot if the Must work is done early. |
 
@@ -2325,9 +2435,9 @@ Backend 67 points, frontend 53. David and Steze differ by 1 point. Antonio has 5
 
 | Board | Cards | List |
 | --- | --- | --- |
-| **User Stories** | US-01 … US-20 (20 cards, unassigned) | **Backlog** |
-| **Backend** | BE-01 … BE-22 (22 cards) | **Backlog** |
-| **Frontend** | FE-01 … FE-19 (19 cards) | **Backlog** |
+| **User Stories** | US-01 … US-21 (21 cards, unassigned) | **Backlog** |
+| **Backend** | BE-01 … BE-23 (23 cards) | **Backlog** |
+| **Frontend** | FE-01 … FE-20 (20 cards) | **Backlog** |
 
 - Story cards hold: the story, acceptance criteria (also as card tasks), edge cases, non-functional requirements, out of scope, assumptions and open questions, and a "Tickets" section linking the BE/FE cards.
 - Ticket cards hold: the parent story link, priority, estimate, assignee, description, contract, start-from paths, and the common and specific Definition of Done; subtasks as card tasks.
@@ -2338,7 +2448,7 @@ Backend 67 points, frontend 53. David and Steze differ by 1 point. Antonio has 5
 
 Planka was synced with this plan on 2026-12-12 (all story and ticket cards checked one by one against this file).
 The team's own additions on the boards (the "In progress", "In Review" and "Done" lists, and notes) are left alone.
-US-19, FE-18 and FE-19 (Licu and the gamified perks), the new FE-07, and US-20 with BE-22 (CHOIR) were added after that sync, the same day.
+US-19, FE-18 and FE-19 (Licu and the gamified perks), the new FE-07, US-20 with BE-22 (CHOIR), and US-21 with BE-23 and FE-20 (the LLM planning step) were added after that sync, the same day.
 
 ---
 
