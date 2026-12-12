@@ -12,7 +12,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
   sessionStorage.clear();
   location.hash = '#/clips';
-  setState({ signedIn: true });
+  setState({ user: { id: 'u_1', role: 'fan', display_name: null, email_masked: 'a•••@gmail.com' } });
 });
 
 afterEach(() => {
@@ -40,6 +40,11 @@ describe('apiFetch', () => {
     await expect(apiFetch('/api/runs/x')).rejects.toMatchObject({ status: 404, code: null, message: "no run 'x'" });
   });
 
+  it('keeps the extra fields of the error body', async () => {
+    fetchMock.mockResolvedValue(json(429, { detail: 'too many', code: 'too_many_attempts', retry_after_s: 840 }));
+    await expect(apiFetch('/api/auth/login')).rejects.toMatchObject({ code: 'too_many_attempts', extra: { retry_after_s: 840 } });
+  });
+
   it('names the url and status when the body is not JSON', async () => {
     fetchMock.mockResolvedValue(new Response('Bad Gateway', { status: 502 }));
     await expect(apiFetch('/api/clips')).rejects.toMatchObject({ status: 502, code: null, message: '/api/clips: HTTP 502' });
@@ -50,7 +55,7 @@ describe('apiFetch', () => {
     fetchMock.mockResolvedValue(json(401, { detail: 'signed out', code: 'not_signed_in' }));
     await expect(apiFetch('/api/clips')).rejects.toMatchObject({ status: 401 });
     expect(sessionStorage.getItem('glow.returnTo')).toBe('#/result/fan_01');
-    expect(getState().signedIn).toBe(false);
+    expect(getState().user).toBeNull();
     expect(location.hash).toBe('#/login');
   });
 

@@ -6,10 +6,10 @@ import { answerFromMocks } from './mocks';
 import { go, parse } from './router';
 import { setState } from './store';
 
-const RETURN_ROUTE_KEY = 'glow.returnTo';
+export const RETURN_ROUTE_KEY = 'glow.returnTo';
 
 export class ApiError extends Error {
-  constructor(readonly status: number, readonly code: string | null, message: string) {
+  constructor(readonly status: number, readonly code: string | null, message: string, readonly extra: Record<string, unknown> = {}) {
     super(message);
     this.name = 'ApiError';
   }
@@ -17,15 +17,15 @@ export class ApiError extends Error {
 
 export async function failure(response: Response, url: string): Promise<ApiError> {
   const body = await response.json().catch(() => null);
-  const code = typeof body?.code === 'string' ? body.code : null;
-  const message = typeof body?.detail === 'string' ? body.detail : `${url}: HTTP ${response.status}`;
-  return new ApiError(response.status, code, message);
+  const { detail, code, ...extra } = body && typeof body === 'object' && !Array.isArray(body) ? body : ({} as Record<string, unknown>);
+  const message = typeof detail === 'string' ? detail : `${url}: HTTP ${response.status}`;
+  return new ApiError(response.status, typeof code === 'string' ? code : null, message, extra);
 }
 
 function sendToSignIn() {
   if (parse(location.hash).name === 'login') return;
   sessionStorage.setItem(RETURN_ROUTE_KEY, location.hash);
-  setState({ signedIn: false });
+  setState({ user: null });
   go('/login');
 }
 
