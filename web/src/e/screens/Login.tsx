@@ -83,13 +83,13 @@ function AccountForm({ leaving, onSignedIn }: { leaving: boolean; onSignedIn: (u
   const [showPassword, setShowPassword] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [busy, setBusy] = useState(false);
-  const [lock, setLock] = useState<{ email: string; until: number } | null>(null);
+  const [lock, setLock] = useState<{ mode: Mode; email: string; until: number } | null>(null);
   const lockLeftS = useSecondsLeft(lock?.until ?? null);
   const emailInput = useRef<HTMLInputElement>(null);
   useEffect(() => { const id = setTimeout(() => emailInput.current?.focus(), 1800); return () => clearTimeout(id); }, []);
 
   const signup = mode === 'signup';
-  const waitS = !signup && lock?.email === email.trim().toLowerCase() ? lockLeftS : 0;
+  const waitS = lock?.mode === mode && (signup || lock.email === email.trim().toLowerCase()) ? lockLeftS : 0;
   const rules = passwordRules(password);
   const ready = looksLikeEmail(email) && password.length > 0 && (!signup || rules.every((r) => r.ok));
 
@@ -106,7 +106,7 @@ function AccountForm({ leaving, onSignedIn }: { leaving: boolean; onSignedIn: (u
     } catch (error) {
       setBusy(false);
       if (error instanceof ApiError && error.code === 'too_many_attempts') {
-        setLock({ email: email.trim().toLowerCase(), until: Date.now() + Number(error.extra.retry_after_s ?? 60) * 1000 });
+        setLock({ mode, email: email.trim().toLowerCase(), until: Date.now() + Number(error.extra.retry_after_s ?? 60) * 1000 });
         return;
       }
       setProblem({ text: errorCopy(error), offerSignIn: error instanceof ApiError && error.code === 'email_taken' });
