@@ -4,7 +4,7 @@
 #   scripts/deploy.sh <ref> <base url>
 #   scripts/deploy.sh main https://glow.grosu-development.com
 #
-# The GitHub "Deploy" workflow runs it over SSH (scripts/deploy_ssh.sh); it runs by hand on the server too, from any
+# Run it by hand on the server (CD, .github/workflows/cd.yml, does a plain pull + rebuild instead), from any
 # folder: it deploys the repo it belongs to. docs/deploy.md has the setup. Needs git, docker compose, flock, curl and
 # python3 (the smoke test).
 #
