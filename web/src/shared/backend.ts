@@ -10,6 +10,7 @@ import type { CrewEdit } from './crewClips';
 import type { FestivalId } from './data';
 import { mediaUrl, useClipData, type Edl, type SentData, type SentPeak } from './media';
 import { simulatedInput, type ClipKind, type HookInfo, type RunInput, type SyncInfo } from './pipeline';
+import { planFromLine } from './plan';
 import { getState } from './store';
 import { uploadFile, type UploadProgress } from './upload';
 
@@ -170,7 +171,8 @@ function whyNotOk(e: Extract<BackendEvent, { state: 'finished' }>): string {
  * One GLOW run of the clip in the studio. live: follow the backend, on `follow` (a clip already on the server) or on
  * a new upload; otherwise (or when the backend is not ready) a simulated run from the placeholder data. A new attempt
  * starts a new run, or sends the followed clip again. A crew edit's SYNC and SENT stay with each angle until it is
- * finished (RunInput: null), then the soundtrack's are read.
+ * finished (RunInput: null), then the soundtrack's are read. HOOK's result is read again after GLOW's plan, which
+ * rewrites it when Claude changes the opening or the caption.
  */
 export function useGlowRun({ clipId, beforeSrc, clipName, attempt, live, follow = null, kind = 'solo' }: { clipId: string; beforeSrc: string; clipName: string; attempt: number; live: boolean; follow?: RunStart | null; kind?: ClipKind }): GlowRun {
   const placeholder = useClipData(follow ? null : clipId);
@@ -204,10 +206,12 @@ export function useGlowRun({ clipId, beforeSrc, clipName, attempt, live, follow 
         if (e.ok && crew) { void loadSync(); void loadSent(); }
         return update(e.ok ? { finished: true, afterSrc: runFile(id, 'final.mp4'), downloadSrc: `/api/clips/${id}/download` } : { error: whyNotOk(e), canRetry: !follow });
       }
+      if (e.state === 'started' && e.step === 'plan') found({ plan: null });
       if (e.state === 'done' && e.step === 'event' && e.line) found({ event: e.line });
       if (e.state === 'done' && e.step === 'sync') { if (crew) found({ sync: null }); else void loadSync(); }
       if (e.state === 'done' && e.step === 'sent') { if (crew) found({ sent: null }); else void loadSent(); }
-      if (e.state === 'done' && e.step === 'hook') void load<BackendHook>('hook.json', (h) => ({ hook: toHookInfo(h) }));
+      if (e.state === 'done' && (e.step === 'hook' || e.step === 'plan')) void load<BackendHook>('hook.json', (h) => ({ hook: toHookInfo(h) }));
+      if (e.state === 'done' && e.step === 'plan' && e.line) { const plan = planFromLine(e.line); if (plan) found({ plan }); }
       if (e.state === 'started' && e.step === 'render') void load<BackendEdl>('edit.edl.json', (edl) => ({ edl: toUiEdl(edl) }));
     };
 

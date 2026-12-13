@@ -649,3 +649,9 @@ a.btn-o { display: inline-flex; align-items: center; justify-content: center; co
 .redeem-badge { align-self: flex-start; font: 600 11px/1 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; padding: 5px 8px; border: 1px solid currentColor; border-radius: 3px; }
 .redeem-card.valid .redeem-badge { color: var(--acc); } .redeem-card.used .redeem-badge { color: #ff7a7a; } .redeem-card.demo .redeem-badge { color: #ffd36b; }
 .redeem-confirm { display: flex; flex-direction: column; gap: 10px; }
+
+.plan-reasons { margin-top: 20px; font-size: 13px; line-height: 1.5; }
+.plan-reasons h3 { margin: 0 0 4px; font-size: 16px; }
+.plan-reasons small { color: var(--mute); }
+.plan-reasons ul { margin: 8px 0 0; padding-left: 18px; }
+.plan-reasons li + li { margin-top: 6px; }

@@ -10,6 +10,7 @@ import { BeforeAfter, type BeforeAfterHandle } from '../BeforeAfter';
 import { PostLink } from './PostLink';
 import { PostStats } from './PostStats';
 import { sourceLabel, type Snapshot } from '../../shared/stats';
+import { PlanReasons } from './PlanReasons';
 import type { Post } from '../../shared/posts';
 
 const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
@@ -42,6 +43,7 @@ export function Result({ clipId, beforeSrc, afterSrc, downloadSrc, postClipId, r
         <ul className="did">
           {did.map(([k, n, b2, s]) => <li key={n} style={{ ['--c' as string]: AGENT[k as AgentId].color }}><span>{n}</span><b>{b2}</b><small>{s}</small></li>)}
         </ul>
+        {postClipId && <PlanReasons key={postClipId} runId={postClipId} />}
         {angles.length > 0 && <AngleThumbs angles={angles} shown={angle} onPick={setAngle} />}
         {unreadable && <p className="angles-note" role="status">Nu am putut încărca unghiurile crew-ului.</p>}
       </div>

@@ -1,14 +1,15 @@
 /**
  * The GLOW run as the studio plays it: a timed script of the agents' work, built from their results. In a live run
  * the results arrive from the backend one agent at a time and the script never plays ahead of them (replayLimit);
- * in a simulated run they are the placeholder data. SYNC -> SENT -> POW -> HOOK -> render; a crew edit has CREW in
- * POW's place, cutting between the friends' angles.
+ * in a simulated run they are the placeholder data. SYNC -> SENT -> POW -> HOOK -> GLOW's plan -> render; a crew edit
+ * has CREW in POW's place, cutting between the friends' angles.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentId } from './data';
 import { SET } from './data';
 import type { Edl, SentData, SentPeak } from './media';
 import { count, fmtT } from './format';
+import type { PlanStep } from './plan';
 
 export type RunKind = 'start' | 'log' | 'result' | 'done';
 export interface RunEvent {
@@ -25,9 +26,10 @@ export interface HookInfo { caption: string; from: number; kind: string; strengt
 /**
  * What the agents found so far; undefined until the agent has run. hook is null when HOOK found no moment to open with.
  * sync and sent are null when the agent ran but its answer cannot be read yet: a crew edit's SYNC and SENT results stay
- * with each angle on the server until the edit is finished, then the soundtrack's are read.
+ * with each angle on the server until the edit is finished, then the soundtrack's are read. plan stays undefined in a
+ * run from before GLOW's planning step.
  */
-export interface RunInput { event?: string; sync?: SyncInfo | null; sent?: SentData | null; edl?: Edl; hook?: HookInfo | null }
+export interface RunInput { event?: string; sync?: SyncInfo | null; sent?: SentData | null; edl?: Edl; hook?: HookInfo | null; plan?: PlanStep | null }
 
 export type ClipKind = 'solo' | 'crew';
 /** The agent that picks the shots: POW for a fan's own clip, CREW for a crew edit. */
@@ -35,8 +37,9 @@ export type Cutter = 'pow' | 'crew';
 
 export interface RunScript {
   cutter: Cutter;
+  hasPlan: boolean;
   events: RunEvent[];
-  windows: Record<'glow' | 'sync' | 'sent' | 'pow' | 'hook' | 'render', [number, number]>;
+  windows: Record<'glow' | 'sync' | 'sent' | 'pow' | 'hook' | 'plan' | 'render', [number, number]>;
   total: number;
   results: {
     sync?: SyncInfo | null;
@@ -47,14 +50,14 @@ export interface RunScript {
   };
 }
 
-const W = { glow: [0, 1.3], sync: [1.3, 5.9], sent: [5.9, 11.0], pow: [11.0, 15.4], hook: [15.4, 18.8], render: [18.8, 23.4] } as const;
+const W = { glow: [0, 1.3], sync: [1.3, 5.9], sent: [5.9, 11.0], pow: [11.0, 15.4], hook: [15.4, 18.8], plan: [18.8, 21.4], render: [21.4, 26.0] } as const;
 const HOLD_S = 0.7;
 
 export const MOMENT: Record<string, string> = {
   scream_drop: 'țipătul de la drop', scream: 'țipătul', singing_chorus: 'refrenul cântat', singing: 'cântatul', cheering: 'uralele',
 };
 
-export function buildRun({ sync, sent, edl, hook }: RunInput, clipKind: ClipKind = 'solo'): RunScript {
+export function buildRun({ sync, sent, edl, hook, plan }: RunInput, clipKind: ClipKind = 'solo'): RunScript {
   const cutter: Cutter = clipKind === 'crew' ? 'crew' : 'pow';
   const crew = cutter === 'crew';
   const ev: RunEvent[] = [];
@@ -87,13 +90,16 @@ export function buildRun({ sync, sent, edl, hook }: RunInput, clipKind: ClipKind
   if (crew) addCrewShots(add, ev, edl);
   else addPowShots(add, ev, edl);
 
-  addHookAndRender(add, edl, hook);
+  addHook(add, hook);
+  addPlan(add, plan);
+  addRender(add, edl);
 
   ev.sort((a, b) => a.at - b.at);
   return {
     cutter,
+    hasPlan: plan !== undefined,
     events: ev,
-    windows: { glow: [0, W.render[1]], sync: [...W.sync], sent: [...W.sent], pow: [...W.pow], hook: [...W.hook], render: [...W.render] },
+    windows: { glow: [0, W.render[1]], sync: [...W.sync], sent: [...W.sent], pow: [...W.pow], hook: [...W.hook], plan: [...W.plan], render: [...W.render] },
     total: W.render[1] + 0.2,
     results: {
       sync,
@@ -134,7 +140,7 @@ function addCrewShots(add: Add, ev: RunEvent[], edl: Edl | undefined) {
   add(W.pow[1] - 0.3, 'crew', 'result', `${count(edl.metrics.cuts, 'tăietură', 'tăieturi')} pe beat · ${count(angles.length, 'unghi', 'unghiuri')}`);
 }
 
-function addHookAndRender(add: Add, edl: Edl | undefined, hook: HookInfo | null | undefined) {
+function addHook(add: Add, hook: HookInfo | null | undefined) {
   add(W.hook[0], 'hook', 'start', 'Caut cea mai tare secundă pentru început');
   if (hook) {
     add(W.hook[0] + 0.8, 'hook', 'log', `Vârful: ${MOMENT[hook.kind] ?? hook.kind}, la ${fmtT(hook.from)} (${Math.round(hook.strength * 100)}%)`);
@@ -143,7 +149,16 @@ function addHookAndRender(add: Add, edl: Edl | undefined, hook: HookInfo | null 
   } else if (hook === null) {
     add(W.hook[1] - 0.4, 'hook', 'result', 'Niciun moment nu poate deschide clipul · rămâne în ordine');
   }
+}
 
+/** GLOW's planning step: Claude's plan says its first reason; when the rules planned the edit, the step says so. */
+function addPlan(add: Add, plan: PlanStep | null | undefined) {
+  if (plan === undefined) return;
+  add(W.plan[0], 'glow', 'start', 'Planific montajul din ce au găsit agenții, în regulile festivalului');
+  if (plan) add(W.plan[1] - 0.4, 'glow', 'result', plan.used === 'llm' ? plan.lead : 'Plan din reguli · montajul agenților rămâne');
+}
+
+function addRender(add: Add, edl: Edl | undefined) {
   if (edl) {
     add(W.render[0], 'glow', 'log', `Verific lista de montaj: ${count(edl.segments.length, 'segment', 'segmente')}, sunetul tău continuu ✓`);
     add(W.render[0] + 0.6, 'glow', 'log', `Randez ${edl.output.width}×${edl.output.height} · ${edl.output.fps} fps`, { render: true });
@@ -157,11 +172,12 @@ export const anglesOf = (edl: Edl) => [...new Set(edl.segments.map((s) => s.sour
 export const angleName = (angles: string[], source: string) => `Unghiul ${angles.indexOf(source) + 1}`;
 
 /** How far the script may play: just into the first agent whose result has not arrived yet, to the end once all have. */
-export function replayLimit({ sync, sent, edl, hook }: RunInput, finished: boolean): number {
+export function replayLimit({ sync, sent, edl, hook, plan }: RunInput, finished: boolean): number {
   if (sync === undefined) return W.sync[0] + HOLD_S;
   if (sent === undefined) return W.sent[0] + HOLD_S;
-  if (!edl) return W.pow[0] + HOLD_S;
+  if (!edl && plan === undefined) return W.pow[0] + HOLD_S;
   if (hook === undefined) return W.hook[0] + HOLD_S;
+  if (plan === null && !finished) return W.plan[0] + HOLD_S;
   if (!finished) return W.render[0] + HOLD_S;
   return Infinity;
 }
@@ -175,6 +191,7 @@ export function simulatedInput(sent: SentData, edl: Edl): RunInput {
     sent,
     edl,
     hook: top && caption ? { caption, from: top.t, kind: 'scream_drop', strength: top.strength } : null,
+    plan: { used: 'rules' },
   };
 }
 
@@ -202,7 +219,7 @@ function reasonRo(r: string) {
 export type AgentPhase = 'idle' | 'active' | 'done';
 
 /**
- * Drives a run in real time. speed 1 = ~23 s; the clock waits at `limit` (see replayLimit). Returns current time,
+ * Drives a run in real time. speed 1 = ~26 s; the clock waits at `limit` (see replayLimit). Returns current time,
  * visible events and per-agent phase/progress.
  */
 export function useRun(script: RunScript | null, opts: { running: boolean; speed?: number; limit?: number }) {
@@ -230,7 +247,7 @@ export function useRun(script: RunScript | null, opts: { running: boolean; speed
     const visible = script.events.filter((e) => e.at <= t);
     const phase = (k: keyof RunScript['windows']): AgentPhase => (t < script.windows[k][0] ? 'idle' : t < script.windows[k][1] ? 'active' : 'done');
     const progress = (k: keyof RunScript['windows']) => Math.min(1, Math.max(0, (t - script.windows[k][0]) / (script.windows[k][1] - script.windows[k][0])));
-    const active: AgentId | 'render' | null = (['sync', 'sent', 'pow', 'hook', 'render'] as const).find((k) => phase(k) === 'active') ?? (t < script.windows.sync[0] ? 'glow' : null);
+    const active: AgentId | 'plan' | 'render' | null = (['sync', 'sent', 'pow', 'hook', 'plan', 'render'] as const).find((k) => (k !== 'plan' || script.hasPlan) && phase(k) === 'active') ?? (t < script.windows.sync[0] ? 'glow' : null);
     return { visible, phase, progress, active, done: t >= script.total - 0.2 };
   }, [script, t]);
 

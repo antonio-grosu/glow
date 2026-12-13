@@ -3,13 +3,13 @@ import { useCore } from '../App';
 import { AGENT, type AgentId } from '../../shared/data';
 import type { GlowRun } from '../../shared/backend';
 import { posterUrl, type Edl, type SentData } from '../../shared/media';
-import { angleName, camName, MOMENT, replayLimit, useRun, type RunScript } from '../../shared/pipeline';
+import { angleName, camName, MOMENT, replayLimit, useRun, type RunEvent, type RunScript } from '../../shared/pipeline';
 import { analyserFor, levels } from '../../shared/audio';
 import { count, fmtT } from '../../shared/format';
 import { go } from '../../shared/router';
 
 type Phase = 'intro' | 'running' | 'assembling' | 'done';
-const STEPS: ('sync' | 'sent' | 'pow' | 'hook' | 'render')[] = ['sync', 'sent', 'pow', 'hook', 'render'];
+const STEPS: ('sync' | 'sent' | 'pow' | 'hook' | 'plan' | 'render')[] = ['sync', 'sent', 'pow', 'hook', 'plan', 'render'];
 
 /**
  * The editing moment, inside GLOW's core (concept A): the clip dissolves into the planet, the agent-moons
@@ -47,7 +47,7 @@ export function CoreStudio({ clipId, beforeSrc, glowRun, script, crewId, onDone,
   // agents -> moons
   useEffect(() => {
     if (!world || !state || phase !== 'running') return;
-    const act = state.active === 'render' || state.active === 'glow' ? null : state.active === 'pow' ? script.cutter : state.active;
+    const act = state.active === 'render' || state.active === 'plan' || state.active === 'glow' ? null : state.active === 'pow' ? script.cutter : state.active;
     world.setActive(act as AgentId | null);
     world.setBusy(1);
   }, [world, state?.active, phase, script.cutter]);
@@ -94,9 +94,9 @@ export function CoreStudio({ clipId, beforeSrc, glowRun, script, crewId, onDone,
     <div className={`core-studio ph-${phase} ${dissolved ? 'dissolved' : ''}`}>
       <div className="studio-top">
         <div className="steps">
-          {STEPS.map((k, i) => {
+          {STEPS.filter((k) => k !== 'plan' || script.hasPlan).map((k, i) => {
             const ph = state ? state.phase(k) : 'idle';
-            const agent = k === 'render' ? null : AGENT[k === 'pow' ? script.cutter : k];
+            const agent = k === 'render' ? null : AGENT[k === 'pow' ? script.cutter : k === 'plan' ? 'glow' : k];
             return (
               <div key={k} className={`step ${ph}`} style={{ ['--c' as string]: agent?.color ?? 'var(--acc)' }}>
                 <span className="step-i">{ph === 'done' ? '✓' : i + 1}</span><span>{agent?.name ?? 'RANDARE'}</span>
@@ -240,9 +240,13 @@ function Findings({ script, state }: { script: RunScript; state: St }) {
   );
 }
 
+/** GLOW's own rows (its plan, then the render) show its lines from their window, and the run's last line in the render's. */
+const inWindow = (e: RunEvent, [from, to]: [number, number]) => e.at >= from && e.at < to;
+
 function Console({ script, state, glowRun }: { script: RunScript; state: St; glowRun: GlowRun }) {
-  const rows: { k: 'glow' | 'sync' | 'sent' | 'pow' | 'crew' | 'hook'; w: 'render' | 'sync' | 'sent' | 'pow' | 'hook' }[] = [
-    { k: 'sync', w: 'sync' }, { k: 'sent', w: 'sent' }, { k: script.cutter, w: 'pow' }, { k: 'hook', w: 'hook' }, { k: 'glow', w: 'render' },
+  const rows: { k: 'glow' | 'sync' | 'sent' | 'pow' | 'crew' | 'hook'; w: 'sync' | 'sent' | 'pow' | 'hook' | 'plan' | 'render'; title?: string }[] = [
+    { k: 'sync', w: 'sync' }, { k: 'sent', w: 'sent' }, { k: script.cutter, w: 'pow' }, { k: 'hook', w: 'hook' },
+    { k: 'glow', w: 'plan', title: 'Planifică montajul' }, { k: 'glow', w: 'render', title: 'Montaj și randare' },
   ];
   return (
     <div className="console">
@@ -254,24 +258,24 @@ function Console({ script, state, glowRun }: { script: RunScript; state: St; glo
             ? <span className="live stopped"><i />oprit</span>
             : <span className="live"><i />{glowRun.mode === 'live' ? 'live' : 'conectez'}</span>}
       </div>
-      {rows.map(({ k, w }) => {
+      {rows.filter(({ w }) => w !== 'plan' || script.hasPlan).map(({ k, w, title }) => {
         const a = AGENT[k];
         const ph = state ? state.phase(w) : 'idle';
-        const ev = state ? state.visible.filter((e) => e.agent === k && e.text && (k !== 'glow' || e.at >= script.windows.render[0])) : [];
+        const ev = state ? state.visible.filter((e) => e.agent === k && e.text && (k !== 'glow' || inWindow(e, script.windows[w]) || (w === 'render' && e.kind === 'done'))) : [];
         const res = ev.find((e) => e.kind === 'result' || e.kind === 'done');
         const logs = ev.filter((e) => e.kind === 'log' || e.kind === 'start').slice(-3);
         return (
-          <div key={k} className={`crow ${ph}`} style={{ ['--c' as string]: a.color }}>
+          <div key={w} className={`crow ${ph}`} style={{ ['--c' as string]: a.color }}>
             <div className="crow-h">
               <span className="c-dot" />
               <b>{a.name}</b>
-              <span className="crow-t">{k === 'glow' ? 'Montaj și randare' : a.title}</span>
+              <span className="crow-t">{title ?? a.title}</span>
               <span className="crow-s">{ph === 'idle' ? 'așteaptă' : ph === 'active' ? 'lucrează' : 'gata'}</span>
             </div>
             {ph !== 'idle' && (
               <div className="crow-b">
                 {ph === 'active' && logs.map((e, i) => <p key={e.at + e.text} className={i === logs.length - 1 ? 'last' : ''}>{e.text}</p>)}
-                {k === 'glow' && ph === 'active' && <div className="render-bar"><span style={{ width: `${(state!.progress('render') * 100).toFixed(1)}%` }} /></div>}
+                {w === 'render' && ph === 'active' && <div className="render-bar"><span style={{ width: `${(state!.progress('render') * 100).toFixed(1)}%` }} /></div>}
                 {res && <p className="res">{res.text}</p>}
               </div>
             )}
