@@ -96,3 +96,77 @@ describe('useGlowRun, a run that ends badly', () => {
     expect(result.current.error).not.toMatch(/fan footage/);
   });
 });
+
+describe('useGlowRun, leaving the studio', () => {
+  /** An upload that never finishes on its own: counts what was sent and aborted. */
+  function slowUploads() {
+    const xhr = { sent: 0, aborted: 0 };
+    class FakeXhr {
+      upload = { onprogress: null };
+      onload = null;
+      onerror = null;
+      onabort: (() => void) | null = null;
+      open() {}
+      setRequestHeader() {}
+      send() { xhr.sent++; }
+      abort() { xhr.aborted++; this.onabort?.(); }
+    }
+    vi.stubGlobal('XMLHttpRequest', FakeXhr);
+    return xhr;
+  }
+
+  /** /health and the clip's video each answer when the test says so. */
+  function heldBackend() {
+    let health = (_r: Response) => {};
+    let video = (_r: Response) => {};
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>((input) => {
+      const url = String(input);
+      if (url === '/health') return new Promise<Response>((resolve) => { health = resolve; });
+      if (url.endsWith('.json')) return new Promise<Response>(() => {});
+      return new Promise<Response>((resolve) => { video = resolve; });
+    }));
+    return {
+      health: () => health(new Response(JSON.stringify({ ok: true }))),
+      video: () => video(new Response(new Blob(['video'], { type: 'video/mp4' }))),
+    };
+  }
+
+  const retry = () => renderHook(() => useGlowRun({ clipId: 'fan_01', beforeSrc: '/media/fan_01.mp4', clipName: 'fan_01.mp4', attempt: 1, live: true }));
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+  it('uploads nothing when the fan leaves during the /health check', async () => {
+    const xhr = slowUploads();
+    const backend = heldBackend();
+    const { unmount } = retry();
+    unmount();
+    backend.health();
+    await settle();
+    backend.video();
+    await settle();
+    expect(xhr.sent).toBe(0);
+  });
+
+  it('uploads nothing when the fan leaves while the clip is being read', async () => {
+    const xhr = slowUploads();
+    const backend = heldBackend();
+    const { unmount } = retry();
+    backend.health();
+    await settle();
+    unmount();
+    backend.video();
+    await settle();
+    expect(xhr.sent).toBe(0);
+  });
+
+  it('stops the upload when the fan leaves during it', async () => {
+    const xhr = slowUploads();
+    const backend = heldBackend();
+    const { unmount } = retry();
+    backend.health();
+    await settle();
+    backend.video();
+    await waitFor(() => expect(xhr.sent).toBe(1));
+    unmount();
+    expect(xhr.aborted).toBe(1);
+  });
+});

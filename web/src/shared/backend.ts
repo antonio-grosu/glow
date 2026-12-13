@@ -78,17 +78,22 @@ export async function readClip(src: string, name: string, signal?: AbortSignal):
   return new File([blob], name, { type: blob.type || 'video/mp4' });
 }
 
-/** The run the studio follows: a clip already on the server (sent again on a new attempt if it failed, else followed again), the fan's own upload, or a new upload. */
-export async function runFor(clipId: string, beforeSrc: string, attempt: number, follow: RunStart | null): Promise<RunStart> {
+/**
+ * The run the studio follows: a clip already on the server (sent again on a new attempt if it failed, else followed
+ * again), the fan's own upload, or a new upload. Once `signal` is aborted (the fan left the studio) nothing more is sent.
+ */
+export async function runFor(clipId: string, beforeSrc: string, attempt: number, follow: RunStart | null, signal?: AbortSignal): Promise<RunStart> {
+  const stopIfLeft = () => { if (signal?.aborted) throw new DOMException('the studio was left', 'AbortError'); };
   if (follow) {
-    if (attempt > 0 && (await fetchClip(follow.id)).status === 'failed') await retryClip(follow.id);
+    if (attempt > 0 && (await fetchClip(follow.id)).status === 'failed') { stopIfLeft(); await retryClip(follow.id); }
     return follow;
   }
   const upload = getState().upload;
   const own = upload?.clipId === clipId ? upload : null;
   if (own?.run && attempt === 0) return own.run;
-  const source = own ?? { file: await readClip(beforeSrc, `${clipId}.mp4`), festival: 'beachplease' as const, recordedAt: null };
-  return startRun(source, () => {});
+  const source = own ?? { file: await readClip(beforeSrc, `${clipId}.mp4`, signal), festival: 'beachplease' as const, recordedAt: null };
+  stopIfLeft();
+  return startRun(source, () => {}, signal);
 }
 
 const RUN_LOST = 'Conexiunea cu GLOW s-a întrerupt.';
@@ -169,6 +174,7 @@ export function useGlowRun({ clipId, beforeSrc, clipName, attempt, live, follow 
     if (!live) return;
     let active = true;
     let stop = () => {};
+    const leave = new AbortController();
     const update = (p: Partial<GlowRun>) => { if (active) setLiveRun((s) => ({ ...s, ...p })); };
     const found = (p: Partial<RunInput>) => { if (active) setLiveRun((s) => ({ ...s, input: { ...s.input, ...p } })); };
     const fail = (e: unknown) => update({ error: runErrorCopy(e) });
@@ -187,15 +193,17 @@ export function useGlowRun({ clipId, beforeSrc, clipName, attempt, live, follow 
     };
 
     const start = async () => {
-      if (!(await isBackendReady())) return update({ mode: 'simulated', simulatedWhy: 'backend indisponibil' });
-      const run = await runFor(clipId, beforeSrc, attempt, follow);
+      const ready = await isBackendReady();
+      if (!active) return;   // left during the /health check: nothing is uploaded
+      if (!ready) return update({ mode: 'simulated', simulatedWhy: 'backend indisponibil' });
+      const run = await runFor(clipId, beforeSrc, attempt, follow, leave.signal);
       if (!active) return;
       update({ mode: 'live', runId: run.id });
       if (run.event) found({ event: run.event.name });
       stop = followRun(run.id, (e) => onEvent(run.id, e), () => update({ error: RUN_LOST }));
     };
     start().catch(fail);
-    return () => { active = false; stop(); };
+    return () => { active = false; leave.abort(); stop(); };
   }, [clipId, beforeSrc, clipName, attempt, live, follow]);
 
   const simulated = useMemo<GlowRun>(() => {
