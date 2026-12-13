@@ -15,7 +15,9 @@ The events and their references are in the database (glow/events.py, BE-17): `ev
    uploaded). Inside an event whose reference is not ready it counts like the fan's time and refuses the clip (409,
    after the upload; the API deletes it) instead of sending it to another night.
 3. No usable time: the festival's events with a ready reference are the candidates (newest first, at most 8).
-   None: 409 no_reference.
+   None: 409 no_reference. With several, the worker (glow/api.py, before the agents) SYNCs the clip against each one's
+   reference, newest first, until one is `ok`, and that event becomes the clip's (place_by_sync). None ok: the newest is
+   kept, so SYNC is not ok and the edit uses the fan's own footage.
 
 DEMO fallback (GLOW_DEMO_NO_REFERENCE=1, on in docker-compose.yml for the 12 Dec 2026 demo, off in the tests): instead
 of 409 no_reference the upload is accepted with no event and context "reference": "demo_none". SYNC then finds
@@ -23,8 +25,11 @@ nothing, so the edit uses the fan's own footage only (no official cameras). Labe
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
+import shutil
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -124,13 +129,18 @@ class Resolution:
         if not self.candidates:
             return {"step": "event", "state": "done",
                     "line": f"{self.festival.name} · DEMO: no official recording yet, the edit uses your footage only"}
-        first = self.candidates[0]
-        line = f"{self.festival.name} · {first.stage} · {first.night}" + (" (simulat)" if first.simulated else "")
+        line = where(self.festival, self.candidates[0])
         if len(self.candidates) > 1:
             line += f" (first of {len(self.candidates)} possible events)"
         elif not self.certain:
             line += " (not certain: another event at this time has no official recording yet)"
         return {"step": "event", "state": "done", "line": line}
+
+
+def where(festival: Festival, event: Event) -> str:
+    """The event as the event steps name it: "Beach, Please! · Main Stage · Noaptea 4", plus " (simulat)" when it is
+    the SIMULATED seed."""
+    return f"{festival.name} · {event.stage} · {event.night}" + (" (simulat)" if event.simulated else "")
 
 
 def iso(t: datetime) -> str:
@@ -271,3 +281,65 @@ def clip_metadata(run_dir: Path) -> Path | None:
     events were in the database: their event was the test event, and the agents read footage/metadata.json."""
     path = Path(run_dir) / CLIP_METADATA
     return path if path.exists() else None
+
+
+# --------------------------------------------------------------- rule 3 in the worker: SYNC decides among the candidates
+CANDIDATES_DIR = "candidates"         # in a clip's run folder: <event id>/metadata.json and sync.json of each try
+CANDIDATES_LOG = "candidates.json"    # in a clip's run folder: every event tried, SYNC's status and its seconds
+
+
+@dataclass(frozen=True)
+class Placement:
+    """What place_by_sync found: the event SYNC is ok in (None: none), and the event step that says so (None: there
+    was no candidate to try, so nothing changes)."""
+    event: Event | None
+    step: dict | None
+
+
+def place_by_sync(festival_id: str, clip: Path, run_dir: Path) -> Placement:
+    """Rule 3 after the upload, for a clip with no time and several candidates: SYNC the clip against each candidate
+    event's reference, newest first, and stop at the first `ok`. That event's metadata becomes the clip's
+    (CLIP_METADATA); none ok: the newest candidate's, as at upload, so the edit uses the fan's own footage.
+
+    The candidates are read again, as glow/group_clips.py does for crew videos: a reference made ready since the upload
+    is tried too. Each try's metadata and sync.json are kept in run_dir/candidates/<event id>/, every try (event, SYNC
+    status, seconds) in run_dir/candidates.json and in the log; a try whose SYNC raises is logged and skipped."""
+    from glow.agents import sync as SYNC
+
+    run_dir = Path(run_dir)
+    festival = get(festival_id)
+    try:
+        candidates = pick(festival, events_for(festival.id)).candidates
+    except ApiError as error:                       # every reference went away since the upload
+        logger.warning("%s: no candidate event to try (%s): the event of the upload is kept", run_dir.name,
+                       error.detail)
+        candidates = ()
+    tried, chosen = [], None
+    for event in candidates:
+        folder = run_dir / CANDIDATES_DIR / event.id
+        t0 = time.perf_counter()
+        try:
+            res = SYNC.run(clip, metadata_path=metadata_for(event, folder / "metadata.json"), run_dir=folder, plot=False)
+            found = {"status": res["status"], "confidence": res["confidence"], "reason": res.get("reason")}
+        except Exception as error:
+            logger.exception("%s: SYNC failed against candidate event %s", run_dir.name, event.id)
+            found = {"status": "error", "confidence": None, "reason": f"{type(error).__name__}: {error}"}
+        tried.append({"event": event.id, **found, "seconds": round(time.perf_counter() - t0, 2)})
+        logger.info("%s: candidate event %s (%s): SYNC %s in %.2f s", run_dir.name, event.id, where(festival, event),
+                    found["status"], tried[-1]["seconds"])
+        if found["status"] == "ok":
+            chosen = event
+            break
+    kept = chosen or (candidates[0] if candidates else None)
+    if kept and (kept_metadata := run_dir / CANDIDATES_DIR / kept.id / "metadata.json").exists():
+        shutil.copyfile(kept_metadata, run_dir / CLIP_METADATA)
+    (run_dir / CANDIDATES_LOG).write_text(json.dumps(
+        {"festival": festival.id, "candidates": [e.id for e in candidates], "tried": tried,
+         "chosen": chosen.id if chosen else None, "kept": kept.id if kept else None}, indent=2, ensure_ascii=False) + "\n")
+    if kept is None:
+        return Placement(None, None)
+    n = len(candidates)
+    line = where(festival, kept) + (f" (found by SYNC among {n} possible events)" if chosen else
+                                    f" (SYNC could not place the clip in any of the {n} possible events: "
+                                    "the edit uses your footage only)")
+    return Placement(chosen, {"step": "event", "state": "done", "line": line})
