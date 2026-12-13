@@ -1,5 +1,7 @@
+import { Card as Panel } from '../../design/Card';
+import { SimulatedBadge } from '../../design/SimulatedBadge';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useUniverse, Hud } from '../App';
+import { useUniverse } from '../App';
 import { AGENTS, CLIPS, FESTIVAL, type Clip } from '../../shared/data';
 import { mediaUrl, posterUrl } from '../../shared/media';
 import { count, fmtDur, fmtViews } from '../../shared/format';
@@ -84,11 +86,11 @@ export function Clips() {
   return (
     <div className="clips">
       <div className="orbit-note">
-        <span className="kicker">Orbita ta</span>
-        <h1 className="title-l">{list.kind === 'ready' ? `${count(list.clips.length, 'clip', 'clipuri')} pe orbită` : 'Clipurile tale'}</h1>
+
+        <h1 className="title-l">{list.kind === 'ready' ? `${count(list.clips.length, 'clip', 'clipuri')}` : 'Clipurile tale'}</h1>
         <p>Fiecare clip trimis la GLOW: în lucru, gata de salvat sau de trimis din nou.</p>
       </div>
-      <Hud title="Clipurile tale" code="BP-27 · 43,95°N 28,64°E" className="clips-panel">
+      <Panel heading="Clipurile mele" className="clips-panel">
         {list.kind === 'loading' && <p className="clips-state" role="status">Se încarcă clipurile…</p>}
         {list.kind === 'error' && (
           <div className="clips-state" role="alert">
@@ -97,8 +99,7 @@ export function Clips() {
           </div>
         )}
         {list.kind === 'ready' && <ClipList clips={list.clips} hasMore={list.next !== null} more={more} stale={stale} onMore={loadMore} onQueued={queued} />}
-      </Hud>
-      <AgentsLegend />
+      </Panel>
     </div>
   );
 }
@@ -122,7 +123,7 @@ function ClipList({ clips, hasMore, more, stale, onMore, onQueued }: { clips: Cl
           {badges.kind === 'error' && <p className="clips-note" role="status">Insignele nu s-au încărcat. {badges.message}</p>}
           <div className="cards">
             <button className="card new" onClick={() => go('/upload')}>
-              <span className="plus">+</span><b>Clip nou</b><span>{clips.length ? 'Lansează-l pe orbită' : 'Niciun clip încă'}</span>
+              <span className="plus">+</span><b>Clip nou</b><span>{clips.length ? 'Încarcă o filmare' : 'Niciun clip încă'}</span>
             </button>
             {clips.filter((clip) => inBadge(clip, filter)).map((clip, i) => <ClipCard key={clip.id} clip={clip} i={i} onQueued={onQueued} badge={badges.kind === 'ready' ? badges.byFestival[clip.festival] ?? null : null} />)}
           </div>
@@ -198,8 +199,8 @@ function SimulatedKpis() {
   const views = CLIPS.filter((c) => c.status === 'posted').reduce((s, c) => s + (c.views ?? 0), 0);
   return (
     <div className="kpis">
-      <div><b>{fmtViews(views)}</b><span>vizualizări <em>simulat</em></span></div>
-      <div><b>1</b><span>clip în CHOIR</span></div>
+      <div><b>{fmtViews(views)}</b><span>vizualizări <SimulatedBadge /></span></div>
+      <div><b>1</b><span>clip în CHOIR <SimulatedBadge /></span></div>
     </div>
   );
 }
@@ -219,7 +220,7 @@ function MyKpis() {
   }, []);
   const totals = load.kind === 'ready' ? load.totals : null;
   const shown = (n: number | undefined) => (n === undefined ? '…' : fmtViews(n));
-  const simulated = totals?.simulated && <em>simulat</em>;
+  const simulated = totals?.simulated && <SimulatedBadge />;
   return (
     <>
       <div className="kpis">
@@ -249,20 +250,6 @@ function useFestivalBadges(): Badges {
   return badges;
 }
 
-function AgentsLegend() {
-  const [tick, setTick] = useState(0);
-  useEffect(() => { const id = setInterval(() => setTick((t) => t + 1), 3000); return () => clearInterval(id); }, []);
-  return (
-    <Hud title="Sonde active" code="8 / 8" className="probes-legend">
-      <ul>
-        {AGENTS.filter((a) => a.id !== 'glow').map((a, i) => (
-          <li key={a.id} style={{ ['--c' as string]: a.color }}><i /><b>{a.name}</b><span key={tick}>{a.ambient[(tick + i) % a.ambient.length]}</span></li>
-        ))}
-      </ul>
-    </Hud>
-  );
-}
-
 /** The placeholder clips, for the demo and when the backend cannot be reached: the moons around the planet. */
 function PlaceholderClips() {
   const uni = useUniverse();
@@ -275,12 +262,12 @@ function PlaceholderClips() {
   return (
     <div className="clips">
       <div className="orbit-note">
-        <span className="kicker">Orbita ta · {f.family === 'NIBIRU' ? 'NIBIRU' : 'Beach, Please!'} · Noaptea 4 · simulat</span>
-        <h1 className="title-l">6 clipuri pe orbită</h1>
-        <p>Fiecare lună e un clip filmat de tine aici. Verde: postat. Galben: gata. Alb: așteaptă GLOW.</p>
+        <span className="kicker">{f.family === 'NIBIRU' ? 'NIBIRU' : 'Beach, Please!'}</span>
+        <h1 className="title-l">Clipuri de exemplu</h1>
+        <p>Încearcă montajul cu aceste filmări și date simulate.</p>
       </div>
 
-      <Hud title="Clipurile tale" code="SIMULAT" className="clips-panel">
+      <Panel heading={<>Clipuri de exemplu <SimulatedBadge /></>} className="clips-panel">
         <SimulatedKpis />
         <div className="filters">
           {([['all', 'Toate'], ['posted', 'Postate'], ['ready', 'Gata'], ['raw', 'Brute']] as [Filter, string][]).map(([k, l]) => (
@@ -289,13 +276,12 @@ function PlaceholderClips() {
         </div>
         <div className="cards">
           <button className="card new" onClick={() => go('/upload')}>
-            <span className="plus">+</span><b>Clip nou</b><span>Lansează-l pe orbită</span>
+            <span className="plus">+</span><b>Clip nou</b><span>Încarcă o filmare</span>
           </button>
           {CLIPS.filter((c) => inFilter(c, filter)).map((c, i) => <Card key={c.id} c={c} i={i} tick={tick} onHover={(on) => uni?.setHoverClip(on ? c.id : null)} />)}
         </div>
-      </Hud>
+      </Panel>
 
-      <AgentsLegend />
     </div>
   );
 }
@@ -318,7 +304,7 @@ function Card({ c, i, tick, onHover }: { c: Clip; i: number; tick: number; onHov
       <div className="ci">
         <b>{c.title}</b>
         <span>{c.when} · {fmtDur(c.duration)}</span>
-        {c.views != null && <span className="vw">{fmtViews(c.views)} <em>sim</em></span>}
+        {c.views != null && <span className="vw">{fmtViews(c.views)} <SimulatedBadge /></span>}
         {c.status === 'raw' && <span className="go">Dă-i GLOW →</span>}
         {c.status === 'processing' && <span className="pr" style={{ ['--c' as string]: proc.color }}><i />{proc.name} lucrează</span>}
       </div>

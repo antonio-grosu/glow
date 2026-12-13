@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const RAW_VALUES = [
@@ -8,11 +9,13 @@ const RAW_VALUES = [
 ];
 
 /** Every raw colour or pixel font size in `source`, as "<problem>: <text>". */
-function rawValuesIn(source: string): string[] {
+function rawValuesIn(source) {
   return RAW_VALUES.flatMap(({ problem, pattern }) => [...source.matchAll(pattern)].map((match) => `${problem}: ${match[0]}`));
 }
 
-const DESIGN_SOURCES = import.meta.glob(['./**/*.{css,ts,tsx}', '!./tokens.css', '!./**/*.test.{ts,tsx}'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+const DESIGN_FILES = import.meta.glob(['./**/*.{css,ts,tsx}', '../e/fan.css', '../e/App.tsx', '../e/BeforeAfter.tsx', '../e/BackupNotice.tsx', '../e/Celebration.tsx', '../e/screens/{Login,Clips,Upload,Perks,Studio,Result,PlanReasons}.tsx', '../e/core/CoreStudio.tsx', '!./tokens.css', '!./**/*.test.{ts,tsx}'], { query: '?raw', import: 'default', eager: true });
+const DESIGN_SOURCES = Object.fromEntries(Object.keys(DESIGN_FILES).map((file) => [file, readFileSync(new URL(file, import.meta.url), 'utf8')]));
+
 
 describe('design tokens check', () => {
   it('finds raw hex colours and pixel font sizes in CSS and in React styles', () => {
@@ -26,9 +29,9 @@ describe('design tokens check', () => {
     expect(rawValuesIn("<i style={{ fontSize: 'var(--text-lg)' }} />")).toEqual([]);
   });
 
-  it('web/src/design uses tokens only (tokens.css is the one place for raw values)', () => {
+  it('design components and migrated fan screens use tokens only', () => {
     expect(Object.keys(DESIGN_SOURCES).length).toBeGreaterThan(5);
-    expect(Object.values(DESIGN_SOURCES).every((source) => source.length > 0)).toBe(true);
+    expect(Object.entries(DESIGN_SOURCES).filter(([, source]) => !source.length).map(([file]) => file)).toEqual([]);
     const found = Object.entries(DESIGN_SOURCES).flatMap(([file, source]) => rawValuesIn(source).map((value) => `${file}: ${value}`));
     expect(found).toEqual([]);
   });

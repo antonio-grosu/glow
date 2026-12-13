@@ -1,5 +1,8 @@
+import { Card } from '../../design/Card';
+import { Button } from '../../design/Button';
+import { SimulatedBadge } from '../../design/SimulatedBadge';
 import { useEffect, useRef, useState } from 'react';
-import { useUniverse, Hud } from '../App';
+import { useUniverse } from '../App';
 import { GALLERY, type FestivalId } from '../../shared/data';
 import { isBackendReady, readClip, startRun, type ClipUpload, type RunStart } from '../../shared/backend';
 import { errorCopy } from '../../shared/errors';
@@ -43,17 +46,11 @@ export function Upload() {
   const [fromFile, setFromFile] = useState(false);
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const [drag, setDrag] = useState(false);
-  const [tag, setTag] = useState({ x: -999, y: -999 });
   const [blur, setBlur] = useState(true);
   const fileInput = useRef<HTMLInputElement>(null);
   const abort = useRef<AbortController | null>(null);
 
   useEffect(() => { uni?.setShot(picked ? 'upload-focus' : 'upload'); }, [uni, picked, festival]);
-  useEffect(() => {
-    if (!picked || !uni) return;
-    let raf = 0; const f = () => { const s = uni.screenOf(uni.home); setTag({ x: s.x, y: s.y }); raf = requestAnimationFrame(f); };
-    f(); return () => cancelAnimationFrame(raf);
-  }, [picked, uni]);
   const localPreview = picked?.file ? picked.previewUrl : null;
   useEffect(() => () => { if (localPreview) URL.revokeObjectURL(localPreview); }, [localPreview]);
   useEffect(() => () => abort.current?.abort(), []);
@@ -107,7 +104,7 @@ export function Upload() {
   const festivalName = option.family === 'NIBIRU' ? `NIBIRU · ${option.name}` : option.name;
   const serverEvent = phase.kind === 'sent' ? phase.run.event : null;
   const eventText = serverEvent?.name ?? matched?.name ?? (phase.kind === 'sent' ? 'GLOW caută seara potrivită' : timeIso || 'error' in time ? null : 'GLOW caută printre serile cu înregistrare');
-  const chip = phase.kind === 'sent' ? `GĂSIT · ${serverEvent?.name ?? `${festivalName} · GLOW caută seara`}` : `${festivalName}${matched ? ` · ${matched.stage} · ${matched.night}` : ''}`;
+  const chip = phase.kind === 'sent' ? `Găsit · ${serverEvent?.name ?? `${festivalName} · GLOW caută seara`}` : `${festivalName}${matched ? ` · ${matched.stage} · ${matched.night}` : ''}`;
   const fraction = phase.kind === 'sending' && phase.total > 0 ? phase.sent / phase.total : 0;
 
   return (
@@ -117,27 +114,27 @@ export function Upload() {
         <>
           <div className="up-title">
             <span className="kicker">Clip nou</span>
-            <h1 className="title-l">Lansează un clip în univers.</h1>
+            <h1 className="title-l">Transformă filmarea ta.</h1>
             <p>Spune-i lui GLOW la ce festival ai filmat. Ora e opțională: o ia din fișier când o are.</p>
           </div>
-          <div className="drop-hint" onClick={() => fileInput.current?.click()}>
-            <span className="ring" /><b>Trage un video oriunde pe ecran</b><u>sau caută în fișiere</u>
-          </div>
+          <button type="button" className="drop-hint" onClick={() => fileInput.current?.click()}>
+            <b>Trage un video oriunde pe ecran</b><u>sau caută în fișiere</u>
+          </button>
           {fileProblem && <p className="up-problem" role="alert">{fileProblem}</p>}
-          <Hud title="Galeria telefonului · azi noapte" code="6 video" className="gallery">
+          <Card heading={<>Filmări de exemplu <SimulatedBadge /></>} className="gallery">
             <div className="gal-row">
               {GALLERY.map((id, i) => (
-                <button key={id} className="gal" onClick={() => pickGallery(id)} style={{ animationDelay: `${0.1 + i * 0.05}s` }}>
+                <button key={id} className="gal" aria-label={`Alege filmarea de exemplu ${i + 1}`} onClick={() => pickGallery(id)} style={{ animationDelay: `${0.1 + i * 0.05}s` }}>
                   <img src={posterUrl(id)} alt="" /><span className="g-t">{TIME[id]}</span><span className="g-d">{fmtDur(DUR[id])}</span>
                 </button>
               ))}
             </div>
-          </Hud>
+          </Card>
         </>
       ) : (
         <>
-          <div className="detected" style={{ left: tag.x, top: tag.y }}>
-            <span className="d-line" />
+          <div className="detected" >
+
             <span className="d-chip" key={chip}><i />{chip}</span>
           </div>
           <div className="sel-clip">
@@ -147,7 +144,7 @@ export function Upload() {
             </div>
             <span className="fname">{picked.file ? picked.name : `VID_2027_0710_${TIME[picked.clipId].replace(':', '')}.mp4`}</span>
           </div>
-          <Hud title="Ce știe deja GLOW" code="înainte de încărcare" className="found">
+          <Card heading="Detaliile filmării" className="found">
             <dl>
               <div>
                 <dt><label htmlFor="up-festival">Festival</label></dt>
@@ -173,20 +170,20 @@ export function Upload() {
             </dl>
             <label className="tg"><input type="checkbox" checked={blur} onChange={(e) => setBlur(e.target.checked)} /><span />Estompează fețele străinilor<small>în curând</small></label>
             <label className="tg"><input type="checkbox" checked readOnly /><span />Sunetul rămâne al tău<small>nimic fals</small></label>
-          </Hud>
+          </Card>
           <div className="launch">
             <button className="lnk" disabled={sending} onClick={() => { reset(); setPicked(null); }}>Alt clip</button>
             <div className="up-go">
-              <button className="btn launch-btn" onClick={launch} disabled={'error' in time || sending}>
-                {phase.kind === 'sending' ? `Se încarcă · ${Math.round(fraction * 100)}%` : phase.kind === 'sent' ? 'Intră în nucleu…' : phase.kind === 'failed' ? 'Încearcă din nou' : 'GLOW it'}
-              </button>
+              <Button className="launch-btn" onClick={launch} disabled={'error' in time || sending}>
+                {phase.kind === 'sending' ? `Se încarcă · ${Math.round(fraction * 100)}%` : phase.kind === 'sent' ? 'Se deschide montajul…' : phase.kind === 'failed' ? 'Încearcă din nou' : 'GLOW it'}
+              </Button>
               {phase.kind === 'sending' && (
                 <span className="up-progress" role="progressbar" aria-label="Încărcarea clipului" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(fraction * 100)}><i style={{ width: `${fraction * 100}%` }} /></span>
               )}
               {noReference && phase.kind !== 'failed' && <p className="up-problem">Nu avem încă înregistrarea oficială pentru acest moment · GLOW încearcă oricum</p>}
               {phase.kind === 'failed' && <p className="up-problem" role="alert">{phase.message}</p>}
             </div>
-            <span className="kicker">~25 s · 4 sonde</span>
+
           </div>
         </>
       )}

@@ -1,3 +1,5 @@
+import { Card } from '../../design/Card';
+import { SimulatedBadge } from '../../design/SimulatedBadge';
 import { BackupNotice } from '../BackupNotice';
 import { useEffect, useRef, useState } from 'react';
 import { useCore } from '../App';
@@ -37,12 +39,13 @@ export function CoreStudio({ clipId, beforeSrc, glowRun, script, crewId, queued 
     const a = analyserFor(v);
     if (world) world.levelSource = () => levels(a).rms;
     v.volume = 0.85; v.currentTime = 0;
-    void v.play().catch(() => { v.muted = true; void v.play(); });
+    let active = true;
+    void v.play().catch(() => { if (active) { v.muted = true; void v.play().catch(() => undefined); } });
     const id = setTimeout(() => {
       setPhase('running');
       world?.dissolve(v, v.getBoundingClientRect(), () => setDissolved(true));
     }, 1300);
-    return () => clearTimeout(id);
+    return () => { active = false; clearTimeout(id); v.pause(); };
   }, [phase, world]);
 
   // agents -> moons
@@ -80,7 +83,7 @@ export function CoreStudio({ clipId, beforeSrc, glowRun, script, crewId, queued 
     void v.play().then(() => {
       if ('requestVideoFrameCallback' in v) (v as HTMLVideoElement & { requestVideoFrameCallback: (cb: () => void) => void }).requestVideoFrameCallback(() => go2());
       else setTimeout(go2, 120);
-    });
+    }).catch(go2);
     setTimeout(go2, 900);
   }, [state?.done, phase, world]);
 
@@ -100,7 +103,7 @@ export function CoreStudio({ clipId, beforeSrc, glowRun, script, crewId, queued 
             const agent = k === 'render' ? null : AGENT[k === 'pow' ? script.cutter : k === 'plan' ? 'glow' : k];
             return (
               <div key={k} className={`step ${ph}`} style={{ ['--c' as string]: agent?.color ?? 'var(--acc)' }}>
-                <span className="step-i">{ph === 'done' ? '✓' : i + 1}</span><span>{agent?.name ?? 'RANDARE'}</span>
+                <span className="step-i">{ph === 'done' ? '✓' : i + 1}</span><span>{agent?.name ?? 'Randare'}</span>
                 {ph === 'active' && <span className="step-bar"><span style={{ width: `${(state!.progress(k) * 100).toFixed(1)}%` }} /></span>}
               </div>
             );
@@ -121,14 +124,14 @@ export function CoreStudio({ clipId, beforeSrc, glowRun, script, crewId, queued 
           <div className="phone"><video ref={before} src={beforeSrc || undefined} poster={local ? undefined : posterUrl(clipId.startsWith('fan_') ? clipId : 'fan_01')} playsInline loop crossOrigin="anonymous" /></div>
         </div>
         <div className="inside-card">
-          <span className="eyebrow">Clipul tău e în planetă</span>
+          <span className="eyebrow">GLOW analizează clipul</span>
           <AudioMeter />
-          <p>Planeta îți aude clipul. Fiecare țipăt o aprinde.</p>
+          <p>Sunetul și reacțiile tale ghidează montajul.</p>
         </div>
         <Findings script={script} state={state} />
       </aside>
 
-      <aside className="studio-right glass">
+      <Card className="studio-right">
         <Console script={script} state={state} glowRun={glowRun} />
         {glowRun.error && (
           <div className="run-error">
@@ -144,7 +147,7 @@ export function CoreStudio({ clipId, beforeSrc, glowRun, script, crewId, queued 
             </div>
           </div>
         )}
-      </aside>
+      </Card>
 
       {(sent || edl) && <Timeline sent={sent ?? undefined} edl={edl} script={script} state={state} />}
 
@@ -265,7 +268,7 @@ function Console({ script, state, glowRun }: { script: RunScript; state: St; glo
       <div className="console-head">
         <span className="eyebrow">Agenții la lucru{glowRun.input.event && <b className="run-event">{glowRun.input.event}</b>}</span>
         {glowRun.mode === 'backup' ? null : glowRun.mode === 'simulated'
-          ? <span className="live simulated" title={glowRun.simulatedWhy ?? undefined}><i />simulat</span>
+          ? <span title={glowRun.simulatedWhy ?? undefined}><SimulatedBadge /></span>
           : glowRun.error
             ? <span className="live stopped"><i />oprit</span>
             : <span className="live"><i />{glowRun.mode === 'live' ? 'live' : 'conectez'}</span>}
