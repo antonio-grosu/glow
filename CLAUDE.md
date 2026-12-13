@@ -145,7 +145,9 @@ glow/
   perk_codes.py     # perk code rules, no database: normalise a typed code, valid/used/demo, redeem once, 30 checks a minute
   perk_codes_api.py # staff only: GET /api/staff/perks/{code}, POST .../redeem (BEGIN IMMEDIATE, 409 already_used) (BE-19)
   worker.py         # the editing worker: one clip at a time, priority lane first, every second start a normal clip
-  echo_api.py       # GET /api/staff/insights/edits (staff only): ECHO's median views and shares per kind of edit
+  echo_api.py       # GET /api/staff/insights/edits (staff only): ECHO's median views and shares per kind of edit;
+                    # /api/staff/echo/proposals, .../{version}/apply, /revert, /params: ECHO's edit settings (BE-27)
+  style_params.py   # ECHO's edit settings POW and HOOK read (version 0 = today's rules, bounds); apply/revert log (BE-27)
   posts.py          # TikTok link checks, no database: first URL, TikTok's hosts only, short links (3 redirects, 5 s), oEmbed, the video's page (checked)
   posts_api.py      # /api/clips/{id}/posts: link (201 Post) and unlink a TikTok post; posts in the clip responses (BE-06);
                     # /api/posts: follow, list, stop following TikToks made without GLOW, at most 50 per fan (BE-16)

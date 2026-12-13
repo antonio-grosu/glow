@@ -13,6 +13,7 @@ from pathlib import Path
 
 from glow import edl as E
 from glow import refcache
+from glow import style_params
 from glow.agents import hook as HOOK
 from glow.agents import pow as POW
 from glow.agents import sent as SENT
@@ -51,6 +52,8 @@ def run_choir(clips: list[str | Path], part: dict, run_dir: str | Path | None = 
     seconds: dict[str, float] = {}
     report: dict = {"clips": [show_path(p) for p in uploaded], "run_dir": show_path(run_dir), "lines": [],
                     "seconds": seconds}
+    style = style_params.active()                 # ECHO's edit settings (BE-27), read once: HOOK uses hook_order
+    report["style_params"] = style_params.for_report(style)
 
     def step(name: str, fn, summary=None):
         on_step({"step": name, "state": "started"})
@@ -76,7 +79,7 @@ def run_choir(clips: list[str | Path], part: dict, run_dir: str | Path | None = 
                      CHOIR.summary)
         i = choir["_soundtrack"]
         report.update(clip=show_path(uploaded[i]), part=choir["part"])
-        hook = step("hook", lambda: HOOK.run(paths[i], sync=syncs[i], sent=choir["_hook_sent"],
+        hook = step("hook", lambda: HOOK.run(paths[i], sync=syncs[i], sent=choir["_hook_sent"], params=style["params"],
                                              pow_res=choir["_hook_input"], run_dir=run_dir, metadata_path=metadata_path),
                     HOOK.summary)
     CHOIR.after_hook(choir, hook["_edl"])                   # credits (US-20 AC7) on the final clip, HOOK included
@@ -121,6 +124,8 @@ def run(fan_clip: str | Path, run_dir: str | Path | None = None, render: bool = 
     # context: what the API knows of the clip (festival, event, recorded_at and its source, candidates), for glow.json
     report: dict = {"clip": show_path(clip), "run_dir": show_path(run_dir), **(context or {}), "lines": [],
                     "seconds": seconds}
+    style = style_params.active()                 # ECHO's edit settings (BE-27), read once: POW and HOOK use them
+    report["style_params"] = style_params.for_report(style)
 
     def step(name: str, fn, summary=None):
         on_step({"step": name, "state": "started"})
@@ -138,8 +143,10 @@ def run(fan_clip: str | Path, run_dir: str | Path | None = None, render: bool = 
     with refcache.counting() as report["cache"]:
         sync = step("sync", lambda: SYNC.run(clip, metadata_path=metadata_path, run_dir=run_dir), SYNC.summary)
         sent = step("sent", lambda: SENT.run(clip, sync=sync, run_dir=run_dir), SENT.summary)
-        pow_ = step("pow", lambda: POW.run(clip, sync=sync, sent=sent, run_dir=run_dir, metadata_path=metadata_path), POW.summary)
-        hook = step("hook", lambda: HOOK.run(clip, sync=sync, sent=sent, pow_res=pow_, run_dir=run_dir, metadata_path=metadata_path), HOOK.summary)
+        pow_ = step("pow", lambda: POW.run(clip, sync=sync, sent=sent, run_dir=run_dir, metadata_path=metadata_path,
+                                           params=style["params"]), POW.summary)
+        hook = step("hook", lambda: HOOK.run(clip, sync=sync, sent=sent, pow_res=pow_, run_dir=run_dir, metadata_path=metadata_path,
+                                             params=style["params"]), HOOK.summary)
 
     edl = hook["_edl"]
     edl_path = run_dir / "edit.edl.json"
@@ -190,6 +197,8 @@ def run_crew(clips: list[str | Path], run_dir: str | Path | None = None, on_step
     run_dir.mkdir(parents=True, exist_ok=True)
     seconds: dict[str, float] = {}
     report: dict = {"clips": [show_path(p) for p in paths], "run_dir": show_path(run_dir), "lines": [], "seconds": seconds}
+    style = style_params.active()                 # ECHO's edit settings (BE-27), read once: HOOK uses hook_order
+    report["style_params"] = style_params.for_report(style)
 
     def step(name: str, fn, summary=None):
         on_step({"step": name, "state": "started"})
@@ -214,7 +223,7 @@ def run_crew(clips: list[str | Path], run_dir: str | Path | None = None, on_step
     i = crew["_soundtrack"]
     report["clip"] = show_path(paths[i])
     hook = step("hook", lambda: HOOK.run(paths[i], sync=syncs[i], sent=sents[i], pow_res=crew["_hook_input"], run_dir=run_dir,
-                                         metadata_path=metadata_path), HOOK.summary)
+                                         metadata_path=metadata_path, params=style["params"]), HOOK.summary)
 
     edl = hook["_edl"]
     edl_path = run_dir / "edit.edl.json"
