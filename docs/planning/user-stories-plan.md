@@ -2448,7 +2448,11 @@ work (lists, numbers) and plain everywhere, so that I can review clips and read 
     1. SSH with the deploy key from GitHub secrets;
     2. note the current commit;
     3. `git fetch` and check out the ref;
-    4. `docker compose -f docker-compose.yml -f docker-compose.prod.yml build` only when the Dockerfile or `requirements.txt` changed, then `up -d`;
+    4. `docker compose -f docker-compose.yml -f docker-compose.prod.yml build` on every deploy, then `up -d`.
+       *(Changed 2026-12-13, while building it: the first version said "build only when the Dockerfile or
+       `requirements.txt` changed". With the code baked into the image (no source mount, below), a deploy that changes
+       only `glow/` would then keep running the old code. Docker's layer cache keeps the build cheap: only the
+       `COPY glow/ …` layers are rebuilt, unless `requirements.txt` changed.)*
     5. wait for `/health`;
     6. run `scripts/smoke_test.sh https://glow.grosu-development.com`.
   - On failure, the log ends with the previous commit and the exact command to go back to it.
@@ -2456,7 +2460,7 @@ work (lists, numbers) and plain everywhere, so that I can review clips and read 
   - Smoke data: the smoke test's account is marked as a test account (an email pattern, or a flag set by the CLI). Its clips are never assigned to staff and never count for perks or ECHO.
 - **Subtasks:**
   - [ ] `docker-compose.prod.yml` (no reload, no source mount) and its section in `docs/deploy.md`
-  - [ ] Deploy workflow: SSH secret, previous commit noted, conditional build, `up -d`, wait for `/health`, smoke test
+  - [ ] Deploy workflow: SSH secret, previous commit noted, build (layer cache), `up -d`, wait for `/health`, smoke test
   - [ ] One deploy at a time; a clear failure message with the commit to go back to
   - [ ] Smoke test data kept out of the staff queue, perks and ECHO
   - [ ] `docs/deploy.md`: how to deploy from GitHub, how to go back, how to set up the deploy key (Q22)

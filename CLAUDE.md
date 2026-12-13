@@ -109,6 +109,8 @@ Rule: the audio track of the final clip stays continuous from the fan's recordin
 
 ```
 Dockerfile, docker-compose.yml, requirements.txt (pinned), pytest.ini
+docker-compose.prod.yml   # the server's setup on top of docker-compose.yml: code baked into the image, no --reload
+.github/workflows/deploy.yml  # "Deploy" button (workflow_dispatch): SSH to the server, which runs scripts/deploy.sh
 glow/
   agents/   sync.py sent.py pow.py hook.py crew.py choir.py director.py echo.py
   music.py          # beats + drops heard from a recording (POW)
@@ -158,6 +160,8 @@ docs/               # onboarding.md (start here), sent-yamnet.md (adding a model
 scripts/
   use_synthetic_footage.py  # copies the synthetic concert into footage/ until we film our own
   make_echo_mock.py         # writes the SIMULATED data/echo_mock.csv (invented effects, documented at its top)
+  deploy.sh                 # on the server: lock, note the commit, fetch + check out, build, up -d, /health, smoke test
+  deploy_ssh.sh             # the deploy key's SSH forced command: runs deploy.sh with the ref the workflow sends
 web/                # upload page + live agent view
 footage/
   official/         # stage_cam.mp4, high_cam.mp4 (drone stand-in), reference audio
