@@ -88,6 +88,7 @@ GLOW and the agents communicate through this JSON. The renderer only reads the E
   - sources are `fan` or `official` only, so never CCTV;
   - cuts stay inside the files;
   - the soundtrack source is a fan clip, and the fan was recording at every moment used.
+- `purpose` (BE-25): `fan_edit` (the default, so EDLs without it are fan edits with the rules above) or `official_highlight`, DIRECTOR's clips made only from the official cameras. In an official highlight the 60% rule does not apply; instead every source is `official`, `audio.source` is the official camera whose own sound plays (taken at the same concert moment as every picture, as the fan's sound is), that camera was recording at every moment used, and there is no near stem or `near_gain_db`. The renderer and `glow.verify` work the same way on it, against that camera's sound. Example: `demo/official_drop.edl.json`.
 
 Rule: the audio track of the final clip stays continuous from the fan's recording (re-mixed), even when the picture switches to an official camera. This keeps the clip authentic and in sync. For every segment the renderer plays the fan audio of the same concert moment as the picture.
 

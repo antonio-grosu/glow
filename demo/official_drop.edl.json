@@ -1,0 +1,100 @@
+{
+  "version": 1,
+  "purpose": "official_highlight",
+  "output": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "max_duration_s": 20
+  },
+  "sources": {
+    "official:stage_cam.mp4": {
+      "path": "footage/official/stage_cam.mp4",
+      "kind": "official",
+      "master_offset_s": 0.0
+    },
+    "official:drone.mp4": {
+      "path": "footage/official/drone.mp4",
+      "kind": "official",
+      "master_offset_s": 0.0
+    },
+    "official:behind.mp4": {
+      "path": "footage/official/behind.mp4",
+      "kind": "official",
+      "master_offset_s": 0.0
+    }
+  },
+  "audio": {
+    "source": "official:stage_cam.mp4",
+    "loudness_lufs": -15
+  },
+  "segments": [
+    {
+      "source": "official:stage_cam.mp4",
+      "in_s": 8.4,
+      "out_s": 10.0,
+      "speed": 1.0,
+      "layout": "fill",
+      "reason": "a bar of build-up before the first drop (150 BPM: 4 beats of 0.4 s), stage camera",
+      "audio": {"gain_db": 0}
+    },
+    {
+      "source": "official:drone.mp4",
+      "in_s": 10.0,
+      "out_s": 10.8,
+      "speed": 1.0,
+      "layout": "letterbox",
+      "reason": "the drop at 10.0 s: 2 beats of the drone's wide shot, letterboxed, to show the scale",
+      "audio": {"gain_db": 0}
+    },
+    {
+      "source": "official:stage_cam.mp4",
+      "in_s": 10.8,
+      "out_s": 11.6,
+      "speed": 1.0,
+      "layout": "fill",
+      "reason": "back to the stage for 2 beats, until the pyro ends at 11.6 s",
+      "audio": {"gain_db": 0}
+    },
+    {
+      "source": "official:behind.mp4",
+      "in_s": 11.6,
+      "out_s": 12.4,
+      "speed": 1.0,
+      "layout": "letterbox",
+      "reason": "2 beats from behind the artist, letterboxed: the crowd as the artist sees it",
+      "audio": {"gain_db": 0}
+    },
+    {
+      "source": "official:stage_cam.mp4",
+      "in_s": 12.4,
+      "out_s": 13.2,
+      "speed": 1.0,
+      "layout": "fill",
+      "reason": "the stage for 2 beats",
+      "audio": {"gain_db": 0}
+    },
+    {
+      "source": "official:drone.mp4",
+      "in_s": 13.2,
+      "out_s": 14.0,
+      "speed": 1.0,
+      "layout": "letterbox",
+      "reason": "the drone wide for the last 2 beats before the chorus, letterboxed",
+      "audio": {"gain_db": 0}
+    },
+    {
+      "source": "official:stage_cam.mp4",
+      "in_s": 14.0,
+      "out_s": 16.4,
+      "speed": 1.0,
+      "layout": "fill",
+      "reason": "hold the stage for 6 beats as the chorus starts at 14.0 s",
+      "audio": {"gain_db": 0}
+    }
+  ],
+  "overlays": [
+    {"type": "text", "text": "Yeat – Talk · Beach, Please! Costinești", "start_s": 0, "end_s": 3.0, "position": "top"},
+    {"type": "logo", "festival": "beachplease", "start_s": 0, "end_s": 8.0}
+  ]
+}

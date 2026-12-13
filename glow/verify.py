@@ -5,8 +5,9 @@ Not "does it look fine" but "is every frame and every sample where the EDL says"
   picture   3 frames per segment are compared (SSIM) with the source frames around where they should come from,
             decoded from the very start of the source (no seeking, so it does not share the renderer's mechanics);
             the best match must be exactly the expected source frame (catches a cut that is off by one frame)
-  sound     every segment's sound is cross-correlated with what the EDL asks for (the fan recording, with SENT's near
-            sound raised or lowered): offset must be <= 1 ms, and its level must follow the EDL gain
+  sound     every segment's sound is cross-correlated with what the EDL asks for (audio.source's recording: the fan's,
+            with SENT's near sound raised or lowered; in an official highlight, the official camera's own): offset
+            must be <= 1 ms, and its level must follow the EDL gain
   near      with a near stem: per segment, out = a*(fan - near) + b*near is fitted; b/a must equal near_gain_db (+-1 dB)
   clicks    no sample jump at a cut bigger than the music around it
   loudness  integrated loudness within 1 LU of the target
@@ -234,9 +235,14 @@ def verify(data: dict | E.EDL, video: str | Path, root: Path = E.ROOT) -> dict:
                     got = 20 * np.log10(max(beta, 1e-9) / max(alpha, 1e-9))
                     near_rows.append({"segment": i + 1, "near_gain_db": s.audio.near_gain_db, "measured_db": round(float(got), 2)})
         lags = [abs(r["lag_ms"]) for r in audio_rows]
+        if edl.purpose == E.OFFICIAL_HIGHLIGHT:
+            whose = (f"against {edl.audio.source}'s own recording, incl. "
+                     f"{sum(s.source != edl.audio.source for s in edl.segments)} segments where the picture is another camera")
+        else:
+            whose = f"incl. {sum(edl.sources[s.source].kind == 'official' for s in edl.segments)} segments where the picture is an official camera"
         checks.append(_check("sound in place", audio_rows and max(lags) <= MAX_AUDIO_LAG_MS,
                              f"{len(audio_rows)} segments, largest offset {max(lags) if lags else '?'} ms (max {MAX_AUDIO_LAG_MS} ms), "
-                             f"incl. {sum(edl.sources[s.source].kind == 'official' for s in edl.segments)} segments where the picture is an official camera"))
+                             + whose))
         # level per segment: must follow the EDL gains. Only the limiter may change levels on top of them, and only
         # where the sound is loud, so the level is read where it cannot have acted (see _quiet_level). The master gain
         # (the same for the whole clip) is the median over segments.
@@ -286,7 +292,7 @@ def verify(data: dict | E.EDL, video: str | Path, root: Path = E.ROOT) -> dict:
     sheet_path = video.parent / "contact_sheet.jpg"
     if sheet:
         _contact_sheet(edl, sheet, sheet_path)
-    report = {"ok": all(c["ok"] for c in checks), "video": str(video), "checks": checks,
+    report = {"ok": all(c["ok"] for c in checks), "purpose": edl.purpose, "video": str(video), "checks": checks,
               "picture": picture_rows, "sound": audio_rows, "near": near_rows if a else [], "contact_sheet": str(sheet_path)}
     (video.parent / "verify.json").write_text(json.dumps(report, indent=2) + "\n")
     return report

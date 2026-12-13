@@ -4,8 +4,12 @@ Two kinds of time:
   in_s / out_s      seconds inside the segment's own source file
   master_offset_s   where t=0 of a source file sits on the concert's master timeline
                     (from SYNC for fan clips, from footage/metadata.json for official cameras)
-The soundtrack is always the fan's own recording: for every segment the renderer takes the fan audio of the same
-concert moment, even when the picture is an official camera.
+Two purposes (EDL.purpose), each with its own rules in validate():
+  fan_edit            (default) a fan's clip: at least 60% fan footage, and the soundtrack is the fan's own recording:
+                      for every segment the renderer takes the fan audio of the same concert moment, even when the
+                      picture is an official camera
+  official_highlight  DIRECTOR's highlights: only official cameras, and the soundtrack is one camera's own recording
+                      (audio.source), taken at the same concert moment as every picture in the same way
 
     python -m glow.edl check demo/fan_01.edl.json   # list problems + metrics
     python -m glow.edl schema                       # JSON Schema (for the LLM tool call in milestone 6)
@@ -30,6 +34,7 @@ NEAR_GAIN_RANGE_DB = (-24.0, 9.0)
 STEM_DURATION_TOLERANCE_S = 0.05
 MAX_TEXT_CHARS = 90
 FPS_ALLOWED = (24, 25, 30, 50, 60)
+FAN_EDIT, OFFICIAL_HIGHLIGHT = "fan_edit", "official_highlight"
 # Longest clip that is still a Short / Reel on every platform: YouTube Shorts stop at 3 minutes, and Instagram does not
 # recommend Reels over 3 minutes to people who do not follow the account (TikTok allows 10). How long a clip really is
 # depends on the fan's moments (POW decides); this is only the ceiling.
@@ -56,7 +61,8 @@ class Source(_Strict):
 
 
 class AudioPlan(_Strict):
-    source: str = Field(description="key of the fan source whose own recording is the soundtrack of the whole clip")
+    source: str = Field(description="key of the source whose own recording is the soundtrack of the whole clip: the fan "
+                                    "clip in a fan edit, the official camera in an official highlight")
     loudness_lufs: float = Field(-15.0, description="target loudness of the final clip (LUFS)")
     near_stem: str | None = Field(None, description="SENT's near.wav for that fan clip: the sound near the phone (the fan "
                                                     "and the people around), same timing as the clip; needed for near_gain_db")
@@ -98,6 +104,10 @@ Overlay = Annotated[Union[TextOverlay, LogoOverlay], Field(discriminator="type")
 
 class EDL(_Strict):
     version: Literal[1] = 1
+    purpose: Literal["fan_edit", "official_highlight"] = Field(
+        FAN_EDIT, description="fan_edit (default): a fan's clip, at least 60% fan footage, with the fan's own sound. "
+                              "official_highlight: only the festival's official cameras, with the sound of the camera "
+                              "in audio.source; no fan footage, no near sound")
     output: Output = Output()
     sources: dict[str, Source]
     audio: AudioPlan
@@ -122,7 +132,8 @@ def segment_starts(edl: EDL) -> list[int]:
 
 
 def fan_audio_start(edl: EDL, seg: Segment) -> float:
-    """Second inside the fan recording that plays under this segment (same concert moment as the picture)."""
+    """Second inside the soundtrack's recording (audio.source: the fan's; in an official highlight, the camera's) that
+    plays under this segment (same concert moment as the picture)."""
     src, fan = edl.sources[seg.source], edl.sources[edl.audio.source]
     return src.master_offset_s + seg.in_s - fan.master_offset_s
 
@@ -194,7 +205,9 @@ def _pydantic_message(err: dict) -> str:
 
 
 def validate(data: dict | EDL, check_files: bool = True, root: Path = ROOT) -> list[str]:
-    """Return every problem with the EDL in plain words (empty list = valid).
+    """Return every problem with the EDL in plain words (empty list = valid), by the rules of its purpose: a fan edit
+    needs >= 60% fan footage and the fan's own sound; an official highlight only official cameras, the sound of one
+    of them (audio.source) under every segment, and no near sound.
     With check_files, also opens the source files (existence, duration, audio track)."""
     try:
         edl = parse(data)
@@ -231,24 +244,38 @@ def validate(data: dict | EDL, check_files: bool = True, root: Path = ROOT) -> l
             durations[key] = info["duration"]
             has_audio[key] = info["audio"] is not None
 
-    fan = edl.sources.get(edl.audio.source)
-    fan_ok = False
-    if fan is None:
+    # the soundtrack: the fan's own recording in a fan edit, one official camera's in an official highlight
+    official = edl.purpose == OFFICIAL_HIGHLIGHT
+    track = edl.sources.get(edl.audio.source)
+    sound_ok = False
+    if track is None:
         problems.append(f"audio.source '{edl.audio.source}' is not one of the sources")
-    elif fan.kind != "fan":
+    elif not official and track.kind != "fan":
         problems.append(f"audio.source '{edl.audio.source}' is an official camera: the soundtrack must be the fan's own recording (CLAUDE.md 6)")
+    elif official and track.kind != "official":
+        problems.append(f"audio.source '{edl.audio.source}' is a fan clip: the sound of an official highlight must be the "
+                        "recording of one of the official cameras")
     elif check_files and edl.audio.source in has_audio and not has_audio[edl.audio.source]:
         problems.append(f"audio.source '{edl.audio.source}' has no audio track")
     else:
-        fan_ok = True
+        sound_ok = True
+    if official:
+        for key, src in edl.sources.items():
+            if src.kind != "official":
+                problems.append(f"source '{key}' is a fan clip: an official highlight is made only from the festival's "
+                                "official cameras; a fan's footage belongs in a fan edit (purpose fan_edit)")
 
-    if edl.audio.near_stem is None and any(s.audio.near_gain_db != 0 for s in edl.segments):
+    if official:
+        if edl.audio.near_stem is not None:
+            problems.append("audio.near_stem must be empty in an official highlight: it is the sound near a fan's phone, "
+                            "and an official highlight has no fan recording")
+    elif edl.audio.near_stem is None and any(s.audio.near_gain_db != 0 for s in edl.segments):
         problems.append("near_gain_db is set but audio.near_stem is missing: run SENT on the fan clip first")
-    if edl.audio.near_stem is not None and check_files:
+    elif edl.audio.near_stem is not None and check_files:
         stem = resolve(edl.audio.near_stem, root)
         if not stem.exists():
             problems.append(f"audio.near_stem: file not found: {edl.audio.near_stem}")
-        elif fan_ok and edl.audio.source in durations:
+        elif sound_ok and edl.audio.source in durations:
             d_stem, d_fan = probe(str(stem))["duration"], durations[edl.audio.source]
             if abs(d_stem - d_fan) > STEM_DURATION_TOLERANCE_S:
                 problems.append(f"audio.near_stem lasts {d_stem:.2f} s but the fan clip lasts {d_fan:.2f} s: "
@@ -280,13 +307,21 @@ def validate(data: dict | EDL, check_files: bool = True, root: Path = ROOT) -> l
         if not NEAR_GAIN_RANGE_DB[0] <= s.audio.near_gain_db <= NEAR_GAIN_RANGE_DB[1]:
             problems.append(f"segment {i}: audio.near_gain_db {s.audio.near_gain_db} is outside "
                             f"{NEAR_GAIN_RANGE_DB[0]}..{NEAR_GAIN_RANGE_DB[1]} dB")
-        if fan_ok:
+        if official and s.audio.near_gain_db != 0:
+            problems.append(f"segment {i}: audio.near_gain_db must be 0 in an official highlight: there is no sound near "
+                            "a fan's phone to raise or lower")
+        if sound_ok:
             a = fan_audio_start(edl, s)
-            fan_len = durations.get(edl.audio.source)
-            if a < -1e-3 or (fan_len is not None and a + length > fan_len + 1e-3):
-                rec = f"0-{fan_len:.2f} s" if fan_len is not None else "from 0 s"
-                problems.append(f"segment {i}: the fan was not recording at that moment of the concert (it needs fan audio "
-                                f"{a:.2f}-{a + length:.2f} s, the recording is {rec}); GLOW never invents sound")
+            rec_len = durations.get(edl.audio.source)
+            if a < -1e-3 or (rec_len is not None and a + length > rec_len + 1e-3):
+                rec = f"0-{rec_len:.2f} s" if rec_len is not None else "from 0 s"
+                if official:
+                    problems.append(f"segment {i}: camera '{edl.audio.source}' was not recording at that moment of the "
+                                    f"concert (its sound is needed at {a:.2f}-{a + length:.2f} s, its recording is {rec}); "
+                                    "the sound of an official highlight is that camera's own, under every segment")
+                else:
+                    problems.append(f"segment {i}: the fan was not recording at that moment of the concert (it needs fan audio "
+                                    f"{a:.2f}-{a + length:.2f} s, the recording is {rec}); GLOW never invents sound")
 
     # another camera next to the fan's sound only makes sense if SYNC is sure where both sit on the concert timeline
     unsure = {k for k, src in edl.sources.items() if src.sync_status in ("unsure", "not_found")}
@@ -295,12 +330,13 @@ def validate(data: dict | EDL, check_files: bool = True, root: Path = ROOT) -> l
         which = sorted({edl.audio.source} & unsure | {edl.segments[i - 1].source for i in cutaways} & unsure)
         problems.append(f"segments {', '.join(map(str, cutaways))} show another camera, but SYNC is not sure where "
                         f"{', '.join(which)} sits in the concert: the picture could show another moment than the sound. "
-                        "Use only the fan's own footage for this clip")
+                        + (f"Use only '{edl.audio.source}' for this clip" if official
+                           else "Use only the fan's own footage for this clip"))
 
     m = compute_metrics(edl)
     if m["duration_s"] > out.max_duration_s + 1e-9:
         problems.append(f"the clip lasts {m['duration_s']:.2f} s, longer than max_duration_s ({out.max_duration_s} s)")
-    if m["fan_pov_ratio"] < MIN_FAN_POV:
+    if not official and m["fan_pov_ratio"] < MIN_FAN_POV:     # official highlights have no fan footage by design
         problems.append(f"fan footage is {m['fan_pov_ratio']:.0%} of the clip; it must be at least {MIN_FAN_POV:.0%} (CLAUDE.md 4.2)")
 
     for j, o in enumerate(edl.overlays, 1):
@@ -325,7 +361,7 @@ def main() -> None:
         data = load(args[1])
         problems = validate(data)
         if not problems:
-            print(f"OK  {args[1]}")
+            print(f"OK  {args[1]}" + ("  (official highlight)" if parse(data).purpose == OFFICIAL_HIGHLIGHT else ""))
             print(json.dumps(compute_metrics(parse(data)), indent=2))
             return
         print(f"{len(problems)} problem(s) in {args[1]}:")
