@@ -156,6 +156,41 @@ describe('per-fan state', () => {
   });
 });
 
+describe('the return route after a reload', () => {
+  const RUN = '#/result/IMG_1234_20261213-0101';   // a run id carries the fan's file name
+  const reloadWithExpiredSession = async (hash: string) => {
+    setState({ user: null });   // a reload: the store starts empty, sessionStorage stays
+    location.hash = hash;
+    fetchMock.mockResolvedValue(json(401, { detail: 'sign in first', code: 'not_signed_in' }));
+    await restoreSession();
+  };
+
+  it("of A's tab sends another fan home, never to A's route", async () => {
+    setState({ user: fan });
+    await reloadWithExpiredSession(RUN);
+    expect(redirectFor({ ...fan, id: 'u_9' }, parse('#/login'))).toBe('/clips');
+  });
+
+  it("of A's tab takes A back to their route", async () => {
+    setState({ user: fan });
+    await reloadWithExpiredSession(RUN);
+    expect(redirectFor(fan, parse('#/login'))).toBe(RUN.slice(1));
+  });
+
+  it('of a fresh tab opened from an invite link lands whoever signs in on the invite', async () => {
+    await reloadWithExpiredSession('#/join/ABCD2345');
+    expect(redirectFor({ ...fan, id: 'u_9' }, parse('#/login'))).toBe('/join/ABCD2345');
+  });
+
+  it('after an explicit sign-out the tab no longer belongs to the fan who left', async () => {
+    setState({ user: fan });
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+    await signOut(false);
+    await reloadWithExpiredSession('#/join/ABCD2345');
+    expect(redirectFor({ ...fan, id: 'u_9' }, parse('#/login'))).toBe('/join/ABCD2345');
+  });
+});
+
 describe('minutesToWait', () => {
   it.each([[840, 14], [61, 2], [60, 1], [5, 1], [0, 1]])('%s s → %s min', (seconds, minutes) => expect(minutesToWait(seconds)).toBe(minutes));
 });

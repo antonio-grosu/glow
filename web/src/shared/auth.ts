@@ -7,7 +7,7 @@ import type { Badge } from './perks';
 import { ApiError, apiFetch, getJson, RETURN_ROUTE_KEY, RETURN_ROUTE_USER_KEY } from './api';
 import { USER } from './data';
 import { isPublic, parse, type Route } from './router';
-import { setState } from './store';
+import { setState, TAB_USER_KEY } from './store';
 import { mustAcceptTerms } from './terms';
 
 /** `terms` (BE-20): the current version and the newest one this user accepted. The demo user has none. */
@@ -56,6 +56,7 @@ export function enterDemo() {
 
 export async function signOut(demo: boolean): Promise<void> {
   sessionStorage.removeItem(DEMO_KEY);
+  sessionStorage.removeItem(TAB_USER_KEY);
   try {
     if (!demo) await apiFetch('/api/auth/logout', { method: 'POST' });
   } finally {

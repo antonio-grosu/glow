@@ -6,7 +6,7 @@
 import type { User } from './auth';
 import { answerFromMocks } from './mocks';
 import { go, isPublic, parse } from './router';
-import { getState, setState } from './store';
+import { getState, setState, tabUserId } from './store';
 
 export const RETURN_ROUTE_KEY = 'glow.returnTo';
 /** Who was signed in when the route was remembered: only they return to it (a run id can carry their file name). */
@@ -30,9 +30,9 @@ export async function failure(response: Response, url: string): Promise<ApiError
 function sendToSignIn() {
   if (isPublic(parse(location.hash))) return;
   sessionStorage.setItem(RETURN_ROUTE_KEY, location.hash);
-  const leaving = getState().user?.id;
+  const leaving = getState().user?.id ?? tabUserId();   // after a reload the store is empty, the tab still knows
   if (leaving) sessionStorage.setItem(RETURN_ROUTE_USER_KEY, leaving);
-  else sessionStorage.removeItem(RETURN_ROUTE_USER_KEY);   // nobody was signed in here: the route is the URL opened
+  else sessionStorage.removeItem(RETURN_ROUTE_USER_KEY);   // nobody signed in in this tab: the route is the link opened
   setState({ user: null });
   go('/login');
 }
