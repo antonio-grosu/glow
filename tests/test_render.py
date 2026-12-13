@@ -99,3 +99,52 @@ def test_verify_catches_sound_50ms_off(demo_render):
     lags = {r["segment"]: r["lag_ms"] for r in result["sound"]}
     official = [i + 1 for i, s in enumerate(edl["segments"]) if s["source"].startswith("official")]
     assert all(abs(abs(lags[i]) - 50) < 1 for i in official)
+
+
+# ---------------------------------------------------------------- official highlights (BE-25)
+def test_official_highlight_renders_and_passes_every_check(tmp_path):
+    """Stand-in cameras (tests/official_cases.py): the stage camera's own sound under a drone and a behind-the-artist
+    shot, both letterboxed; every glow.verify check passes against that camera's recording."""
+    from tests import official_cases
+
+    edl = official_cases.highlight(official_cases.build())
+    assert E.validate(edl) == []
+    out = tmp_path / "final.mp4"
+    report = render(edl, out)
+    assert report["purpose"] == "official_highlight"
+    assert report["metrics"] == {"duration_s": 4.0, "fan_pov_ratio": 0.0, "fan_s": 0.0, "official_s": 4.0, "cuts": 3}
+    result = verify(edl, out)
+    assert failed(result) == [] and result["purpose"] == "official_highlight"
+    assert len(result["sound"]) == 4 and all(abs(r["lag_ms"]) <= 1.0 for r in result["sound"])
+    # the drone shot at 1.6-2.4 s is letterboxed: black above (left of the logo) and below, picture in the middle
+    frame = decode_frames(out, "scale=108:192", 108, 192, start=2.0, dur=1 / 30)[0]
+    assert frame[:30, :50].mean() < 3 and frame[-30:].mean() < 3 and frame[80:110].mean() > 10
+
+    # and verify really checks against the camera's sound: an EDL that puts that camera 50 ms later on the concert
+    # timeline must fail, on the two shots from the other cameras (their sound comes from another moment)
+    wrong = copy.deepcopy(edl)
+    wrong["sources"]["official:stage_cam.mp4"]["master_offset_s"] += 0.05
+    result = verify(wrong, out)
+    assert [c["name"] for c in result["checks"] if not c["ok"]] == ["sound in place"]
+    lags = {r["segment"]: r["lag_ms"] for r in result["sound"]}
+    assert all(abs(abs(lags[i]) - 50) < 1 for i in (2, 4)) and all(abs(lags[i]) <= 1 for i in (1, 3))
+
+
+def test_render_refuses_a_fan_source_in_an_official_highlight(tmp_path):
+    from tests import official_cases
+
+    edl = official_cases.highlight(official_cases.build())
+    edl["sources"]["fan:fan_01.mp4"] = {"path": "footage/fans/fan_01.mp4", "kind": "fan", "master_offset_s": 1.0}
+    with pytest.raises(InvalidEDL) as e:
+        render(edl, tmp_path / "x.mp4")
+    assert any("an official highlight is made only from the festival's official cameras" in p for p in e.value.problems)
+    assert not (tmp_path / "x.mp4").exists()
+
+
+@needs_footage
+def test_official_drop_demo_passes_every_check(tmp_path):
+    edl = E.load(E.ROOT / "demo" / "official_drop.edl.json")
+    out = tmp_path / "final.mp4"
+    report = render(edl, out)
+    assert report["metrics"]["duration_s"] == 8.0 and report["metrics"]["fan_pov_ratio"] == 0.0
+    assert failed(verify(edl, out)) == []

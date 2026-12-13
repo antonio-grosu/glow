@@ -5,7 +5,8 @@
 How (one ffmpeg call for the picture and sound, after a quick loudness measurement):
   picture  every segment is its own input (-ss/-t, so long camera files are not decoded from the start),
            retimed for speed, fitted to 9:16 (fill = crop, letterbox = whole frame on black), then concatenated
-  sound    the fan's own recording, cut at the same concert moment as each picture segment. Where the sound runs on
+  sound    the soundtrack's recording (audio.source: the fan's own; in an official highlight, the official camera's),
+           cut at the same concert moment as each picture segment. Where the sound runs on
            across a cut (the next segment starts exactly where the previous one ended, as in POW's edits), it is
            taken in one piece, and a change of gain is a 20 ms ramp centred on the cut; where it jumps in time, 10 ms
            fades (no clicks). Then one fixed gain to the target loudness (measured in a first pass) and a peak
@@ -62,7 +63,8 @@ def _fit(layout: str, w: int, h: int) -> str:
 
 
 def audio_inputs(edl: E.EDL, root: Path) -> list[Path]:
-    """The sound files the soundtrack is made of: the fan's recording, plus SENT's near sound if the EDL uses it."""
+    """The sound files the soundtrack is made of: audio.source's recording (the fan's, or in an official highlight the
+    camera's), plus SENT's near sound if the EDL uses it (fan edits only)."""
     files = [E.resolve(edl.sources[edl.audio.source].path, root)]
     if edl.audio.near_stem:
         files.append(E.resolve(edl.audio.near_stem, root))
@@ -258,6 +260,7 @@ def render(data: dict | E.EDL, out_path: str | Path, root: Path = E.ROOT) -> dic
 
     report = {
         "out": str(out_path),
+        "purpose": edl.purpose,
         "seconds": seconds,
         "metrics": E.compute_metrics(edl),
         "output": edl.output.model_dump(),
@@ -285,9 +288,10 @@ def main() -> None:
         report = render(E.load(edl_path), out)
     except InvalidEDL as e:
         sys.exit(str(e))
-    m, loud = report["metrics"], report["loudness"]
+    m, loud, edl = report["metrics"], report["loudness"], E.parse(E.load(edl_path))
+    pov = f"sound of {edl.audio.source}" if edl.purpose == E.OFFICIAL_HIGHLIGHT else f"fan POV {m['fan_pov_ratio']:.0%}"
     print(f"rendered {show_path(out)} in {report['seconds']} s: {m['duration_s']} s, {m['cuts']} cuts, "
-          f"fan POV {m['fan_pov_ratio']:.0%}, gain {loud['gain_db']:+} dB to {E.parse(E.load(edl_path)).audio.loudness_lufs} LUFS")
+          f"{pov}, gain {loud['gain_db']:+} dB to {edl.audio.loudness_lufs} LUFS")
     print(f"check it: {command_hint(f'python -m glow.verify {edl_path} {show_path(out)}')}")
 
 

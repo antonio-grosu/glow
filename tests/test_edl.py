@@ -172,3 +172,98 @@ def test_cli(cmd, capsys, monkeypatch):
     E.main()
     out = capsys.readouterr().out
     assert ("OK" in out and "fan_pov_ratio" in out) if cmd[0] == "check" else '"title": "EDL"' in out
+
+
+# ---------------------------------------------------------------- purpose: fan edit (default) or official highlight
+OFFICIAL_EDL = E.ROOT / "demo" / "official_drop.edl.json"
+
+
+@pytest.fixture
+def official_edl() -> dict:
+    """A fresh copy of the hand-written official highlight of the first drop (tests may change it)."""
+    return json.loads(OFFICIAL_EDL.read_text())
+
+
+def test_old_edls_without_purpose_are_fan_edits(demo_edl):
+    assert "purpose" not in demo_edl
+    assert E.parse(demo_edl).purpose == "fan_edit"
+    broken = json.loads(json.dumps(demo_edl))
+    broken["segments"][0]["speed"] = 5
+    explicit = json.loads(json.dumps(broken))
+    explicit["purpose"] = "fan_edit"
+    assert problems(explicit, check_files=False) == problems(broken, check_files=False) != []
+
+
+def test_unknown_purpose(demo_edl):
+    demo_edl["purpose"] = "festival_ad"
+    one(demo_edl, "purpose: Input should be 'fan_edit' or 'official_highlight'", check_files=False)
+
+
+def test_schema_shows_the_purpose():
+    prop = E.EDL.model_json_schema()["properties"]["purpose"]
+    assert prop["enum"] == ["fan_edit", "official_highlight"] and prop["default"] == "fan_edit"
+    assert "official cameras" in prop["description"]
+
+
+def test_official_highlight_is_valid_without_files(official_edl):
+    assert problems(official_edl, check_files=False) == []
+    m = E.compute_metrics(E.parse(official_edl))
+    # no fan footage at all, and the 60% rule does not apply
+    assert m == {"duration_s": 8.0, "fan_pov_ratio": 0.0, "fan_s": 0.0, "official_s": 8.0, "cuts": 6}
+
+
+@needs_footage
+def test_official_highlight_is_valid_with_files(official_edl):
+    assert problems(official_edl) == []
+
+
+def test_fan_source_refused_in_an_official_highlight(official_edl, demo_edl):
+    official_edl["sources"]["fan:fan_01.mp4"] = demo_edl["sources"]["fan:fan_01.mp4"]
+    official_edl["segments"][2].update(source="fan:fan_01.mp4", in_s=9.8, out_s=10.6)   # master 10.8-11.6
+    one(official_edl, "source 'fan:fan_01.mp4' is a fan clip: an official highlight is made only from the "
+                      "festival's official cameras", check_files=False)
+
+
+def test_official_highlight_sound_is_an_official_camera(official_edl, demo_edl):
+    official_edl["sources"]["fan:fan_01.mp4"] = demo_edl["sources"]["fan:fan_01.mp4"]
+    official_edl["audio"]["source"] = "fan:fan_01.mp4"
+    one(official_edl, "audio.source 'fan:fan_01.mp4' is a fan clip: the sound of an official highlight must be the "
+                      "recording of one of the official cameras", check_files=False)
+
+
+def test_official_highlight_has_no_near_sound(official_edl):
+    official_edl["audio"]["near_stem"] = "runs/x/near.wav"
+    one(official_edl, "audio.near_stem must be empty in an official highlight", check_files=False)
+    del official_edl["audio"]["near_stem"]
+    official_edl["segments"][3]["audio"]["near_gain_db"] = 4
+    one(official_edl, "segment 4: audio.near_gain_db must be 0 in an official highlight", check_files=False)
+
+
+def test_official_highlight_gain_is_allowed(official_edl):
+    official_edl["segments"][0]["audio"]["gain_db"] = -3
+    assert problems(official_edl, check_files=False) == []
+
+
+def test_the_sound_camera_must_cover_every_moment(official_edl):
+    # the stage camera (the sound) started recording at master 10.5 s: the drone shot of the drop at master 10.0 s
+    # would have no sound under it
+    official_edl["sources"]["official:stage_cam.mp4"]["master_offset_s"] = 10.5
+    found = problems(official_edl, check_files=False)
+    assert [p.split(":")[0] for p in found] == ["segment 2"], found
+    assert "camera 'official:stage_cam.mp4' was not recording at that moment of the concert (its sound is needed at " \
+           "-0.50-0.30 s" in found[0]
+
+
+def test_an_official_only_fan_edit_is_still_refused(official_edl):
+    del official_edl["purpose"]
+    found = problems(official_edl, check_files=False)
+    assert any("is an official camera: the soundtrack must be the fan's own recording" in p for p in found), found
+    assert any("fan footage is 0% of the clip; it must be at least 60%" in p for p in found), found
+
+
+@needs_footage
+def test_cli_check_of_an_official_highlight(capsys, monkeypatch):
+    monkeypatch.setattr("sys.argv", ["glow.edl", "check", "demo/official_drop.edl.json"])
+    E.main()
+    out = capsys.readouterr().out
+    assert "OK  demo/official_drop.edl.json  (official highlight)" in out and '"fan_pov_ratio": 0.0' in out
