@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, apiFetch, getJson } from './api';
 import { answerFromMocks } from './mocks';
+import { redirectFor } from './auth';
+import { parse } from './router';
 import { getState, setState } from './store';
 
 vi.mock('./mocks', () => ({ answerFromMocks: vi.fn() }));
@@ -80,6 +82,20 @@ describe('apiFetch', () => {
     await signedOut401();
     setState({ user: { id: 'u_9', role: 'fan', display_name: null, email_masked: 'b•••@gmail.com' } });
     expect(getState().upload).toBeNull();
+  });
+
+  it("after a 401 only the fan who left a route returns to it; another account lands on its home", async () => {
+    const fan = getState().user!;
+    location.hash = '#/result/IMG_1234_20261213-0101';   // a run id carries the fan's file name
+    fetchMock.mockResolvedValue(json(401, { detail: 'signed out', code: 'not_signed_in' }));
+    await expect(apiFetch('/api/clips')).rejects.toMatchObject({ status: 401 });
+    expect(redirectFor({ ...fan, id: 'u_9' }, parse('#/login'))).toBe('/clips');
+    expect(redirectFor(fan, parse('#/login'))).toBe('/clips');   // used up: nobody gets it afterwards
+
+    setState({ user: fan });
+    location.hash = '#/result/IMG_1234_20261213-0101';
+    await expect(apiFetch('/api/clips')).rejects.toMatchObject({ status: 401 });
+    expect(redirectFor(fan, parse('#/login'))).toBe('/result/IMG_1234_20261213-0101');
   });
 
   it('on 401 during sign-in stays on the login screen and keeps the remembered route', async () => {
