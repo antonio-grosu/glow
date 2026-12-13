@@ -766,6 +766,47 @@ def test_a_fan_who_takes_the_clause_back_after_the_run_is_no_longer_served(env, 
     assert mara.get(f"/api/clips/{run_id}/original").status_code == 200
 
 
+def test_the_before_video_after_the_first_phone_was_left_out(env, monkeypatch):
+    """The first phone is the run's "before" until CHOIR picks the soundtrack. Left out when the job starts, its link
+    is gone: the next phone still there becomes the before; with none left there is no before_url and /original is
+    404, never a 500."""
+    fans = six_phones(env, consenting=6)
+    ioana = env.staff("ioana")
+    run_id = start(ioana).json()["id"]
+    videos = clips.get(run_id)["context"]["choir"]["videos"]
+    db.connect().execute("DELETE FROM terms_acceptances WHERE user_id = ?", (fans[0]["id"],))
+    monkeypatch.setattr(orchestrator, "run_choir", fake_run_choir(error=RuntimeError("boom")))
+    api.process(run_id)
+    assert clips.get(run_id)["status"] == "failed"
+    r = ioana.get(f"/api/clips/{run_id}/original")
+    assert r.status_code == 200
+    assert r.content == (api.RUNS_DIR / run_id / "upload" / videos[1]["file"]).read_bytes()
+    assert ioana.get(f"/api/staff/events/{EVENT_ID}/choir").json()["runs"][0]["before_url"] == \
+        f"/api/clips/{run_id}/original"
+    for p in (api.RUNS_DIR / run_id / "upload").iterdir():                   # no phone left at all
+        p.unlink()
+    assert code(ioana.get(f"/api/clips/{run_id}/original")) == (404, "not_found")
+    assert ioana.get(f"/api/staff/events/{EVENT_ID}/choir").json()["runs"][0]["before_url"] is None
+
+
+def test_left_out_is_told_once_across_retries(env, monkeypatch):
+    fans = six_phones(env, consenting=6)
+    ioana = env.staff("ioana")
+    run_id = start(ioana).json()["id"]
+    db.connect().execute("DELETE FROM terms_acceptances WHERE user_id = ?", (fans[0]["id"],))
+    monkeypatch.setattr(orchestrator, "run_choir", fake_run_choir(error=RuntimeError("boom")))
+    api.process(run_id)
+    for _ in range(2):
+        assert ioana.post(f"/api/runs/{run_id}/retry").status_code == 202
+        api.process(run_id)
+    line = "1 phone(s) whose clip was removed, or whose fan took the usage clause back, before the run started"
+    assert ioana.get(f"/api/staff/events/{EVENT_ID}/choir").json()["runs"][0]["left_out"] == [line]
+    db.connect().execute("DELETE FROM terms_acceptances WHERE user_id = ?", (fans[1]["id"],))   # a new one: told
+    assert ioana.post(f"/api/runs/{run_id}/retry").status_code == 202
+    api.process(run_id)
+    assert clips.get(run_id)["context"]["choir"]["left_out"] == [line, line]
+
+
 # --- retry and restart ----------------------------------------------------------------------------------------------
 
 def test_any_staff_member_tries_a_failed_run_again(env, monkeypatch):

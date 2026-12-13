@@ -628,15 +628,20 @@ def _leave_out_gone(run_id: str, run_dir: Path, videos: list[dict]) -> set[str]:
     fan took the usage clause back, are left out, their links dropped and the report told. Returns the clip ids kept."""
     with db.transaction() as conn:
         kept = _still_usable(conn, [v["clip_id"] for v in videos])
-        gone = [v for v in videos if v["clip_id"] not in kept]
-        for v in gone:
-            (run_dir / UPLOAD / v["file"]).unlink(missing_ok=True)
-        if gone:
-            line = (f"{len(gone)} phone(s) whose clip was removed, or whose fan took the usage clause back, "
+        unlinked = [v for v in videos if v["clip_id"] not in kept and (run_dir / UPLOAD / v["file"]).exists()]
+        for v in unlinked:                  # only those still linked: a retry or a restart does not tell it again
+            (run_dir / UPLOAD / v["file"]).unlink()
+        if unlinked:
+            line = (f"{len(unlinked)} phone(s) whose clip was removed, or whose fan took the usage clause back, "
                     "before the run started")
             conn.execute("UPDATE clips SET context = json_insert(context, '$.choir.left_out[#]', ?) WHERE id = ?",
                          (line, run_id))
             logger.info("CHOIR run %s: %s", run_id, line)
+            linked = [v["file"] for v in videos if v["clip_id"] in kept and (run_dir / UPLOAD / v["file"]).exists()]
+            if linked:                      # the "before" (original_name) is a phone still linked
+                conn.execute("UPDATE clips SET original_name = ? WHERE id = ? AND original_name IN"
+                             " (SELECT value FROM json_each(?))",
+                             (linked[0], run_id, json.dumps([v["file"] for v in unlinked])))
     return kept
 
 
