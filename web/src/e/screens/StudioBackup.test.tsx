@@ -107,3 +107,16 @@ describe('CHOIR when the studio falls back to a recorded backup', () => {
     expect(props.script.results.choir.phones).toEqual(['fan:recorded_0.mp4', 'fan:recorded_1.mp4', 'fan:recorded_2.mp4']);
   });
 });
+
+describe('CHOIR result of a live run', () => {
+  it('counts the phones in the edit, not the credits (one per fan: a fan may film two of the phones)', async () => {
+    vi.unstubAllEnvs();   // a real run, no mocks
+    const live: GlowRun = { ...recorded, mode: 'live', backupSimulated: undefined, simulatedWhy: null, input: inputWithPhones(4, 'phone'), runId: 'choir_original', afterSrc: '/api/runs/choir_original/files/final.mp4', downloadSrc: '/api/clips/choir_original/download' };
+    vi.mocked(useGlowRun).mockReturnValue(live);
+    vi.mocked(fetchChoirRuns).mockResolvedValue([{ ...original, credits: original.credits.slice(0, 3) }]);
+    render(<Studio clipId="choir_original" startInResult {...callbacks} />);
+    await screen.findByText('CHOIR · 4 telefoane');
+    expect(screen.queryByText('CHOIR · 3 telefoane')).toBeNull();
+    expect(screen.getByText('4 telefoane, același moment')).toBeTruthy();
+  });
+});

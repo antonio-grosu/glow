@@ -868,6 +868,11 @@ def _count(total: dict, usage) -> dict:
 
 
 # ------------------------------------------------------------------ the report
+def _ro_list(items: list[str]) -> str:
+    """'a', 'a și b', 'a, b și c': a Romanian list, "și" once, before the last item."""
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} și {items[-1]}"
+
+
 def rule_reasons(edl: dict, facts: dict) -> list[str]:
     """2-4 short reasons in Romanian for an edit the rules planned (US-21 AC5), each true of this EDL: the share is
     the soundtrack fan's own footage (or, with friends' phones, all of it and how many phones), and the sound sentence
@@ -885,7 +890,7 @@ def rule_reasons(edl: dict, facts: dict) -> list[str]:
            f"Clipul e făcut din {len(fans)} telefoane din public." if facts.get("flow") == FLOW["CHOIR"] else
            f"Clipul e {round(everyone * 100)}% filmările voastre, de pe {len(fans)} telefoane."]
     if roles:
-        out.append(f"{' și '.join(ROLE_RO[r] for r in roles).capitalize()} doar unde ajută: la drop sau unde nu se vedea.")
+        out.append(f"{_ro_list([ROLE_RO[r] for r in roles]).capitalize()} doar unde ajută: la drop sau unde nu se vedea.")
     louder = "Vocea ta e mai tare" if len(fans) <= 1 else "Vocile de lângă telefon sunt mai tari"
     if any(g > 0 for g in gains):
         out.append(f"{louder} și discuțiile din jur mai încet; nu am adăugat niciun sunet." if any(g < 0 for g in gains)

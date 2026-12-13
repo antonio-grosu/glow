@@ -322,8 +322,10 @@ def _audio_md5(path: Path) -> str:
 
 
 def _frames(path: Path) -> int:
+    """The video's frame count. Plain value output: ffmpeg 7.1's ffprobe prints "636," with -of csv=p=0."""
     out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries",
-                          "stream=nb_read_packets", "-of", "csv=p=0", str(path)], capture_output=True, text=True, check=True)
+                          "stream=nb_read_packets", "-of", "default=nw=1:nk=1", str(path)],
+                         capture_output=True, text=True, check=True)
     return int(out.stdout.strip())
 
 

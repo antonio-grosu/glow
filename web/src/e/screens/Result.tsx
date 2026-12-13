@@ -33,8 +33,8 @@ export function Result({ clipId, beforeSrc, afterSrc, downloadSrc, postClipId, r
     const an = analyserFor(after); if (uni) uni.levelSource = () => levels(an).rms;
     return () => { if (uni) uni.levelSource = null; };
   }, [uni]);
-  const choirPhones = choirRun?.credits.length || results.choir?.phones.length || (kind === 'choir' ? 0 : 214);
-  const choirLabel = `CHOIR · ${count(choirPhones, 'telefon', 'telefoane')}`;
+  const choirPhones = results.choir?.phones.length ?? 0;   // the phones in the edit; credits are one per fan, not per phone
+  const choirLabel = choirPhones ? `CHOIR · ${count(choirPhones, 'telefon', 'telefoane')}` : 'CHOIR · Telefoane din public';
   const did = isChoir
     ? [['choir', 'CHOIR', `${count(choirPhones, 'telefon', 'telefoane')}, același moment`, 'montaj pe beat'], ['sync', 'SYNC', 'Telefoanele, pe ceasul concertului', 'potrivite cu sunetul camerei de scenă']]
     : whatTheAgentsDid(results);
