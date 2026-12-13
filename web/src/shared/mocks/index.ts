@@ -17,13 +17,14 @@ import { statsMocks } from './stats';
 import { eventsMocks } from './events';
 import { festivalsMocks } from './festivals';
 import { insightsMocks } from './insights';
+import { echoMocks } from './echo';
 import { runsMocks } from './runs';
 
 export interface MockRequest { params: Record<string, string>; query: URLSearchParams; body: unknown }
 export interface MockAnswer { status?: number; body?: unknown }
 export interface MockRoute { method: string; path: string; answer: (request: MockRequest) => MockAnswer | null }
 
-const ROUTES: MockRoute[] = [...authMocks, ...insightsMocks, ...eventsMocks, ...festivalsMocks, ...clipsMocks, ...crewsMocks, ...postsMocks, ...statsMocks, ...perksMocks, ...staffMocks, ...tiktokMocks, ...redeemMocks, ...followedMocks, ...crewClipsMocks, ...runsMocks, ...choirMocks];
+const ROUTES: MockRoute[] = [...authMocks, ...insightsMocks, ...echoMocks, ...eventsMocks, ...festivalsMocks, ...clipsMocks, ...crewsMocks, ...postsMocks, ...statsMocks, ...perksMocks, ...staffMocks, ...tiktokMocks, ...redeemMocks, ...followedMocks, ...crewClipsMocks, ...runsMocks, ...choirMocks];
 const LATENCY_MS = 300;
 
 export function matchPath(pattern: string, path: string): Record<string, string> | null {
