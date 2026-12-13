@@ -2,11 +2,15 @@
  * A crew's videos (BE-11, US-09): members drop their raw videos, SYNC places each on the concert, and the shared
  * timeline shows where friends filmed the same moment. CREW combines them (FE-10).
  */
-import { apiFetch, getJson } from './api';
+import { ApiError, apiFetch, getJson } from './api';
 import { uploadFile, type UploadProgress } from './upload';
 
 export const CREW_CLIP_LIMIT = 20;
+/** BE-11 lets a fan have this many crew videos waiting or syncing at once (every crew counted); more answer 429. */
+export const IN_PROGRESS_LIMIT = 5;
 export const POLL_MS = 3000;
+/** While nothing syncs, a visible page still asks now and then, so a friend's new videos show up. */
+export const IDLE_POLL_MS = 12000;
 
 export type CrewClipStatus = 'waiting' | 'syncing' | 'placed' | 'not_placed' | 'failed';
 
@@ -26,7 +30,14 @@ export interface CrewClip {
 }
 
 export interface Overlap { start_s: number; end_s: number; clip_ids: string[] }
-export interface CrewTimeline { clips: CrewClip[]; overlaps: Overlap[]; can_combine: boolean; why_not: string | null; edits: unknown[] }
+export interface CrewTimeline {
+  clips: CrewClip[];
+  overlaps: Overlap[];
+  can_combine: boolean;
+  why_not: string | null;
+  why_not_code: string | null;
+  edits: unknown[];
+}
 
 const crewPath = (crewId: string) => `/api/groups/${encodeURIComponent(crewId)}`;
 
@@ -47,19 +58,31 @@ export const STATUS_LABEL: Record<CrewClipStatus, string> = {
   failed: 'Nu l-am putut sincroniza',
 };
 
+const inProgress = (clip: CrewClip) => clip.status === 'waiting' || clip.status === 'syncing';
+
 /** SYNC still has work to do, so the timeline is asked again every POLL_MS. */
-export const isSyncing = (timeline: CrewTimeline) => timeline.clips.some((c) => c.status === 'waiting' || c.status === 'syncing');
+export const isSyncing = (timeline: CrewTimeline) => timeline.clips.some(inProgress);
+
+/** How many more of my videos may be sent now without BE-11 answering 429 (it counts every crew; this page sees one). */
+export const freeSlots = (timeline: CrewTimeline, sending: number) =>
+  Math.max(0, IN_PROGRESS_LIMIT - timeline.clips.filter((clip) => clip.mine && inProgress(clip)).length - sending);
+
+/** A broken upload or a server error may work on a second try; a refusal (type, size, duplicate, limit) will not. */
+export const isRetryable = (error: unknown) => !(error instanceof ApiError) || error.status >= 500;
+
+export const isQueueFull = (error: unknown) => error instanceof ApiError && error.code === 'too_many_in_progress';
 
 const WHY_NOT: Record<string, string> = {
-  'Drop at least 2 videos filmed at the same moment': 'Adăugați cel puțin 2 videoclipuri filmate în același moment.',
-  'No video is placed on the concert yet': 'Niciun videoclip nu e încă plasat în concert.',
-  'Only one video is placed': 'Doar un videoclip e plasat în concert.',
-  'Your placed videos are from different events': 'Videoclipurile plasate sunt din seri diferite.',
-  'Your videos do not overlap for 3 s': 'Videoclipurile nu se suprapun cel puțin 3 s.',
+  need_two_videos: 'Aveți nevoie de cel puțin 2 clipuri filmate în același moment.',
+  none_placed: 'Niciun videoclip nu e încă plasat în concert.',
+  one_placed: 'Doar un videoclip e plasat în concert.',
+  different_events: 'Videoclipurile plasate sunt din seri diferite.',
+  overlap_too_short: 'Videoclipurile nu se suprapun cel puțin 3 s.',
 };
 
-/** BE-11 explains in English why the crew cannot combine yet; shown in Romanian, or as sent if it is new. */
-export const whyNotText = (reason: string) => WHY_NOT[reason] ?? reason;
+/** Why the crew cannot combine yet, from BE-11's stable code; a new code shows BE-11's English sentence. */
+export const whyNotText = ({ why_not, why_not_code }: Pick<CrewTimeline, 'why_not' | 'why_not_code'>) =>
+  (why_not_code && WHY_NOT[why_not_code]) || why_not;
 
 /** A time on the concert's timeline, as 00:12 or 1:02:14. */
 export function concertTime(seconds: number): string {
