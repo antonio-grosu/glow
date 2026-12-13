@@ -368,7 +368,7 @@ def test_claude_cannot_change_the_sources_the_soundtrack_or_the_format(fan):
     answer = {**better(fan), "sources": {"cctv": {"path": "cctv.mp4", "kind": "official", "master_offset_s": 0}},
               "audio": {"source": "cctv"}, "output": {"width": 1920, "height": 1080}}
     edl, _, problems = P.check(answer, rule_edl(fan), facts_for(fan))
-    assert problems == [] and {k: edl[k] for k in P.FRAME} == {k: rule_edl(fan)[k] for k in P.FRAME}
+    assert problems == [] and {k: edl.get(k) for k in P.FRAME} == {k: rule_edl(fan).get(k) for k in P.FRAME}
 
 
 def test_reasons_are_two_to_four_short_sentences(fan):
@@ -784,3 +784,26 @@ def test_finding_11_glow_plan_timeout_s_sets_the_steps_time(fan, tmp_path, monke
     claude = FakeClaude(reply(better(fan)))
     plan(fan, tmp_path, claude)
     assert written(tmp_path)["timeout_s"] == expected and claude.options[0]["timeout"] == pytest.approx(expected, abs=0.5)
+
+
+# ------------------------------------------------------------------ official highlights (BE-25, review of PR #87)
+def test_an_official_highlight_stays_one_through_the_planner(tmp_path):
+    """DIRECTOR does not call the planner today. If an official highlight ever goes through it, it stays one: purpose
+    is copied from the rule plan with the rest of the frame, so the validator never applies the fan-edit rules (60% fan
+    footage, the fan's own sound) to it, neither to Claude's answer nor in what goes back to Claude."""
+    from tests import official_cases
+
+    rule = official_cases.highlight(official_cases.build())
+    names = P.aliases(rule, {})
+    answer = {"segments": [{"source": names[s["source"]], "in_s": s["in_s"], "out_s": s["out_s"], "speed": 1.0,
+                            "audio": {"gain_db": 0.0, "near_gain_db": 0.0}} for s in rule["segments"]],
+              "overlays": [], "reasons": ["Drona la drop, ca să se vadă mulțimea.", "Sunetul e cel al camerei de pe scenă."]}
+    edl, _, found = P.check(answer, rule, {})
+    assert edl["purpose"] == "official_highlight" and E.validate(edl) == []
+    fan_rules = ("fan footage is", "the soundtrack must be the fan's own recording")
+    assert not any(r in p for p in found for r in fan_rules), found
+
+    claude = FakeClaude(reply(answer), reply(answer), reply(answer))
+    res = P.plan(rule, {}, tmp_path, client=claude)
+    assert res["edl"]["purpose"] == "official_highlight" and res["why_rules"] in (None, "invalid"), res["why_rules"]
+    assert res["tries"] >= 1 and not any(r in p for p in res["problems"] for r in fan_rules), res["problems"]

@@ -254,6 +254,22 @@ def test_the_sound_camera_must_cover_every_moment(official_edl):
            "-0.50-0.30 s" in found[0]
 
 
+def test_the_sound_camera_must_have_been_recording_until_the_end():
+    """The end side, with files: the stand-in stage camera (the sound, tests/official_cases.py) started recording
+    14.5 s earlier on the concert clock, so its recording ends 14.5 s earlier too: the drone shot still has its sound
+    (24.5-25.3 s of the file), the behind-the-artist shot does not (26.1-26.9 s, past the end)."""
+    from tests import official_cases
+
+    edl = official_cases.highlight(official_cases.build())
+    assert problems(edl) == []
+    edl["sources"]["official:stage_cam.mp4"]["master_offset_s"] -= 14.5
+    found = problems(edl)
+    assert [p.split(":")[0] for p in found] == ["segment 4"], found
+    assert "camera 'official:stage_cam.mp4' was not recording at that moment of the concert (its sound is needed at " \
+           "26.10-26.90 s, its recording is 0-26.0" in found[0], found
+    assert problems(edl, check_files=False) == []        # only the file's length can tell
+
+
 def test_an_official_only_fan_edit_is_still_refused(official_edl):
     del official_edl["purpose"]
     found = problems(official_edl, check_files=False)
