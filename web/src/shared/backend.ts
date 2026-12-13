@@ -192,8 +192,9 @@ export function useGlowRun({ clipId, beforeSrc, clipName, attempt, live, follow 
       const loadSync = () => load<BackendSync>('sync.json', (s) => ({ sync: toSyncInfo(s) }));
       const loadSent = () => load<BackendSent>('sent.json', (s) => ({ sent: toSentData(s, clipName) }));
       const crew = kind === 'crew';
+      const choir = kind === 'choir';
       if (e.state === 'failed') {
-        update({ error: e.error, canRetry: !crew });
+        update({ error: e.error, canRetry: !crew && !choir });
         if (crew) {
           void crewErrorCode(id).then(
             (errorCode) => update({ errorCode, canRetry: errorCode !== 'cannot_combine' }),
@@ -208,15 +209,18 @@ export function useGlowRun({ clipId, beforeSrc, clipName, attempt, live, follow 
       }
       if (e.state === 'started' && e.step === 'plan') found({ plan: null });
       if (e.state === 'done' && e.step === 'event' && e.line) found({ event: e.line });
-      if (e.state === 'done' && e.step === 'sync') { if (crew) found({ sync: null }); else void loadSync(); }
-      if (e.state === 'done' && e.step === 'sent') { if (crew) found({ sent: null }); else void loadSent(); }
+      if (e.state === 'done' && e.step === 'sync') { if (crew || choir) found({ sync: null }); else void loadSync(); }
+      if (e.state === 'done' && e.step === 'sent') { if (crew || choir) found({ sent: null }); else void loadSent(); }
       if (e.state === 'done' && (e.step === 'hook' || e.step === 'plan')) void load<BackendHook>('hook.json', (h) => ({ hook: toHookInfo(h) }));
       if (e.state === 'done' && e.step === 'plan' && e.line) { const plan = planFromLine(e.line); if (plan) found({ plan }); }
       if (e.state === 'started' && e.step === 'render') void load<BackendEdl>('edit.edl.json', (edl) => ({ edl: toUiEdl(edl) }));
     };
 
     const start = async () => {
-      if (!(await isBackendReady())) return update({ mode: 'simulated', simulatedWhy: 'backend indisponibil' });
+      if (!(await isBackendReady())) {
+        if (kind === 'choir' && follow) return update({ error: 'GLOW nu este disponibil. Revino la CHOIR și încearcă din nou.', canRetry: false });
+        return update({ mode: 'simulated', simulatedWhy: 'backend indisponibil' });
+      }
       const run = await runFor(clipId, beforeSrc, attempt, follow);
       if (!active) return;
       update({ mode: 'live', runId: run.id });

@@ -69,3 +69,29 @@ describe('a fan clip in the studio', () => {
     expect(events.some((e) => e.agent === 'crew')).toBe(false);
   });
 });
+
+
+describe('a CHOIR clip in the studio', () => {
+  it('uses CHOIR between SENT and HOOK and names each phone', () => {
+    const script = buildRun({ sync: null, sent: null, edl: crewEdl, hook: null }, 'choir');
+    expect(script.cutter).toBe('choir');
+    expect(script.hasPlan).toBe(false);
+    expect(replayLimit({ sync: null, sent: null, edl: crewEdl, hook: null }, true)).toBe(Infinity);
+    expect(script.events.some((event) => event.agent === 'pow' || event.agent === 'crew')).toBe(false);
+    expect(script.events.find((event) => event.agent === 'choir' && event.kind === 'result')?.text).toBe('2 tăieturi pe beat · 2 telefoane');
+    expect(script.results.choir?.phones).toHaveLength(2);
+    expect(script.results.crew).toBeUndefined();
+    expect(script.events.filter((event) => event.agent === 'choir' && event.data?.seg !== undefined).map((event) => event.text)).toEqual(['0:00.0 → Telefonul 1', '0:01.2 → Telefonul 2', '', '0:03.2 → Telefonul 1']);
+  });
+});
+
+
+it('keeps the planning window and replay hold when a choir run includes a plan', () => {
+  const input = { sync: null, sent: null, hook: null, plan: null };
+  const script = buildRun(input, 'choir');
+  expect(script.hasPlan).toBe(true);
+  expect(script.windows.plan[0]).toBe(script.windows.hook[1]);
+  expect(script.windows.render[0]).toBe(script.windows.plan[1]);
+  expect(replayLimit(input, false)).toBeGreaterThan(script.windows.plan[0]);
+  expect(replayLimit(input, false)).toBeLessThan(script.windows.plan[1]);
+});

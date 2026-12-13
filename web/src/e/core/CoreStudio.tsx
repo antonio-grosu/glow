@@ -3,7 +3,7 @@ import { useCore } from '../App';
 import { AGENT, type AgentId } from '../../shared/data';
 import type { GlowRun } from '../../shared/backend';
 import { posterUrl, type Edl, type SentData } from '../../shared/media';
-import { angleName, camName, MOMENT, replayLimit, useRun, type RunEvent, type RunScript } from '../../shared/pipeline';
+import { angleName, phoneName, camName, MOMENT, replayLimit, useRun, type RunEvent, type RunScript } from '../../shared/pipeline';
 import { analyserFor, levels } from '../../shared/audio';
 import { count, fmtT } from '../../shared/format';
 import { go } from '../../shared/router';
@@ -15,7 +15,7 @@ const STEPS: ('sync' | 'sent' | 'pow' | 'hook' | 'plan' | 'render')[] = ['sync',
  * The editing moment, inside GLOW's core (concept A): the clip dissolves into the planet, the agent-moons
  * work one by one, and the edit comes back out exactly where the result screen will show it.
  */
-export function CoreStudio({ clipId, beforeSrc, glowRun, script, crewId, onDone, onRetry }: { clipId: string; beforeSrc: string; glowRun: GlowRun; script: RunScript; crewId: string | null; onDone: () => void; onRetry: () => void }) {
+export function CoreStudio({ clipId, beforeSrc, glowRun, script, crewId, queued = false, onDone, onRetry }: { clipId: string; beforeSrc: string; glowRun: GlowRun; script: RunScript; crewId: string | null; queued?: boolean; onDone: () => void; onRetry: () => void }) {
   const world = useCore();
   const local = clipId.startsWith('local-');
   const crew = script.cutter === 'crew';
@@ -27,7 +27,7 @@ export function CoreStudio({ clipId, beforeSrc, glowRun, script, crewId, onDone,
   const assembleVid = useRef<HTMLVideoElement>(null);
   const assembleBox = useRef<HTMLDivElement>(null);
 
-  const { t, state } = useRun(script, { running: phase === 'running' && !glowRun.error, speed, limit: replayLimit(glowRun.input, glowRun.finished) });
+  const { t, state } = useRun(script, { running: phase === 'running' && !glowRun.error && !queued, speed, limit: replayLimit(glowRun.input, glowRun.finished) });
 
   // start: play the raw clip with sound, then dissolve it into the planet
   useEffect(() => {
@@ -91,7 +91,7 @@ export function CoreStudio({ clipId, beforeSrc, glowRun, script, crewId, onDone,
   useEffect(() => () => { if (world) world.levelSource = null; before.current?.pause(); }, [world]);
 
   return (
-    <div className={`core-studio ph-${phase} ${dissolved ? 'dissolved' : ''}`}>
+    <div className={`core-studio ph-${phase} ${dissolved ? 'dissolved' : ''} ${script.cutter === 'choir' ? 'choir-studio' : ''}`} >
       <div className="studio-top">
         <div className="steps">
           {STEPS.filter((k) => k !== 'plan' || script.hasPlan).map((k, i) => {
@@ -106,6 +106,7 @@ export function CoreStudio({ clipId, beforeSrc, glowRun, script, crewId, onDone,
           })}
         </div>
         <div className="studio-ctl">
+          {queued && <span role="status">În așteptare</span>}
           <span className="clock">{fmtT(t)}</span>
           <button className={speed === 1 ? 'on' : ''} onClick={() => setSpeed(1)}>×1</button>
           <button className={speed === 2 ? 'on' : ''} onClick={() => setSpeed(2)}>×2</button>
@@ -134,7 +135,9 @@ export function CoreStudio({ clipId, beforeSrc, glowRun, script, crewId, onDone,
             <p>{glowRun.error}</p>
             <div className="run-error-actions">
               {glowRun.canRetry && <button className="btn-o" onClick={onRetry}>↻ Încearcă din nou</button>}
-              {crew
+              {script.cutter === 'choir'
+                ? <button className="btn-o" onClick={() => go('/staff/choir')}>Înapoi la CHOIR</button>
+                : crew
                 ? <button className="btn-o" onClick={() => go(crewId ? `/crew/${encodeURIComponent(crewId)}` : '/crew')}>{glowRun.errorCode === 'cannot_combine' ? 'Adăugați videoclipuri' : 'Înapoi la crew'}</button>
                 : <button className="btn-o" onClick={() => go('/upload')}>Alt clip</button>}
             </div>
@@ -168,7 +171,7 @@ type St = ReturnType<typeof useRun>['state'];
 
 function Findings({ script, state }: { script: RunScript; state: St }) {
   if (!state) return null;
-  const { sync, sent, pow, crew, hook } = script.results;
+  const { sync, sent, pow, crew, choir, hook } = script.results;
   const done = (k: 'sync' | 'sent' | 'pow' | 'hook') => state.phase(k) === 'done';
   const screams = sent ? sent.peaks.filter((p) => p.type === 'scream').length : 0;
   const sings = sent ? sent.peaks.some((p) => p.type === 'singing') : false;
@@ -225,6 +228,13 @@ function Findings({ script, state }: { script: RunScript; state: St }) {
           <span>sunetul unui singur telefon, continuu</span>
         </div>
       )}
+      {done('pow') && choir && (
+        <div className="find" style={{ ['--c' as string]: AGENT.choir.color }}>
+          <span className="find-k">CHOIR</span>
+          <b>{count(choir.cuts, 'tăietură', 'tăieturi')} pe beat · {count(choir.phones.length, 'telefon', 'telefoane')}</b>
+          <span>sunetul unui singur telefon, continuu</span>
+        </div>
+      )}
       {done('hook') && hook !== undefined && (
         <div className="find" style={{ ['--c' as string]: AGENT.hook.color }}>
           <span className="find-k">HOOK</span>
@@ -244,7 +254,7 @@ function Findings({ script, state }: { script: RunScript; state: St }) {
 const inWindow = (e: RunEvent, [from, to]: [number, number]) => e.at >= from && e.at < to;
 
 function Console({ script, state, glowRun }: { script: RunScript; state: St; glowRun: GlowRun }) {
-  const rows: { k: 'glow' | 'sync' | 'sent' | 'pow' | 'crew' | 'hook'; w: 'sync' | 'sent' | 'pow' | 'hook' | 'plan' | 'render'; title?: string }[] = [
+  const rows: { k: 'glow' | 'sync' | 'sent' | 'pow' | 'crew' | 'choir' | 'hook'; w: 'sync' | 'sent' | 'pow' | 'hook' | 'plan' | 'render'; title?: string }[] = [
     { k: 'sync', w: 'sync' }, { k: 'sent', w: 'sent' }, { k: script.cutter, w: 'pow' }, { k: 'hook', w: 'hook' },
     { k: 'glow', w: 'plan', title: 'Planifică montajul' }, { k: 'glow', w: 'render', title: 'Montaj și randare' },
   ];
@@ -290,7 +300,7 @@ function Console({ script, state, glowRun }: { script: RunScript; state: St; glo
 function Timeline({ sent, edl, script, state }: { sent?: SentData; edl?: Edl; script: RunScript; state: St }) {
   const powEvents = state ? state.visible.filter((e) => e.agent === script.cutter && e.data?.seg !== undefined).length : 0;
   const cutter = AGENT[script.cutter];
-  const angles = script.results.crew?.angles;
+  const angles = script.results.crew?.angles ?? script.results.choir?.phones;
   const hookP = state ? state.progress('hook') : 0;
   const renderP = state ? state.progress('render') : 0;
   const total = edl?.metrics.duration_s ?? 1;
@@ -308,7 +318,7 @@ function Timeline({ sent, edl, script, state }: { sent?: SentData; edl?: Edl; sc
             return (
               <div key={i} className={`seg ${off ? 'off' : 'fan'} ${on ? 'on' : ''} ${hooked ? 'hooked' : ''}`}
                 style={{ left: `${(s.at_s / total) * 100}%`, width: `${((s.out_s - s.in_s) / s.speed / total) * 100}%`, transitionDelay: `${i * 0.02}s` }} title={s.reason}>
-                <span>{hooked ? 'HOOK' : off ? camName(s.source) : angles ? angleName(angles, s.source) : 'Tu'}</span>
+                <span>{hooked ? 'HOOK' : off ? camName(s.source) : angles ? (script.cutter === 'choir' ? phoneName(angles, s.source) : angleName(angles, s.source)) : 'Tu'}</span>
               </div>
             );
           })}

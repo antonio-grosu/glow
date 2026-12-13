@@ -1,9 +1,11 @@
 /** Tiny hash router: #/login, #/reset/<token>, #/terms, #/clips, #/upload, #/studio/<clipId>, #/result/<clipId>, #/crew[/<id>], #/join/<code>, #/perks[/<perk id>], #/staff/<page>. Deep links make the screens easy to verify. */
 import { useEffect, useState } from 'react';
 
-export type Route = { name: 'login' | 'reset' | 'terms' | 'clips' | 'upload' | 'studio' | 'result' | 'crew' | 'join' | 'perks' | 'staff'; param?: string };
+export type Route = { name: 'login' | 'reset' | 'terms' | 'clips' | 'upload' | 'studio' | 'result' | 'crew' | 'join' | 'perks' | 'staff'; param?: string; choir?: string };
 export function parse(hash: string): Route {
   const [, name, param] = hash.replace(/^#/, '').split('?')[0].split('/');
+  const choir = new URLSearchParams(hash.split('?')[1] ?? '').get('choir');
+  if ((name === 'studio' || name === 'result') && choir) return { name, param, choir };
   if (name === 'reset' || name === 'terms' || name === 'clips' || name === 'upload' || name === 'studio' || name === 'result' || name === 'crew' || name === 'join' || name === 'perks' || name === 'staff') return { name, param };
   return { name: 'login' };
 }

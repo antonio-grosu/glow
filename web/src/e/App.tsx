@@ -1,3 +1,4 @@
+import { Choir } from './screens/staff/Choir';
 import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Universe, type Shot } from './universe';
 import { CoreWorld } from './core/world';
@@ -76,7 +77,7 @@ export function App() {
   useEffect(() => { if (screen !== 'studio') setResultMode(false); }, [screen]);
 
   return (
-    <div className="e-root" data-skin={skinOf(festival)} data-screen={screen} data-result={screen === 'result' || resultMode ? '1' : undefined} data-core={coreOn ? '1' : undefined}>
+    <div className="e-root" data-skin={skinOf(festival)} data-screen={screen} data-choir={route.choir || screen === 'staff' && route.param === 'choir' ? '1' : undefined} data-result={screen === 'result' || resultMode ? '1' : undefined} data-core={coreOn ? '1' : undefined}>
       <div className="e-stage"><canvas ref={canvas} /><div className="e-labels" ref={labels} /></div>
       <div className="core-stage" aria-hidden={!coreOn}><canvas ref={coreCanvas} /><div className="core-labels" ref={coreLabels} /></div>
       <div className="e-vignette" />
@@ -93,6 +94,7 @@ export function App() {
           {screen === 'join' && <Join code={route.param} />}
           {screen === 'perks' && <Perks perkId={route.param} />}
           {screen === 'staff' && route.param === 'insights' && <Insights />}
+          {screen === 'staff' && route.param === 'choir' && <Choir />}
           {screen === 'staff' && route.param === 'events' && <Events />}
           {screen === 'staff' && route.param === 'clips' && <Queue />}
           {screen === 'staff' && route.param === 'redeem' && <Redeem />}
@@ -120,7 +122,7 @@ export function SkinSwitch() {
   );
 }
 
-const STAFF_NAV = [['clips', 'De revizuit'], ['redeem', 'Validează perk'], ['insights', 'Ce funcționează'], ['events', 'Evenimente']] as const;
+const STAFF_NAV = [['clips', 'De revizuit'], ['redeem', 'Validează perk'], ['insights', 'Ce funcționează'], ['events', 'Evenimente'], ['choir', 'CHOIR']] as const;
 
 function TopBar({ screen, page }: { screen: string; page?: string }) {
   const festival = useStore((s) => s.festival);

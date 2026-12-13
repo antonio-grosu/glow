@@ -1,4 +1,7 @@
+import { mockChoirInput } from '../../shared/mocks/choir';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { mocksOn } from '../../shared/api';
+import { fetchChoirRuns, POLL_MS, type ChoirRun } from '../../shared/choir';
 import { Hud, useCore, useUniverse } from '../App';
 import { useGlowRun, type RunStart } from '../../shared/backend';
 import { isPlaceholderClip, runOf, useServerClip } from '../../shared/clips';
@@ -16,8 +19,38 @@ type StudioProps = { clipId: string; startInResult: boolean; onResult: (v: boole
 
 /** The fan's own upload and the placeholder clips run here; any other id is a clip on the server, followed as it is. */
 export function Studio(props: StudioProps) {
+  const choirEventId = hashQuery(location.hash).get('choir');
+  if (choirEventId) return <ChoirStudio {...props} eventId={choirEventId} />;
   const ownUpload = getState().upload?.clipId === props.clipId;
   return ownUpload || isPlaceholderClip(props.clipId) ? <LocalStudio {...props} /> : <FollowedStudio {...props} />;
+}
+
+function ChoirStudio(props: StudioProps & { eventId: string }) {
+  const [run, setRun] = useState<ChoirRun | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    let pending = false;
+    const read = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const runs = await fetchChoirRuns(props.eventId);
+        if (!active) return;
+        const found = runs.find((r) => r.id === props.clipId);
+        setRun(found ?? null);
+        setError(found ? null : 'Clipul CHOIR nu există în acest eveniment.');
+      } catch (error) { if (active) setError(errorCopy(error)); }
+      finally { pending = false; }
+    };
+    void read();
+    const timer = window.setInterval(read, POLL_MS);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [props.eventId, props.clipId, attempt]);
+  const follow = useMemo(() => run ? runOf(run) : null, [run?.id]);
+  if (!run || !follow) return <Hud title="CHOIR" className="clip-missing"><p role={error ? 'alert' : 'status'}>{error ?? 'Se încarcă clipul…'}</p>{error && <button className="btn-o" onClick={() => setAttempt((a) => a + 1)}>Încearcă din nou</button>}<button className="btn-o" onClick={() => go('/staff/choir')}>Înapoi la CHOIR</button></Hud>;
+  return <StudioRun {...props} beforeSrc={run.before_url ?? ''} clipName={run.original_name} follow={follow} kind="choir" crewId={null} choirRun={run} choirEventId={props.eventId} choirError={error} live={() => true} />;
 }
 
 function LocalStudio(props: StudioProps) {
@@ -53,14 +86,17 @@ function FollowedStudio(props: StudioProps) {
  *  core   — the editing moment from A: the clip dissolves into the planet, the agent-moons work, the edit comes back out
  *  result — the edit lands in the "after" phone; we are back in the universe, the festival planet behind (concept E)
  */
-function StudioRun({ clipId, startInResult, onResult, onCore, beforeSrc, clipName, follow, kind, crewId, live }: StudioProps & { beforeSrc: string; clipName: string; follow: RunStart | null; kind: ClipKind; crewId: string | null; live: (run: number) => boolean }) {
+function StudioRun({ clipId, startInResult, onResult, onCore, beforeSrc, clipName, follow, kind, crewId, choirRun, choirEventId, choirError, live }: StudioProps & { beforeSrc: string; clipName: string; follow: RunStart | null; kind: ClipKind; crewId: string | null; choirRun?: ChoirRun; choirEventId?: string; choirError?: string | null; live: (run: number) => boolean }) {
   const uni = useUniverse();
   const core = useCore();
   const [stage, setStage] = useState<Stage>(startInResult ? 'result' : 'dive');
   const [run, setRun] = useState(0);
   const timers = useRef<number[]>([]);
-  const isChoir = clipId === 'choir';
-  const glowRun = useGlowRun({ clipId, beforeSrc, clipName, attempt: run, live: live(run), follow, kind });
+  const isChoir = clipId === 'choir' || kind === 'choir';
+  const mockChoir = kind === 'choir' && mocksOn();
+  const followedRun = useGlowRun({ clipId: mockChoir ? 'choir' : clipId, beforeSrc, clipName, attempt: run, live: !mockChoir && live(run), follow: mockChoir ? null : follow, kind });
+  const mockInput = useMemo(() => mockChoir ? mockChoirInput(clipId) : null, [mockChoir, clipId]);
+  const glowRun = mockInput ? { ...followedRun, input: mockInput } : followedRun;
   const script = useMemo(() => buildRun(glowRun.input, kind), [glowRun.input, kind]);
   const rerun = () => { setRun((r) => r + 1); setStage('dive'); };
 
@@ -95,9 +131,10 @@ function StudioRun({ clipId, startInResult, onResult, onCore, beforeSrc, clipNam
   return (
     <>
       {stage === 'dive' && <div className="warp-flash" key={run} />}
-      {stage === 'core' && <CoreStudio key={run} clipId={clipId} beforeSrc={beforeSrc} glowRun={glowRun} script={script} crewId={crewId} onDone={toResult} onRetry={rerun} />}
+      {stage === 'core' && <CoreStudio key={run} clipId={clipId} beforeSrc={beforeSrc} glowRun={glowRun} script={script} crewId={crewId} queued={choirRun?.status === 'queued'} onDone={toResult} onRetry={rerun} />}
+      {stage === 'result' && kind === 'choir' && glowRun.error && <Hud title="CHOIR" className="clip-missing"><p role="alert">{glowRun.error}</p><button className="btn-o" onClick={() => go('/staff/choir')}>Înapoi la CHOIR</button></Hud>}
       {stage === 'result' && glowRun.afterSrc && (
-        <Result clipId={clipId} beforeSrc={beforeSrc} afterSrc={glowRun.afterSrc} downloadSrc={glowRun.downloadSrc} postClipId={glowRun.mode === 'live' && glowRun.finished ? glowRun.runId : null} results={script.results} isChoir={isChoir} kind={kind} crewId={crewId} simulated={glowRun.mode === 'simulated'} onRerun={rerun} />
+        <Result clipId={clipId} beforeSrc={beforeSrc} afterSrc={glowRun.afterSrc} downloadSrc={mockChoir ? choirRun?.download_url ?? null : glowRun.downloadSrc} postClipId={glowRun.mode === 'live' && glowRun.finished ? glowRun.runId : null} results={script.results} isChoir={isChoir} kind={kind} crewId={crewId} choirRun={choirRun} choirEventId={choirEventId} choirError={choirError} simulated={glowRun.mode === 'simulated'} onRerun={rerun} />
       )}
     </>
   );

@@ -15,7 +15,7 @@ export interface ClipEvent { id: string; name: string; stage: string; night: str
 
 export interface ClipSummary {
   id: string;
-  kind: 'solo' | 'crew';
+  kind: 'solo' | 'crew' | 'choir';
   original_name: string;
   festival: string;
   event: ClipEvent | null;

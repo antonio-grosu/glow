@@ -45,6 +45,7 @@ describe('initialsOf', () => {
 describe('role routing', () => {
   it.each([
     ['#/clips', true, false], ['#/upload', true, false], ['#/result/fan_01', true, false],
+    ['#/staff/choir', false, true], ['#/studio/choir_1?choir=ev_1', false, true], ['#/result/choir_1?choir=ev_1', false, true],
     ['#/staff/insights', false, true], ['#/staff/events', false, true], ['#/staff', false, false], ['#/staff/nope', false, false], ['#/login', false, false],
   ])('%s: fan %s, staff %s', (hash, fanOk, staffOk) => {
     expect(canOpen('fan', parse(hash))).toBe(fanOk);

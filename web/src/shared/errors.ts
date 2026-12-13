@@ -2,6 +2,9 @@
 import { ApiError } from './api';
 
 const COPY: Record<string, string> = {
+  bad_part: 'Alege o parte din concert sau un interval valid din înregistrare.',
+  not_enough_phones: 'Mai puțin de două telefoane pot fi folosite pentru această parte.',
+  choir_run_in_progress: 'Un clip CHOIR este deja în lucru pentru acest eveniment.',
   forbidden: 'Doar echipa festivalului are acces aici.',
   bad_event: 'Verifică datele evenimentului.',
   unknown_festival: 'Festivalul ăsta nu există.',

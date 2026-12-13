@@ -69,6 +69,8 @@ function login(body: unknown): MockAnswer {
 
 const sessionAccount = () => accounts.find((a) => a.user.id === sessionStorage.getItem(SESSION_KEY));
 
+export const mockSessionRole = () => sessionAccount()?.user.role ?? null;
+
 function me(): MockAnswer {
   const found = sessionAccount();
   return found ? { body: { user: withTerms(found.user), badges: mockBadges(), tiktok: mockTikTok() } } : error(401, 'not_signed_in', 'sign in first');

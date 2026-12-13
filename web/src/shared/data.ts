@@ -72,7 +72,7 @@ export const USER = { name: 'Andra', handle: '@andra.cst', initials: 'AN', city:
 export const CLIPS: Clip[] = [
   { id: 'fan_01', media: 'fan_01', glow: 'glow_fan_01', title: 'Drop-ul la Yeat', festival: 'beachplease', where: 'Main Stage · Noaptea 4', when: '10 iul · 00:41', duration: 24, status: 'posted', views: 128400, completion: 0.71, shares: 3920, rawViewsEstimate: 24600 },
   { id: 'fan_02', media: 'fan_02', title: 'Lângă scenă, partea dreaptă', festival: 'beachplease', where: 'Main Stage · Noaptea 4', when: '10 iul · 00:42', duration: 20, status: 'ready' },
-  { id: 'choir', media: 'choir', title: 'Refrenul «Talk» · 214 telefoane', festival: 'beachplease', where: 'CHOIR · contul festivalului', when: '10 iul · 00:44', duration: 7.6, status: 'choir', views: 1200000, completion: 0.83, shares: 41000 },
+  { id: 'choir', media: 'choir', title: 'Refrenul «Talk» · 214 telefoane', festival: 'beachplease', where: 'CHOIR · contul festivalului', when: '10 iul · 00:44', duration: 7.6, status: 'choir', views: 1200000, shares: 41000 },
   { id: 'fan_03', media: 'fan_03', title: 'Refrenul cu toată lumea', festival: 'beachplease', where: 'Main Stage · Noaptea 4', when: '10 iul · 00:44', duration: 10.4, status: 'raw' },
   { id: 'fan_05', media: 'fan_05', title: 'Lasere peste mulțime', festival: 'beachplease', where: 'Main Stage · Noaptea 4', when: '10 iul · 00:44', duration: 10.4, status: 'raw' },
   { id: 'fan_06', media: 'fan_06', title: 'Rândul 1, la gard', festival: 'beachplease', where: 'Main Stage · Noaptea 4', when: '10 iul · 00:44', duration: 10.4, status: 'processing' },
