@@ -13,7 +13,7 @@ function rawValuesIn(source) {
   return RAW_VALUES.flatMap(({ problem, pattern }) => [...source.matchAll(pattern)].map((match) => `${problem}: ${match[0]}`));
 }
 
-const DESIGN_FILES = import.meta.glob(['./**/*.{css,ts,tsx}', '../e/fan.css', '../e/App.tsx', '../e/BeforeAfter.tsx', '../e/BackupNotice.tsx', '../e/Celebration.tsx', '../e/screens/{Login,Clips,Upload,Perks,Studio,Result,PlanReasons}.tsx', '../e/core/CoreStudio.tsx', '!./tokens.css', '!./**/*.test.{ts,tsx}'], { query: '?raw', import: 'default', eager: true });
+const DESIGN_FILES = import.meta.glob(['./**/*.{css,ts,tsx}', '../e/fan.css', '../e/screens/staff/staff.css', '../e/screens/staff/{Queue,Events,EventForm,ReferenceUpload,Redeem,Insights,Choir}.tsx', '../e/App.tsx', '../e/BeforeAfter.tsx', '../e/BackupNotice.tsx', '../e/Celebration.tsx', '../e/screens/{Login,Clips,Upload,Perks,Studio,Result,PlanReasons}.tsx', '../e/core/CoreStudio.tsx', '!./tokens.css', '!./**/*.test.{ts,tsx}'], { query: '?raw', import: 'default', eager: true });
 const DESIGN_SOURCES = Object.fromEntries(Object.keys(DESIGN_FILES).map((file) => [file, readFileSync(new URL(file, import.meta.url), 'utf8')]));
 
 

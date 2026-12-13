@@ -61,11 +61,16 @@ The neutrals are the same in both skins, so only the accent rows differ.
 | `Button` `variant="secondary"` | the other actions |
 | `Button` `variant="quiet"` | low-key actions: "Anulează", "Înapoi". `type` is `button` unless you pass `submit`. |
 | `Input` | every text field; `label` is required, `hint` explains, `error` marks the field invalid |
+| `Select` | a drop-down choice (a festival, a status); `label` is required, the options are its children |
 | `Card` | a plain panel instead of a HUD frame; `heading` names it for screen readers |
+| `Table` | rows of the same facts (the team's shares, a dashboard's numbers); compact, with an optional `caption`. Number cells get `className="ds-num"`. |
 | `Badge` | a short status next to a title or value: `neutral`, `accent`, `success`, `warning`, `error` |
 | `SimulatedBadge` | next to every simulated value or panel (CLAUDE.md §4.5). Never write "simulat" by hand. |
 | `Tabs` | switching between views of the same place (sign in / create account). The parent keeps the selected id and renders the selected view as children. Arrow keys, Home and End move between tabs. Not for navigation between pages. |
 | `EmptyState` | a list or screen with nothing to show yet, or that could not load: a title, one line, one action |
 | `Dialog` | a decision that blocks the page (confirm a delete, a perk unlocked). Escape closes it and focus returns to where it was; always give a closing button in `actions` too, because a phone has no Escape. |
+
+`ds-num` (a class, not a component) sets a number or a time in the mono font with tabular figures, so columns of
+numbers line up; use it on every number a staff member compares.
 
 All interactive components are at least 44 px tall and show a focus ring in the skin's accent.

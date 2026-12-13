@@ -40,7 +40,10 @@
   background: var(--color-bg);
   color: var(--color-text);
   font: 400 var(--text-md) / var(--leading-normal) var(--font-text);
+  color-scheme: dark;
 }
+.ds-input[type='file'] { padding: var(--space-1); }
+.ds-select { cursor: pointer; }
 .ds-input::placeholder { color: var(--color-muted); }
 .ds-input[aria-invalid='true'] { border-color: var(--color-error); }
 .ds-field-hint { margin: 0; font: 400 var(--text-sm) / var(--leading-normal) var(--font-text); color: var(--color-muted); }
@@ -54,6 +57,19 @@
   color: var(--color-text);
 }
 .ds-card-heading { margin: 0 0 var(--space-2); font: 700 var(--text-lg) / var(--leading-tight) var(--font-display); }
+
+.ds-num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.ds-table-scroll { overflow-x: auto; }
+.ds-table { width: 100%; border-collapse: collapse; font: 400 var(--text-sm) / var(--leading-normal) var(--font-text); color: var(--color-text); }
+.ds-table caption { padding-bottom: var(--space-1); text-align: left; color: var(--color-muted); }
+.ds-table th,
+.ds-table td { padding: var(--space-1) var(--space-2) var(--space-1) 0; border-bottom: 1px solid var(--color-line); text-align: left; font-weight: 400; }
+.ds-table th:last-child,
+.ds-table td:last-child { padding-right: 0; }
+.ds-table thead th { font-weight: 600; color: var(--color-muted); }
+.ds-table tbody th { font-weight: 600; }
+.ds-table .ds-num { text-align: right; }
 
 .ds-badge {
   display: inline-flex;

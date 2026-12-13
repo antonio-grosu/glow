@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react';
-import { Hud } from '../../App';
-import { AGENT, FESTIVAL, FESTIVALS, type FestivalId } from '../../../shared/data';
+import { Card } from '../../../design/Card';
+import { Button } from '../../../design/Button';
+import { Select } from '../../../design/Select';
+import { SimulatedBadge } from '../../../design/SimulatedBadge';
+import { Table } from '../../../design/Table';
+import { EmptyState } from '../../../design/EmptyState';
+import { Badge } from '../../../design/Badge';
+import './staff.css';
+import { FESTIVAL, FESTIVALS, type FestivalId } from '../../../shared/data';
 import { appliedText, applyProposal, fetchEchoState, proposeSettings, revertSettings, settingText, SETTING_LABEL, SETTINGS, versionName, type EchoEvidence, type EchoProposal, type EchoState, type EchoVersion } from '../../../shared/echo';
 import { errorCopy } from '../../../shared/errors';
 import { count, fmtViews } from '../../../shared/format';
@@ -35,54 +42,49 @@ export function Insights() {
   const origin = useInsights(fetchOriginInsights, source, festival, attempt);
 
   return (
-    <div className="staff-screen">
-      <Hud title="Ce funcționează" code="ECHO · staff" className="staff-panel" style={{ ['--c' as string]: AGENT.echo.color }}>
+    <div className="staff-screen staff-design">
+      <Card heading="Ce funcționează" className="staff-panel">
+        <p className="staff-count">ECHO · staff</p>
         <div className="staff-controls">
           <Choice label="Sursa datelor" value={source} onChange={setSource} options={[['simulated', 'Date simulate'], ['real', 'Date reale']]} />
-          <label className="staff-select">
-            <span>Festival</span>
-            <select value={festival ?? ''} onChange={(e) => setFestival((e.target.value || null) as FestivalId | null)}>
+          <Select label="Festival" value={festival ?? ''} onChange={(e) => setFestival((e.target.value || null) as FestivalId | null)}>
               <option value="">Toate festivalurile</option>
               {FESTIVALS.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-            </select>
-          </label>
+          </Select>
           <Choice label="Măsura" value={metric} onChange={setMetric} options={[['views', 'Vizualizări'], ['shares', 'Distribuiri']]} />
           <Choice label="Afișare" value={layout} onChange={setLayout} options={[['charts', 'Grafice'], ['table', 'Tabel']]} />
         </div>
         <div className="staff-body">
-          {load.state === 'loading' && <p className="staff-note" role="status">Se încarcă…</p>}
+          {load.state === 'loading' && <div role="status"><EmptyState title="Se încarcă…" /></div>}
           {load.state === 'failed' && (
             <div className="staff-note" role="alert">
-              <p>{load.message}</p>
-              <button className="btn-o" onClick={() => setAttempt((a) => a + 1)}>Încearcă din nou</button>
+              <EmptyState title="Nu am putut încărca datele." action={<Button variant="secondary" onClick={() => setAttempt((a) => a + 1)}>Încearcă din nou</Button>}>{load.message}</EmptyState>
             </div>
           )}
           {load.state === 'ready' && <Findings insights={load.insights} metric={metric} layout={layout} onShowSimulated={() => setSource('simulated')} />}
           {load.state === 'ready' && <OriginCard load={origin} metric={metric} />}
           <EchoRecommends source={source} festival={festival} />
         </div>
-      </Hud>
+      </Card>
     </div>
   );
 }
 
 function Choice<T extends string>({ label, value, onChange, options }: { label: string; value: T; onChange: (value: T) => void; options: [T, string][] }) {
   return (
-    <div className="filters" role="group" aria-label={label}>
+    <div className="staff-filters" role="group" aria-label={label}>
       {options.map(([key, text]) => (
-        <button key={key} className={value === key ? 'on' : ''} aria-pressed={value === key} onClick={() => onChange(key)}>{text}</button>
+        <Button key={key} variant="secondary" aria-pressed={value === key} onClick={() => onChange(key)}>{text}</Button>
       ))}
     </div>
   );
 }
 
-const SimulatedBadge = () => <span className="sim-badge">SIMULAT</span>;
-
 function Findings({ insights, metric, layout, onShowSimulated }: { insights: EditInsights; metric: InsightsMetric; layout: Layout; onShowSimulated: () => void }) {
   if (insights.n_clips === 0 && !insights.simulated) {
-    return <p className="staff-note">Încă nu sunt postări legate · <button className="lnk" onClick={onShowSimulated}>vezi datele simulate</button></p>;
+    return <EmptyState title="Încă nu sunt postări legate" action={<Button variant="secondary" onClick={onShowSimulated}>vezi datele simulate</Button>} />;
   }
-  if (insights.n_clips === 0) return <p className="staff-note">Nu sunt clipuri pentru acest festival.</p>;
+  if (insights.n_clips === 0) return <EmptyState title="Nu sunt clipuri pentru acest festival." />;
   return (
     <>
       <p className="ins-headline">{headlineText(insights)}{insights.simulated && <SimulatedBadge />}</p>
@@ -100,13 +102,13 @@ function Findings({ insights, metric, layout, onShowSimulated }: { insights: Edi
 function DimensionChart({ dimension, metric, simulated }: { dimension: InsightsDimension; metric: InsightsMetric; simulated: boolean }) {
   const longest = Math.max(1, ...dimension.groups.map((g) => medianOf(g, metric)));
   return (
-    <figure className="ins-chart">
-      <figcaption><b>{dimension.label}</b>{simulated && <SimulatedBadge />}</figcaption>
+    <Card role="figure" aria-label={dimension.label} className="ins-chart">
+      <div className="ins-chart-heading"><b>{dimension.label}</b>{simulated && <SimulatedBadge />}</div>
       <ul>
         {dimension.groups.map((g) => (
           <li key={g.value} className={g.low_sample ? 'low' : ''}>
             <span className="ins-label">{g.label}</span>
-            <span className="ins-value">{fmtViews(medianOf(g, metric))} · {count(g.n, 'clip', 'clipuri')}{g.low_sample && ' · prea puține clipuri'}</span>
+            <span className="ins-value ds-num">{fmtViews(medianOf(g, metric))} · {count(g.n, 'clip', 'clipuri')}{g.low_sample && ' · prea puține clipuri'}</span>
             <svg className="ins-bar" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true">
               <rect className="track" width="100" height="4" />
               <rect width={(medianOf(g, metric) / longest) * 100} height="4" />
@@ -114,20 +116,20 @@ function DimensionChart({ dimension, metric, simulated }: { dimension: InsightsD
           </li>
         ))}
       </ul>
-    </figure>
+    </Card>
   );
 }
 
 /** "Cu GLOW vs fără GLOW" (US-13): the median of each group; staff never see a fan's posts, only these totals. */
 function OriginCard({ load, metric }: { load: Load<OriginInsights>; metric: InsightsMetric }) {
-  if (load.state === 'loading') return <p className="staff-note" role="status">Se încarcă comparația cu GLOW…</p>;
-  if (load.state === 'failed') return <p className="staff-note" role="alert">Comparația cu GLOW nu s-a încărcat. {load.message}</p>;
+  if (load.state === 'loading') return <div role="status"><EmptyState title="Se încarcă comparația cu GLOW…" /></div>;
+  if (load.state === 'failed') return <div role="alert"><EmptyState title="Comparația cu GLOW nu s-a încărcat.">{load.message}</EmptyState></div>;
   const insights = load.insights;
   const valueOf = (g: OriginInsights['groups'][number]) => (metric === 'views' ? g.median_views : g.median_shares);
   const longest = Math.max(1, ...insights.groups.map((g) => valueOf(g) ?? 0));
   return (
-    <figure className="ins-chart ins-origin" aria-label="Cu GLOW vs fără GLOW">
-      <figcaption><b>Cu GLOW vs fără GLOW</b>{insights.simulated && <SimulatedBadge />}</figcaption>
+    <Card role="figure" className="ins-chart ins-origin" aria-label="Cu GLOW vs fără GLOW">
+      <div className="ins-chart-heading"><b>Cu GLOW vs fără GLOW</b>{insights.simulated && <SimulatedBadge />}</div>
       <p className="ins-sub">{originText(insights)}</p>
       <ul>
         {insights.groups.map((g) => {
@@ -135,7 +137,7 @@ function OriginCard({ load, metric }: { load: Load<OriginInsights>; metric: Insi
           return (
             <li key={g.origin} className={g.low_sample ? 'low' : ''}>
               <span className="ins-label">{ORIGIN_LABEL[g.origin]}</span>
-              <span className="ins-value">{value === null ? '—' : fmtViews(value)} · {count(g.n, 'postare', 'postări')}{g.low_sample && ' · prea puține postări'}</span>
+              <span className="ins-value ds-num">{value === null ? '—' : fmtViews(value)} · {count(g.n, 'postare', 'postări')}{g.low_sample && ' · prea puține postări'}</span>
               <svg className="ins-bar" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true">
                 <rect className="track" width="100" height="4" />
                 <rect width={((value ?? 0) / longest) * 100} height="4" />
@@ -144,7 +146,7 @@ function OriginCard({ load, metric }: { load: Load<OriginInsights>; metric: Insi
           );
         })}
       </ul>
-    </figure>
+    </Card>
   );
 }
 
@@ -152,12 +154,11 @@ const exact = (n: number) => n.toLocaleString('ro-RO');
 
 function InsightsTable({ insights }: { insights: EditInsights }) {
   return (
-    <table className="ins-table">
-      {insights.simulated && <caption><SimulatedBadge /></caption>}
+    <Table caption={<>Rezultatele montajelor {insights.simulated && <SimulatedBadge />}</>} className="ins-table">
       <thead>
         <tr>
-          <th scope="col">Dimensiune</th><th scope="col">Tip</th><th scope="col" className="num">Clipuri</th>
-          <th scope="col" className="num">Vizualizări (mediană)</th><th scope="col" className="num">Distribuiri (mediană)</th><th scope="col" className="num">Față de toate</th>
+          <th scope="col">Dimensiune</th><th scope="col">Tip</th><th scope="col" className="ds-num">Clipuri</th>
+          <th scope="col" className="ds-num">Vizualizări (mediană)</th><th scope="col" className="ds-num">Distribuiri (mediană)</th><th scope="col" className="ds-num">Față de toate</th>
         </tr>
       </thead>
       <tbody>
@@ -165,14 +166,14 @@ function InsightsTable({ insights }: { insights: EditInsights }) {
           <tr key={`${d.key}:${g.value}`} className={g.low_sample ? 'low' : ''}>
             <th scope="row">{d.label}</th>
             <td>{g.label}</td>
-            <td className="num">{exact(g.n)}{g.low_sample && ' · prea puține'}</td>
-            <td className="num">{exact(g.median_views)}</td>
-            <td className="num">{exact(g.median_shares)}</td>
-            <td className="num">{ratioText(g.vs_overall)}</td>
+            <td className="ds-num">{exact(g.n)}{g.low_sample && ' · prea puține'}</td>
+            <td className="ds-num">{exact(g.median_views)}</td>
+            <td className="ds-num">{exact(g.median_shares)}</td>
+            <td className="ds-num">{ratioText(g.vs_overall)}</td>
           </tr>
         )))}
       </tbody>
-    </table>
+    </Table>
   );
 }
 
@@ -217,11 +218,10 @@ function EchoRecommends({ source, festival }: { source: InsightsSource; festival
       <h3 id="rec-title" className="rec-title">ECHO recomandă</h3>
       <ProposalPanel key={`${source}:${festival ?? ''}`} source={source} festival={festival} busy={busy} onPropose={() => setOutcome(null)} onApply={apply} />
       {outcome && <p className="staff-note rec-outcome" role={outcome.failed ? 'alert' : 'status'}>{outcome.text}</p>}
-      {load.state === 'loading' && <p className="staff-note" role="status">Se încarcă setările active…</p>}
+      {load.state === 'loading' && <div role="status"><EmptyState title="Se încarcă setările active…" /></div>}
       {load.state === 'failed' && (
         <div className="staff-note" role="alert">
-          <p>Setările active nu s-au încărcat. {load.message}</p>
-          <button className="btn-o" onClick={() => setAttempt((a) => a + 1)}>Încearcă din nou</button>
+          <EmptyState title={`Setările active nu s-au încărcat. ${load.message}`} action={<Button variant="secondary" onClick={() => setAttempt((a) => a + 1)}>Încearcă din nou</Button>} />
         </div>
       )}
       {load.state === 'ready' && (
@@ -261,17 +261,17 @@ function ProposalPanel({ source, festival, busy, onPropose, onApply }: { source:
         Din {source === 'simulated' ? 'datele simulate' : 'datele reale'} · {festival ? FESTIVAL[festival].name : 'toate festivalurile'}.
         ECHO doar propune: setările montajelor se schimbă numai când un membru al echipei apasă „Aplică”.
       </p>
-      <button className="btn-o" onClick={() => void propose()} disabled={step.kind === 'working'}>{step.kind === 'working' ? 'ECHO compară grupurile…' : 'Generează propunerea'}</button>
+      <Button variant="secondary" onClick={() => void propose()} disabled={step.kind === 'working'}>{step.kind === 'working' ? 'ECHO compară grupurile…' : 'Generează propunerea'}</Button>
       {step.kind === 'failed' && <p className="staff-note rec-outcome" role="alert">{step.message}</p>}
       {proposal && (
         <div className="rec-proposal">
           <div className="ins-charts">{proposal.evidence.map((e) => <EvidenceCard key={e.setting} evidence={e} proposal={proposal} />)}</div>
-          {!confirming && <button className="btn" onClick={() => setConfirming(true)} disabled={busy}>Aplică</button>}
+          {!confirming && <Button onClick={() => setConfirming(true)} disabled={busy}>Aplică</Button>}
           {confirming && (
             <div className="rec-confirm" role="group" aria-label="Confirmă">
               <p>Aplici {versionName(proposal.version).toLowerCase()}{proposal.simulated && ', făcută din date simulate'}? Fiecare montaj pornit de acum o va folosi.</p>
-              <button className="btn" onClick={() => void apply(proposal.version)} disabled={busy}>Da, aplică</button>
-              <button className="btn-o" onClick={() => setConfirming(false)} disabled={busy}>Renunță</button>
+              <Button onClick={() => void apply(proposal.version)} disabled={busy}>Da, aplică</Button>
+              <Button variant="secondary" onClick={() => setConfirming(false)} disabled={busy}>Renunță</Button>
             </div>
           )}
         </div>
@@ -282,48 +282,48 @@ function ProposalPanel({ source, festival, busy, onPropose, onApply }: { source:
 
 function EvidenceCard({ evidence, proposal }: { evidence: EchoEvidence; proposal: EchoProposal }) {
   return (
-    <figure className="ins-chart rec-card">
-      <figcaption><b>{SETTING_LABEL[evidence.setting]}</b>{proposal.simulated && <SimulatedBadge />}</figcaption>
+    <Card role="figure" aria-label={SETTING_LABEL[evidence.setting]} className="ins-chart rec-card">
+      <div className="ins-chart-heading"><b>{SETTING_LABEL[evidence.setting]}</b>{proposal.simulated && <SimulatedBadge />}</div>
       <p className="rec-value">{settingText(evidence.setting, proposal.params)}</p>
       <p className="rec-sentence">{evidence.sentence}</p>
       <p className="rec-evidence">
         Grupuri comparate: {evidence.groups.join(' · ')} · {count(evidence.n, 'clip', 'clipuri')} · {ratioText(evidence.vs_overall)} față de toate clipurile
       </p>
-    </figure>
+    </Card>
   );
 }
 
 function ActiveSettings({ active, busy, onRevert }: { active: EchoVersion; busy: boolean; onRevert: () => void }) {
   const applied = appliedText(active);
   return (
-    <figure className="ins-chart rec-active" aria-label="Setările active">
-      <figcaption><b>Setările active · {versionName(active.version)}</b>{active.simulated && <SimulatedBadge />}</figcaption>
+    <Card role="figure" className="ins-chart rec-active" aria-label="Setările active">
+      <div className="ins-chart-heading"><b>Setările active · {versionName(active.version)}</b>{active.simulated && <SimulatedBadge />}</div>
       <dl className="rec-params">
         {SETTINGS.map((setting) => (
-          <div key={setting}><dt>{SETTING_LABEL[setting]}</dt><dd>{settingText(setting, active.params)}</dd></div>
+          <div key={setting}><dt>{SETTING_LABEL[setting]}</dt><dd className={setting === 'hook_order' ? undefined : 'ds-num'}>{settingText(setting, active.params)}</dd></div>
         ))}
       </dl>
       {applied && <p className="rec-evidence">{applied}</p>}
-      {active.version !== 0 && <button className="btn-o" onClick={onRevert} disabled={busy}>Revino</button>}
-    </figure>
+      {active.version !== 0 && <Button variant="secondary" onClick={onRevert} disabled={busy}>Revino</Button>}
+    </Card>
   );
 }
 
 function History({ history, activeVersion }: { history: EchoVersion[]; activeVersion: number }) {
   return (
-    <figure className="ins-chart rec-history" aria-label="Istoric">
-      <figcaption><b>Istoric</b></figcaption>
-      {history.length === 0 ? <p className="rec-evidence">Încă nu s-a aplicat nicio propunere.</p> : (
+    <Card role="figure" className="ins-chart rec-history" aria-label="Istoric">
+      <div className="ins-chart-heading"><b>Istoric</b></div>
+      {history.length === 0 ? <EmptyState title="Încă nu s-a aplicat nicio propunere." /> : (
         <ol>
           {history.map((v) => (
             <li key={v.version}>
-              <span className="rec-row"><b>{versionName(v.version)}</b>{v.version === activeVersion && <span className="rec-tag">ACTIVĂ</span>}{v.simulated && <SimulatedBadge />}</span>
+              <span className="rec-row"><b>{versionName(v.version)}</b>{v.version === activeVersion && <Badge tone="success">ACTIVĂ</Badge>}{v.simulated && <SimulatedBadge />}</span>
               <span className="rec-evidence">{appliedText(v)}</span>
               <span className="rec-evidence">{SETTINGS.map((setting) => `${SETTING_LABEL[setting]}: ${settingText(setting, v.params)}`).join(' · ')}</span>
             </li>
           ))}
         </ol>
       )}
-    </figure>
+    </Card>
   );
 }

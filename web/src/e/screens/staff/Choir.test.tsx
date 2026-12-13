@@ -1,11 +1,10 @@
+import { getState, setState } from '../../../shared/store';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { ReactNode } from 'react';
 import { Choir } from './Choir';
 import { fetchChoirRuns, fetchCoverage, choirRunToFollow, type Coverage } from '../../../shared/choir';
 import { listEvents } from '../../../shared/events';
 
-vi.mock('../../App', () => ({ Hud: ({ children }: { children: ReactNode }) => <section>{children}</section> }));
 vi.mock('../../../shared/events', async (original) => ({ ...await original<typeof import('../../../shared/events')>(), listEvents: vi.fn() }));
 vi.mock('../../../shared/choir', async (original) => ({ ...await original<typeof import('../../../shared/choir')>(), fetchChoirRuns: vi.fn(), fetchCoverage: vi.fn(), choirRunToFollow: vi.fn() }));
 const covered: Coverage = { part: { section: 'chorus', from_s: 14, to_s: 20, artist: 'Yeat', song: 'Talk' }, phones: 6, usable: 5, why_not: null };
@@ -50,4 +49,15 @@ it('keeps start failures visible and permits another attempt', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Fă clipul CHOIR' }));
   expect((await screen.findByRole('alert')).textContent).toContain('Ceva n-a mers');
   expect((screen.getByRole('button', { name: 'Fă clipul CHOIR' }) as HTMLButtonElement).disabled).toBe(false);
+});
+
+it('restores the event festival from the result return link', async () => {
+  const previous = getState().festival;
+  setState({ festival: 'galaxia' });
+  location.hash = '#/staff/choir?event=ev_1&festival=beachplease';
+  render(<Choir />);
+  await screen.findByText('5 telefoane acoperă refrenul · 1 telefon nu poate fi folosit');
+  expect(listEvents).toHaveBeenCalledWith('beachplease');
+  expect((screen.getByLabelText('Festival') as HTMLSelectElement).value).toBe('beachplease');
+  setState({ festival: previous });
 });

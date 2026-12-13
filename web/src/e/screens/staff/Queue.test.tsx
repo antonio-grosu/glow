@@ -11,7 +11,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); sessionStorage.clear(); });
 
-const counter = () => document.querySelector('.hud-h em')!.textContent;
+const counter = () => document.querySelector('.staff-count')!.textContent;
 const open = async (name: string) => {
   const label = await screen.findByText(new RegExp(`^${name} ·`), {}, { timeout: 3000 });
   fireEvent.click(label.closest('button')!);

@@ -681,6 +681,11 @@ a.btn-o { display: inline-flex; align-items: center; justify-content: center; co
 .plan-reasons small { color: var(--mute); }
 .plan-reasons ul { margin: 8px 0 0; padding-left: 18px; }
 .plan-reasons li + li { margin-top: 6px; }
+
+.backup-notice { padding: 12px; border: 1px solid currentColor; color: var(--ink); font-size: 14px; line-height: 1.5; }
+.backup-notice strong { display: block; }
+
+
 .choir-pick, .choir-runs { padding: 20px; }
 .choir-pick > p, .choir-coverage, .choir-runs > p { margin: 16px 0; line-height: 1.5; }
 .choir-pick .staff-controls { padding: 16px 0; }
@@ -722,5 +727,3 @@ a.btn-o { display: inline-flex; align-items: center; justify-content: center; co
   .core-studio.choir-studio .studio-right { position: relative; inset: auto; width: 100%; margin-top: 16px; min-height: 340px; }
   .core-studio.choir-studio .timeline { position: relative; inset: auto; width: 100%; margin: 16px 0; }
 }
-.backup-notice { padding: 12px; border: 1px solid currentColor; color: var(--ink); font-size: 14px; line-height: 1.5; }
-.backup-notice strong { display: block; }
