@@ -145,6 +145,22 @@ def label(part: dict) -> str:
     return f"{part['from_s']:.2f}-{part['to_s']:.2f} s of the concert"
 
 
+SECTION_RO = {"chorus": "refrenul", "build-up": "build-up-ul", "drop": "drop-ul", "break": "pauza",
+              "drop 2": "al doilea drop", "outro": "outro-ul"}   # as the app names them (web/src/shared/choir.ts)
+
+
+def label_ro(part: dict) -> str:
+    """The part in Romanian, for the studio's event line: 'refrenul «Talk»' or '14,00–19,60 s din concert'."""
+    if part.get("section"):
+        return SECTION_RO.get(part["section"], part["section"]) + (f" «{part['song']}»" if part.get("song") else "")
+    return f"{part['from_s']:.2f}–{part['to_s']:.2f} s din concert".replace(".", ",")
+
+
+def _ro_count(n: int, one: str, many: str) -> str:
+    """'1 telefon', '2 telefoane', '20 de telefoane' (Romanian: 'de' from 20 up)."""
+    return f"{n} {one}" if n == 1 else f"{n} {'de ' if n % 100 >= 20 or n % 100 == 0 and n else ''}{many}"
+
+
 # --- the phones -----------------------------------------------------------------------------------------------------
 
 @dataclass
@@ -198,6 +214,21 @@ class Survey:
             lines.append(f"{self.gone} clip(s) of this event whose video is no longer on the server")
         if any(p["why_not"] for p in self.phones):
             lines.append(f"{len(self.phones) - len(self.usable)} phone(s) that filmed the part: {self._reasons()}")
+        return lines
+
+    def left_out_ro(self) -> list[str]:
+        """left_out(), counted only and in Romanian, for the studio's event line (the reasons stay in left_out())."""
+        lines = []
+        if self.being_edited:
+            lines.append(_ro_count(self.being_edited, "clip încă în montaj", "clipuri încă în montaj"))
+        if self.older_reference:
+            lines.append(_ro_count(self.older_reference, "clip pe o înregistrare mai veche",
+                                   "clipuri pe o înregistrare mai veche"))
+        if self.gone:
+            lines.append(_ro_count(self.gone, "clip fără video pe server", "clipuri fără video pe server"))
+        if len(self.phones) > len(self.usable):
+            lines.append(_ro_count(len(self.phones) - len(self.usable), "telefon care nu poate fi folosit",
+                                   "telefoane care nu pot fi folosite"))
         return lines
 
     def coverage(self) -> dict:
@@ -414,10 +445,11 @@ def _context(s: Survey, files: list[Path]) -> tuple[dict, dict]:
                          "videos": [{"clip_id": p["clip_id"], "user_id": p["user_id"], "file": f.name,
                                      "master_start_s": p["master_start_s"], "master_end_s": p["master_end_s"]}
                                     for p, f in zip(s.usable, files, strict=True)]}}
+    # the studio shows this line as it is (web/src/shared/backend.ts): Romanian, like a solo clip's event line
     line = (f"{festival.name} · {s.event.stage} · {s.event.night}" + (" (simulat)" if s.event.simulated else "")
-            + f" · CHOIR of {label(s.part)} from {len(files)} phones")
+            + f" · CHOIR din {_ro_count(len(files), 'telefon', 'telefoane')}, {label_ro(s.part)}")
     if left_out:
-        line += f" (left out: {'; '.join(left_out)})"
+        line += f" (lăsate deoparte: {'; '.join(s.left_out_ro())})"
     return context, {"step": "event", "state": "done", "line": line}
 
 

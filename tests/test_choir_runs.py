@@ -487,8 +487,8 @@ def test_start_saves_a_queued_choir_run_of_the_usable_phones(env):
         ["1 phone(s) that filmed the part: the fan has not accepted the terms' usage clause (1)"])
     assert [v["user_id"] for v in choir["videos"]] == [f["id"] for f in fans[:5]]
     assert json.loads(row["events"]) == [{"step": "event", "state": "done", "line":
-        "Beach, Please! · Main Stage · Noaptea 4 (simulat) · CHOIR of the chorus of Talk from 5 phones (left out: "
-        "1 phone(s) that filmed the part: the fan has not accepted the terms' usage clause (1))"}]
+        "Beach, Please! · Main Stage · Noaptea 4 (simulat) · CHOIR din 5 telefoane, refrenul «Talk» (lăsate deoparte: "
+        "1 telefon care nu poate fi folosit)"}]
     # the videos: hard links named NN_<8 hex>, never the fan's file name or clip id
     upload = api.RUNS_DIR / run_id / "upload"
     names = sorted(p.name for p in upload.iterdir())
