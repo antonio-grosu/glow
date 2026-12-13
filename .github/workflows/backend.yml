@@ -96,7 +96,7 @@ jobs:
           junit, log = Path(sys.argv[1]), Path(sys.argv[2])
           print("## Backend tests")
           if not junit.exists():
-              print("\nNo test results: pytest did not run (see the image build and the pytest step).")
+              print(f"\nNo test results ({junit} is missing): see the image build and the pytest step's log.")
               sys.exit(0)
 
           root = ET.parse(junit).getroot()
@@ -122,8 +122,8 @@ jobs:
               msg = s.get("message", "")
               if s.get("type") == "pytest.xfail":
                   reasons["expected failure (xfail)"] += 1
-              elif "no test footage" in msg:
-                  reasons["no test footage in CI (`needs_footage`, not covered by CI)"] += 1
+              elif "no test footage" in msg or "no clean voice" in msg:  # SENT's clean voices are made from the footage
+                  reasons["no test footage in CI (`needs_footage`, SENT's clean voices): not covered by CI"] += 1
               else:
                   reasons[msg or "no reason given"] += 1
           if reasons:
