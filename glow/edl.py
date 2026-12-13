@@ -69,7 +69,8 @@ class AudioPlan(_Strict):
 
 
 class SegmentAudio(_Strict):
-    gain_db: float = Field(0.0, description="volume change of the fan recording during this segment")
+    gain_db: float = Field(0.0, description="volume change of audio.source's recording (the fan's; the official "
+                                            "camera's in an official highlight) during this segment")
     near_gain_db: float = Field(0.0, description="volume change of only the sound near the phone (the fan's scream up, "
                                                  "nearby talking down); the concert in the recording is left as it is")
 

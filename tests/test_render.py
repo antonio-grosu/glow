@@ -8,6 +8,7 @@ from glow import edl as E
 from glow.media import decode_frames
 from glow.render import InvalidEDL, render
 from glow.verify import verify
+from tests import fan_render_plan
 from tests.conftest import needs_footage
 
 
@@ -104,7 +105,9 @@ def test_verify_catches_sound_50ms_off(demo_render):
 # ---------------------------------------------------------------- official highlights (BE-25)
 def test_official_highlight_renders_and_passes_every_check(tmp_path):
     """Stand-in cameras (tests/official_cases.py): the stage camera's own sound under a drone and a behind-the-artist
-    shot, both letterboxed; every glow.verify check passes against that camera's recording."""
+    shot, both letterboxed; every glow.verify check passes against that camera's recording. The drone and behind
+    cameras have their own sound (not the concert) and other master offsets than the stage camera, so a renderer that
+    took a segment's own camera's sound, or ignored the offsets, would fail here."""
     from tests import official_cases
 
     edl = official_cases.highlight(official_cases.build())
@@ -148,3 +151,14 @@ def test_official_drop_demo_passes_every_check(tmp_path):
     report = render(edl, out)
     assert report["metrics"]["duration_s"] == 8.0 and report["metrics"]["fan_pov_ratio"] == 0.0
     assert failed(verify(edl, out)) == []
+
+
+# ---------------------------------------------------------------- fan edits unchanged (272567)
+def test_fan_edits_render_exactly_as_before_the_official_highlight_fixes(monkeypatch):
+    """Every ffmpeg command (loudness passes and the render) and the render plan of two fan edits (the demo EDL, with
+    and without SENT's near sound) are those captured before the official-highlight fixes (tests/fan_render_plan.py):
+    a change meant for official highlights (e.g. reading a long camera's sound from near the moment) must never
+    reach a fan edit (the demo)."""
+    golden = json.loads(fan_render_plan.GOLDEN.read_text())
+    assert json.loads(json.dumps(fan_render_plan.capture(monkeypatch), ensure_ascii=False)) == golden
+
