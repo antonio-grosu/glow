@@ -48,6 +48,8 @@ const COPY: Record<string, string> = {
   note_too_long: 'Nota poate avea cel mult 500 de caractere.',
   group_full: 'Crew-ul e plin (8/8).',
   bad_name: 'Numele crew-ului are între 1 și 40 de caractere.',
+  not_enough_data: 'ECHO nu are încă destule date pentru o propunere: fiecare grup comparat are nevoie de cel puțin 5 clipuri.',
+  nothing_to_revert: 'Sunt active regulile de azi: nu există o versiune anterioară la care să revii.',
 };
 const FALLBACK = 'Ceva n-a mers. Încearcă din nou.';
 

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Hud } from '../../App';
-import { AGENT, FESTIVALS, type FestivalId } from '../../../shared/data';
+import { AGENT, FESTIVAL, FESTIVALS, type FestivalId } from '../../../shared/data';
+import { appliedText, applyProposal, fetchEchoState, proposeSettings, revertSettings, settingText, SETTING_LABEL, SETTINGS, versionName, type EchoEvidence, type EchoProposal, type EchoState, type EchoVersion } from '../../../shared/echo';
 import { errorCopy } from '../../../shared/errors';
 import { count, fmtViews } from '../../../shared/format';
 import { fetchEditInsights, fetchOriginInsights, headlineText, ratioText, medianOf, originText, ORIGIN_LABEL, type EditInsights, type InsightsDimension, type InsightsMetric, type InsightsSource, type OriginInsights } from '../../../shared/insights';
@@ -58,6 +59,7 @@ export function Insights() {
           )}
           {load.state === 'ready' && <Findings insights={load.insights} metric={metric} layout={layout} onShowSimulated={() => setSource('simulated')} />}
           {load.state === 'ready' && <OriginCard load={origin} metric={metric} />}
+          <EchoRecommends source={source} festival={festival} />
         </div>
       </Hud>
     </div>
@@ -171,5 +173,157 @@ function InsightsTable({ insights }: { insights: EditInsights }) {
         )))}
       </tbody>
     </table>
+  );
+}
+
+type EchoLoad = { state: 'loading' } | { state: 'ready'; echo: EchoState } | { state: 'failed'; message: string };
+type Outcome = { failed: boolean; text: string };
+
+/** "ECHO recomandă" (US-24): ECHO proposes edit settings from the data chosen above, a staff member applies them after a
+ * confirmation, and sees the active settings, who applied what and when, and "Revino". */
+function EchoRecommends({ source, festival }: { source: InsightsSource; festival: FestivalId | null }) {
+  const [load, setLoad] = useState<EchoLoad>({ state: 'loading' });
+  const [attempt, setAttempt] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  useEffect(() => {
+    let active = true;
+    fetchEchoState()
+      .then((echo) => { if (active) setLoad({ state: 'ready', echo }); })
+      .catch((error: unknown) => { if (active) setLoad({ state: 'failed', message: errorCopy(error) }); });
+    return () => { active = false; };
+  }, [attempt]);
+
+  const change = async (action: () => Promise<void>, done: string): Promise<boolean> => {
+    setBusy(true);
+    setOutcome(null);
+    try {
+      await action();
+      setOutcome({ failed: false, text: done });
+      return true;
+    } catch (error) {
+      setOutcome({ failed: true, text: errorCopy(error) });
+      return false;
+    } finally {
+      setBusy(false);
+      setAttempt((a) => a + 1);
+    }
+  };
+  const apply = (version: number) => change(() => applyProposal(version), `${versionName(version)} e activă: fiecare montaj nou o folosește.`);
+  const revert = () => change(revertSettings, 'Versiunea anterioară e activă din nou.');
+
+  return (
+    <section className="rec" aria-labelledby="rec-title">
+      <h3 id="rec-title" className="rec-title">ECHO recomandă</h3>
+      <ProposalPanel key={`${source}:${festival ?? ''}`} source={source} festival={festival} busy={busy} onPropose={() => setOutcome(null)} onApply={apply} />
+      {outcome && <p className="staff-note rec-outcome" role={outcome.failed ? 'alert' : 'status'}>{outcome.text}</p>}
+      {load.state === 'loading' && <p className="staff-note" role="status">Se încarcă setările active…</p>}
+      {load.state === 'failed' && (
+        <div className="staff-note" role="alert">
+          <p>Setările active nu s-au încărcat. {load.message}</p>
+          <button className="btn-o" onClick={() => setAttempt((a) => a + 1)}>Încearcă din nou</button>
+        </div>
+      )}
+      {load.state === 'ready' && (
+        <div className="rec-state">
+          <ActiveSettings active={load.echo.active} busy={busy} onRevert={() => void revert()} />
+          <History history={load.echo.history} activeVersion={load.echo.active.version} />
+        </div>
+      )}
+    </section>
+  );
+}
+
+type ProposalStep = { kind: 'idle' } | { kind: 'working' } | { kind: 'ready'; proposal: EchoProposal } | { kind: 'failed'; message: string };
+
+function ProposalPanel({ source, festival, busy, onPropose, onApply }: { source: InsightsSource; festival: FestivalId | null; busy: boolean; onPropose: () => void; onApply: (version: number) => Promise<boolean> }) {
+  const [step, setStep] = useState<ProposalStep>({ kind: 'idle' });
+  const [confirming, setConfirming] = useState(false);
+  const propose = async () => {
+    onPropose();
+    setStep({ kind: 'working' });
+    setConfirming(false);
+    try {
+      setStep({ kind: 'ready', proposal: await proposeSettings(source, festival) });
+    } catch (error) {
+      setStep({ kind: 'failed', message: errorCopy(error) });
+    }
+  };
+  const apply = async (version: number) => {
+    if (await onApply(version)) setStep({ kind: 'idle' });
+    setConfirming(false);
+  };
+  const proposal = step.kind === 'ready' ? step.proposal : null;
+
+  return (
+    <>
+      <p className="ins-sub">
+        Din {source === 'simulated' ? 'datele simulate' : 'datele reale'} · {festival ? FESTIVAL[festival].name : 'toate festivalurile'}.
+        ECHO doar propune: setările montajelor se schimbă numai când un membru al echipei apasă „Aplică”.
+      </p>
+      <button className="btn-o" onClick={() => void propose()} disabled={step.kind === 'working'}>{step.kind === 'working' ? 'ECHO compară grupurile…' : 'Generează propunerea'}</button>
+      {step.kind === 'failed' && <p className="staff-note rec-outcome" role="alert">{step.message}</p>}
+      {proposal && (
+        <div className="rec-proposal">
+          <div className="ins-charts">{proposal.evidence.map((e) => <EvidenceCard key={e.setting} evidence={e} proposal={proposal} />)}</div>
+          {!confirming && <button className="btn" onClick={() => setConfirming(true)} disabled={busy}>Aplică</button>}
+          {confirming && (
+            <div className="rec-confirm" role="group" aria-label="Confirmă">
+              <p>Aplici {versionName(proposal.version).toLowerCase()}{proposal.simulated && ', făcută din date simulate'}? Fiecare montaj pornit de acum o va folosi.</p>
+              <button className="btn" onClick={() => void apply(proposal.version)} disabled={busy}>Da, aplică</button>
+              <button className="btn-o" onClick={() => setConfirming(false)} disabled={busy}>Renunță</button>
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+function EvidenceCard({ evidence, proposal }: { evidence: EchoEvidence; proposal: EchoProposal }) {
+  return (
+    <figure className="ins-chart rec-card">
+      <figcaption><b>{SETTING_LABEL[evidence.setting]}</b>{proposal.simulated && <SimulatedBadge />}</figcaption>
+      <p className="rec-value">{settingText(evidence.setting, proposal.params)}</p>
+      <p className="rec-sentence">{evidence.sentence}</p>
+      <p className="rec-evidence">
+        Grupuri comparate: {evidence.groups.join(' · ')} · {count(evidence.n, 'clip', 'clipuri')} · {ratioText(evidence.vs_overall)} față de toate clipurile
+      </p>
+    </figure>
+  );
+}
+
+function ActiveSettings({ active, busy, onRevert }: { active: EchoVersion; busy: boolean; onRevert: () => void }) {
+  const applied = appliedText(active);
+  return (
+    <figure className="ins-chart rec-active" aria-label="Setările active">
+      <figcaption><b>Setările active · {versionName(active.version)}</b>{active.simulated && <SimulatedBadge />}</figcaption>
+      <dl className="rec-params">
+        {SETTINGS.map((setting) => (
+          <div key={setting}><dt>{SETTING_LABEL[setting]}</dt><dd>{settingText(setting, active.params)}</dd></div>
+        ))}
+      </dl>
+      {applied && <p className="rec-evidence">{applied}</p>}
+      {active.version !== 0 && <button className="btn-o" onClick={onRevert} disabled={busy}>Revino</button>}
+    </figure>
+  );
+}
+
+function History({ history, activeVersion }: { history: EchoVersion[]; activeVersion: number }) {
+  return (
+    <figure className="ins-chart rec-history" aria-label="Istoric">
+      <figcaption><b>Istoric</b></figcaption>
+      {history.length === 0 ? <p className="rec-evidence">Încă nu s-a aplicat nicio propunere.</p> : (
+        <ol>
+          {history.map((v) => (
+            <li key={v.version}>
+              <span className="rec-row"><b>{versionName(v.version)}</b>{v.version === activeVersion && <span className="rec-tag">ACTIVĂ</span>}{v.simulated && <SimulatedBadge />}</span>
+              <span className="rec-evidence">{appliedText(v)}</span>
+              <span className="rec-evidence">{SETTINGS.map((setting) => `${SETTING_LABEL[setting]}: ${settingText(setting, v.params)}`).join(' · ')}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </figure>
   );
 }
