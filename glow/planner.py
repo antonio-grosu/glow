@@ -291,7 +291,7 @@ The caption (exactly one text overlay, position top, from 0 s):
 - Only caption_facts (festival, place, and the artist and song only when SYNC is ok) and the kind of moment SENT \
 measured. No other names (never names_not_allowed, no capitalised word but those of caption_facts or a sentence's \
 first), no numbers the facts do not give, no crowd sizes, superlatives or claims ("tot Costineștiul", "mii de \
-oameni", "cel mai tare").
+oameni", "cel mai tare"; in CHOIR too: never "toată lumea" or "tot publicul", only "alți oameni din public").
 - At most {E.MAX_TEXT_CHARS} characters and {HOOK.CAPTION_MAX_LINES} lines on screen (about 25 characters a line), \
 only letters, digits and plain punctuation the caption font draws (Romanian letters and „” included, no emoji).
 - end_s: on screen long enough to read ({HOOK.READ_CHARS_PER_S:g} characters a second) and at most \
