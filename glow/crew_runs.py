@@ -211,7 +211,7 @@ def mine(clip_id: str, user_id: str) -> dict | None:
     """The clip if this fan may link its TikTok post (glow/posts_api.py), else None: a solo clip's owner, a crew edit's
     current members. Staff read the clips assigned to them (readable()) but never act for a fan."""
     clip = clips.get(clip_id)
-    if clip is None:
+    if clip is None or clip["kind"] == "choir":     # BE-24: a CHOIR run is the festival's clip, no fan's post
         return None
     if clip["kind"] == "crew":
         return clip if _member(clip["group_id"], user_id) else None
