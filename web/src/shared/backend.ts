@@ -3,7 +3,7 @@
  * read their results. When the backend cannot be reached the run is simulated from the placeholder data, and the
  * studio says so.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, failure, getJson } from './api';
 import { errorCopy } from './errors';
 import { fetchClip, retryClip } from './clips';
@@ -146,8 +146,14 @@ const whyNotOk = (e: Extract<BackendEvent, { state: 'finished' }>): string => (e
 export function useGlowRun({ clipId, beforeSrc, clipName, attempt, live, follow = null, kind = 'solo' }: { clipId: string; beforeSrc: string; clipName: string; attempt: number; live: boolean; follow?: RunStart | null; kind?: ClipKind }): GlowRun {
   const [liveRun, setLiveRun] = useState<GlowRun>(CONNECTING);
   const placeholder = useClipData(liveRun.mode === 'simulated' ? follow ? 'fan_01' : clipId : null);
+  // A followed run is the same run whatever its name or "before" say now: a CHOIR run renames its original to the
+  // soundtrack phone when it ends, and that must not follow it again from SYNC. Own uploads keep both in the key.
+  const latest = useRef({ beforeSrc, clipName });
+  latest.current = { beforeSrc, clipName };
+  const runKey = follow ? `run:${follow.id}` : `clip:${beforeSrc}\n${clipName}`;
 
   useEffect(() => {
+    const { beforeSrc, clipName } = latest.current;
     let active = true;
     let stop = () => {};
     const leave = new AbortController();
@@ -225,7 +231,7 @@ export function useGlowRun({ clipId, beforeSrc, clipName, attempt, live, follow 
     };
     start().catch(fail);
     return () => { active = false; leave.abort(); stop(); };
-  }, [clipId, beforeSrc, clipName, attempt, live, follow, kind]);
+  }, [clipId, runKey, attempt, live, follow, kind]);
 
   const simulated = useMemo<GlowRun>(() => {
     if (!placeholder) return { ...CONNECTING, mode: 'simulated' };

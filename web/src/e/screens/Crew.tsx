@@ -5,6 +5,7 @@ import { errorCopy } from '../../shared/errors';
 import { go } from '../../shared/router';
 import { useStore } from '../../shared/store';
 import { CrewVideos } from './CrewGroup';
+import { IDLE_POLL_MS } from '../../shared/crewClips';
 import {
   createCrew, fetchCrews, inviteLink, leaveCrew, leaveWarning, MAX_NAME_CHARS, nameProblem, normalizeCode, shareInvite,
   type Crew as CrewData, type ShareOutcome,
@@ -27,6 +28,17 @@ export function Crew({ crewId }: { crewId?: string }) {
     }
   }, []);
   useEffect(() => { void load(); }, [load]);
+  // a friend who joins shows up without a reload: while a crew is open, the list is read again quietly, as often as
+  // the crew's idle timeline (CrewGroup); a late answer after leaving the crew is dropped
+  useEffect(() => {
+    if (!crewId) return;
+    let active = true;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      fetchCrews().then((crews) => { if (active) setList((l) => (l.kind === 'ready' ? { kind: 'ready', crews } : l)); }, () => {});
+    }, IDLE_POLL_MS);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [crewId]);
 
   const created = (crew: CrewData) => {
     setList((l) => (l.kind === 'ready' ? { kind: 'ready', crews: [crew, ...l.crews] } : l));

@@ -97,6 +97,33 @@ describe('useGlowRun, a run that ends badly', () => {
   });
 });
 
+describe('useGlowRun, a followed run renamed when it ends (CHOIR)', () => {
+  it('keeps following the same run: no second stream, the finished run stays finished', async () => {
+    backendReady();
+    const opened = vi.fn();
+    class FakeEventSource {
+      onmessage: ((m: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor() {
+        opened();
+        setTimeout(() => this.onmessage?.({ data: JSON.stringify({ state: 'finished', ok: true, problems: [], failed_checks: [] }) }), 0);
+      }
+      addEventListener() {}
+      close() {}
+    }
+    vi.stubGlobal('EventSource', FakeEventSource);
+    const follow: RunStart = { id: 'choir_1', event: null, recorded_at: null, recorded_at_source: null };
+    const { result, rerender } = renderHook((props: { clipName: string; beforeSrc: string }) =>
+      useGlowRun({ clipId: 'choir_1', attempt: 0, live: true, follow, kind: 'choir', ...props }), { initialProps: { clipName: '01_aaaa.mp4', beforeSrc: '/api/clips/choir_1/original' } });
+    await waitFor(() => expect(result.current.finished).toBe(true));
+    rerender({ clipName: '02_bbbb.mp4', beforeSrc: '/api/clips/choir_1/original?v=2' });   // the soundtrack phone is now the original
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(result.current.finished).toBe(true);
+    expect(result.current.afterSrc).toBe('/api/runs/choir_1/files/final.mp4');
+  });
+});
+
 describe('useGlowRun, leaving the studio', () => {
   /** An upload that never finishes on its own: counts what was sent and aborted. */
   function slowUploads() {
