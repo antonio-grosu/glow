@@ -7,7 +7,6 @@ Claude's edit does not render or fails glow.verify, the rule-based EDL is render
 from __future__ import annotations
 
 import json
-import shutil
 import time
 from datetime import datetime
 from pathlib import Path
@@ -141,8 +140,8 @@ def run_choir(clips: list[str | Path], part: dict, run_dir: str | Path | None = 
     return report
 
 
-def run(fan_clip: str | Path, run_dir: str | Path | None = None, render: bool = True, backup: bool = False,
-        log=print, on_step=lambda event: None, context: dict | None = None, metadata_path: str | Path | None = None) -> dict:
+def run(fan_clip: str | Path, run_dir: str | Path | None = None, render: bool = True, log=print,
+        on_step=lambda event: None, context: dict | None = None, metadata_path: str | Path | None = None) -> dict:
     """Process one fan clip end to end. Writes everything into run_dir (default runs/<clip>_<time>/) and returns a
     report: one line per agent, the EDL problems (if any), the checks, the timings.
 
@@ -196,12 +195,8 @@ def run(fan_clip: str | Path, run_dir: str | Path | None = None, render: bool = 
         report["ok"] = not report["problems"]
         return report
 
-    video = run_dir / "final.mp4"
-    result = _render_checked(step, edl, plan, hook["_edl"], run_dir, report, render_edl, verify)
+    _render_checked(step, edl, plan, hook["_edl"], run_dir, report, render_edl, verify)
     seconds["total"] = round(sum(seconds.values()), 2)
-    if backup and result["ok"]:
-        shutil.copyfile(video, ROOT / "demo" / "backup_render.mp4")
-        report["backup"] = "demo/backup_render.mp4"
     (run_dir / "glow.json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
     return report
 

@@ -32,6 +32,13 @@ records whether the code had uncommitted changes.
 
    The last line must start with `ALL BACKUPS WRITTEN AND CHECKED: solo, choir, crew.` Anything else: see
    [Make the backups again](#make-the-backups-again).
+   - **Docker memory:** a render with the agents peaked at about 2.45 GiB in the container. Give the Docker VM at
+     least 4 GB (Docker Desktop → Settings → Resources), close the other containers (`docker ps`) and run one
+     render at a time. When the VM runs out, ffmpeg is killed (exit -9) and that step is `REFUSED`.
+   - **Its timings are real:** a backup keeps the timings of the machine that made it (the manifest entry's `machine`
+     and `total_s`, and `events.json`). Nothing rescales them, so a backup made on a busy or slower machine replays
+     slowly. If the backups were made anywhere else, re-make them on the demo laptop, with nothing else running.
+     `--check` prints how long each run took (`made … in N s`).
 2. **Check them** (needs only Python 3.9 or newer, no Docker):
 
    ```bash
@@ -42,6 +49,7 @@ records whether the code had uncommitted changes.
    commit. A `PROBLEM` line says what is wrong and what to do (usually: run make_backups again).
 3. **Watch and listen to all three labelled copies**, all the way through, with sound:
    `demo/backup_render.labelled.mp4`, `demo/backup_choir.labelled.mp4`, `demo/backup_crew.labelled.mp4`.
+   Write down CHOIR's soundtrack phone and caption for step 4 (the command is there).
 4. **Take a screenshot of the ECHO panel** (step 5 below) and save it as `demo/backup_echo.png`.
 5. **Copy everything to the server** ([where the copies live](#where-the-copies-live)).
 6. **Open the three labelled copies** in the laptop's video player, paused at 0:00, one window each, ready to go
@@ -109,8 +117,16 @@ footage.
 
 - **Click:** the CHOIR clip in the app (`/studio/choir`) plays the placeholder, marked **simulat**: CHOIR does not run
   in the backend yet (BE-24). Its result screen says "214 telefoane": that is placeholder text. Show the backup instead.
-- **The jury sees:** `demo/backup_choir.labelled.mp4`: 7.2 s of the chorus of «Talk», cut on the beat across
-  **6 phones**, over one phone's continuous sound (fan_03), with the caption „POV: tu și Yeat, refrenul de la „Talk””.
+- **The jury sees:** `demo/backup_choir.labelled.mp4`: the chorus of «Talk», cut on the beat across **6 phones**,
+  over one phone's continuous sound, with a caption. Which phone gives the sound depends on the footage (it can win a
+  tie with another phone), and the caption follows the moment. Read both from the backup, not from this page:
+
+  ```bash
+  python3 -c 'import json; e = json.load(open("demo/backups.json"))["backups"]["choir"]; print(e["duration_s"], "s"); print(*e["lines"], sep="\n")'
+  ```
+
+  It prints the clip's length, then the agents' lines. The phone is at the end of the `CHOIR:` line (`… sound from
+  fan_02`), the caption is in quotes in the `HOOK:` line.
 
 ### 4b · CREW: friends filming the same moment (not in CLAUDE.md §10)
 
@@ -167,7 +183,8 @@ The backups are not in git: `demo/*.mp4` (with the labelled copies), `demo/backu
 docker compose run --rm -e GLOW_GIT_COMMIT=$(git describe --always --dirty) glow python scripts/make_backups.py [options]
 ```
 
-- **When:** after any change to the agents, the renderer or the footage, and before the show. Commit first.
+- **When:** after any change to the agents, the renderer or the footage, and before the show, on the demo laptop
+  (its timings are the ones the replay plays). Commit first.
 - **What it does:** runs the solo edit (fan_01), CHOIR (fan_01 … fan_06, the chorus) and CREW (fan_01 + fan_02),
   each into `runs/backups/<time>/<step>/`. It copies a run into `demo/` only if **every** `glow.verify` check passed.
   Then it makes the labelled copy (same frames, the sound copied unchanged, both checked). The video, the labelled
@@ -188,9 +205,10 @@ docker compose run --rm -e GLOW_GIT_COMMIT=$(git describe --always --dirty) glow
 - **`GLOW_GIT_COMMIT=$(git describe --always --dirty)`** puts the commit in the manifest, with `-dirty` when the code
   had uncommitted changes (`git_dirty: true`). The container has no git. Without the variable, the script reads the
   commit from `.git/` in a normal clone, but it cannot tell whether the tree is clean, so `--check` warns.
-- **Older commands:** `python -m glow.run … --backup` and `scripts/sent_demo_edl.py --backup` still copy a clip over
-  `demo/backup_render.mp4`. They do not update the manifest or the labelled copy, and `--check` then says
-  `backup_render.mp4 was replaced after make_backups ran`.
+- **Older commands:** `python -m glow.run … --backup` and `scripts/sent_demo_edl.py --backup` are refused (exit 2,
+  nothing runs) and print the `make_backups.py --only solo` command. They used to copy a clip over
+  `demo/backup_render.mp4` without the manifest, the labelled copy or the replay. If that file is replaced by hand,
+  `--check` says `backup_render.mp4 was replaced after make_backups ran`.
 
 ## Check the backups: `--check` and `demo/backups.json`
 
@@ -217,7 +235,9 @@ It exits 1 on any `PROBLEM`, 0 otherwise. The manifest has one entry per step (`
 | `footage` | the clips, the reference recording, the official cameras the edit used and `metadata.json`, each with path, size and SHA-256; CHOIR also has the part of the song |
 | `verify` | every `glow.verify` check with its detail (all pass, or there would be no backup) |
 | `replay` | the folder with the run's JSON for the studio (below), its file list and SHA-256 |
-| `lines`, `seconds` | the agents' one-line results and the seconds per step |
+| `lines`, `seconds` | the agents' one-line results (CHOIR's soundtrack phone and caption, step 4) and the seconds per step |
+| `total_s` | how long the run took, start to finish: the last event's `at_s`, so replaying `events.json` at `at_s` takes as long |
+| `machine` | what it ran on: `cpu`, `cores`, `ram_gb` (in Docker: the VM's), `os`, `docker`, and the load average (1, 5, 15 min) before and after the run (`load_before`, `load_after`) |
 | `run_dir` | the full run in `runs/` on the machine that made it |
 
 ## For FE-23: the replay format
@@ -239,6 +259,8 @@ The files:
   - Then the agents' `{"state": "started" | "done", "step", "line"}`.
   - The last one is the API's `{"state": "finished", "ok": true, "problems": [], "failed_checks": [], "seconds": {…}}`.
   - Fed to `onEvent` at their `at_s` (or faster), they replay the run as it happened.
+  - The `at_s` are the real timings of the machine in the entry's `machine`, never rescaled. On an overloaded VM one
+    solo run took 398 s instead of 42–55 s: such a backup is re-made on the demo laptop, not sped up in the file.
 - Also there: `verify.json` and `contact_sheet.jpg` (glow.verify's result), and the agent's own result: `pow.json`
   (solo), `crew.json` or `choir.json`. `planner.json` appears once BE-23 is merged.
 - CREW and CHOIR: `clips/NN_<phone>/sync.json` and `sent.json` for every phone. The top-level `sync.json` and

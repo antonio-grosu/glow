@@ -15,8 +15,10 @@ Each run renders its edit and checks it with glow.verify. Only a run whose check
     "ÎNREGISTRARE DE REZERVĂ · filmări simulate" burned in for the whole clip, the sound copied unchanged;
   - demo/replay/<step>/: the agents' JSON with the names a live run serves (/api/runs/<id>/files/<name>), plus
     events.json, the run's progress events in the order and at the time they happened (docs/demo-runbook.md, FE-23);
-  - its entry in demo/backups.json: files with their SHA-256, footage, made at, simulated, the glow.verify result and
-    the git commit ("-dirty" when the code had uncommitted changes).
+  - its entry in demo/backups.json: files with their SHA-256, footage, made at, simulated, the glow.verify result, the
+    git commit ("-dirty" when the code had uncommitted changes), and the machine it ran on with the run's total_s.
+The timings (the entry's seconds, events.json's at_s) are that machine's, real and never rescaled: make the backups on
+the demo laptop, with nothing else running (docs/demo-runbook.md).
 The videos, the replay folder and the manifest are swapped in as one step: if any part fails, the older backup of that
 step is put back. A step that fails writes nothing and the script exits 1. Exit 2: the footage asked for is not
 there, or demo/backups.json cannot be read (nothing is run). --check exits 1 if a file no longer matches the manifest.
@@ -260,6 +262,19 @@ def event_line(metadata: dict, simulated: bool) -> str | None:
     return f"{name} (simulat)" if name and simulated else name
 
 
+def load_average() -> list[float]:
+    """The 1-, 5- and 15-minute load averages (in Docker: the VM's)."""
+    return [round(x, 2) for x in os.getloadavg()]
+
+
+def machine(load_before: list[float]) -> dict:
+    """What a step's timings were measured on, with the load before and after it (a busy machine is slow). In Docker,
+    the cores and RAM are the VM's."""
+    from scripts.timings import cpu_model, os_name, ram_gb      # imports glow: not at the top, --check needs no glow
+    return {"cpu": cpu_model(), "cores": os.cpu_count(), "ram_gb": ram_gb(), "os": os_name(),
+            "docker": Path("/.dockerenv").exists(), "load_before": load_before, "load_after": load_average()}
+
+
 def why_refused(report: dict, run_dir: Path) -> str | None:
     """None if this run may become a backup: a valid EDL, rendered, every glow.verify check passed. Else why not."""
     if report.get("problems"):
@@ -426,7 +441,8 @@ def swap_all(pairs: list[tuple[Path, Path]], finish) -> None:
 
 
 def publish(step: str, report: dict, events: list[dict], run_dir: Path, *, kind: str, metadata: dict,
-            metadata_path: Path, clips: list[str], part: dict, commit: str | None, dirty: bool | None) -> dict:
+            metadata_path: Path, clips: list[str], part: dict, commit: str | None, dirty: bool | None,
+            ran_on: dict | None = None) -> dict:
     """Copy a checked run into demo/ and update the manifest; return its entry. First every check that can fail
     (leftovers, the manifest, the copies), then one swap that puts the older backup back if any part of it fails."""
     demo = ROOT / "demo"
@@ -483,6 +499,8 @@ def publish(step: str, report: dict, events: list[dict], run_dir: Path, *, kind:
             "verify": {"ok": True, "checks": [{k: c[k] for k in ("name", "ok", "detail")} for c in report["checks"]]},
             "lines": report.get("lines", []),
             "seconds": report.get("seconds", {}),
+            "total_s": events[-1]["at_s"],          # start to "finished": how long replaying events.json at at_s takes
+            "machine": ran_on,
             "run_dir": rel(run_dir),
         }
         manifest["backups"][step] = entry
@@ -548,7 +566,9 @@ def check(manifest_path: Path) -> int:
             warnings.append(f"{step}: made from {commit_label(commit, dirty)}, but this checkout is at {current[:7]}")
         if len(problems) == before:
             print(f"OK       {step:<5} {'(step ' + str(e.get('demo_step', '?')) + ')':<11} {e['file']} + labelled copy, "
-                  f"{e['duration_s']} s, made {e['made_at']}, {'simulated' if e['simulated'] else 'REAL footage'}, "
+                  f"{e['duration_s']} s, made {e['made_at']}"
+                  + (f" in {e['total_s']:.0f} s" if e.get("total_s") is not None else "")
+                  + f", {'simulated' if e['simulated'] else 'REAL footage'}, "
                   f"{commit_label(commit, dirty)}")
     for line in problems:
         print(f"PROBLEM  {line}")
@@ -611,6 +631,7 @@ def main(argv: list[str] | None = None) -> int:
     for step in steps:
         run_dir = base / step
         print(f"\n== {step} (demo step {DEMO_STEP[step][0]}): {TITLE[step]}")
+        load_before = load_average()
         try:
             report, events = run_step(step, clips[step], part, run_dir, metadata_path, line)
         except Exception as error:      # CrewError, ChoirError or a bug: this step fails, the others still run
@@ -627,7 +648,8 @@ def main(argv: list[str] | None = None) -> int:
             continue
         try:
             entry = publish(step, report, events, run_dir, kind=args.footage, metadata=metadata,
-                            metadata_path=metadata_path, clips=clips[step], part=part, commit=commit, dirty=dirty)
+                            metadata_path=metadata_path, clips=clips[step], part=part, commit=commit, dirty=dirty,
+                            ran_on=machine(load_before))
         except Mixed as error:
             print(f"FAILED  {step}: copying it into demo/ failed and was not fully undone ({error}). "
                   f"demo/ may now hold parts of two {step} backups: fix that, then run make_backups again.")
@@ -639,7 +661,8 @@ def main(argv: list[str] | None = None) -> int:
             failed.append(step)
             continue
         print(f"WROTE  {entry['file']} + {entry['labelled']['file']} ({entry['duration_s']} s, "
-              f"simulated: {str(entry['simulated']).lower()}), {entry['replay']['dir']}/, {rel(manifest_path)}")
+              f"simulated: {str(entry['simulated']).lower()}), {entry['replay']['dir']}/, {rel(manifest_path)}; "
+              f"the run took {entry['total_s']:.0f} s (load {load_before[0]} before)")
 
     print()
     if failed:

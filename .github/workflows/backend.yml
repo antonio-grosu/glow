@@ -86,7 +86,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           python3 - runs/ci/pytest.xml "$RUNNER_TEMP/pytest.txt" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
-          """Passed / skipped / failed / errors from pytest's JUnit file, as Markdown for the job summary."""
+          """Passed / skipped / xfailed / xpassed / failed / errors, as Markdown for the job summary: from pytest's
+          JUnit file, counted the way pytest's own last line counts them (printed below the table, to compare)."""
           import collections
           import re
           import sys
@@ -101,18 +102,38 @@ jobs:
 
           root = ET.parse(junit).getroot()
           cases = list(root.iter("testcase"))
-          failed = [c for c in cases if c.find("failure") is not None]
-          errors = [c for c in cases if c.find("error") is not None]
-          skips = [c.find("skipped") for c in cases if c.find("skipped") is not None]
-          passed = len(cases) - len(failed) - len(errors) - len(skips)
+          lines = [re.sub(r"\x1b\[[0-9;]*m", "", l).strip("= ") for l in log.read_text().splitlines()] if log.exists() else []
+          # Each <failure>, <error> and <skipped> element is one outcome in pytest's line, so count elements, not
+          # testcases: a test skipped and then broken in its teardown has two; an xfail test broken in its teardown
+          # has two xfails.
+          failures = [(c, e) for c in cases for e in c.findall("failure")]
+          errors = [(c, e) for c in cases for e in c.findall("error")]
+          skips = [e for c in cases for e in c.findall("skipped") if e.get("type") != "pytest.xfail"]
+          xfailed = [e for c in cases for e in c.findall("skipped") if e.get("type") == "pytest.xfail"]
+          # A test that passed has no <failure> or <skipped>, but it may have an <error> from its teardown: pytest
+          # counts it as passed and as an error. A test that failed and then broke in its teardown gets a second
+          # testcase that holds only that error: not a pass.
+          failed_ids = {(c.get("classname"), c.get("name")) for c, _ in failures}
+
+          def passed_its_call(c) -> bool:
+              if c.find("failure") is not None or c.find("skipped") is not None:
+                  return False
+              errs = c.findall("error")
+              return not errs or ((c.get("classname"), c.get("name")) not in failed_ids
+                                  and all((e.get("message") or "").startswith("failed on teardown") for e in errs))
+
+          # JUnit writes an xpassed test (marked xfail, yet it passed) as a plain pass; pytest.ini's -ra prints one
+          # "XPASS <test>" line per xpassed test in the log.
+          xpassed = sum(1 for l in lines if l.startswith("XPASS "))
+          passed = sum(passed_its_call(c) for c in cases) - xpassed
           seconds = sum(float(s.get("time", 0)) for s in root.iter("testsuite"))
 
-          print("\n| passed | skipped | failed | errors | time |")
-          print("|---:|---:|---:|---:|---:|")
-          print(f"| {passed} | {len(skips)} | {len(failed)} | {len(errors)} | {seconds:.0f} s |")
+          print("\n| passed | skipped | xfailed | xpassed | failed | errors | time |")
+          print("|---:|---:|---:|---:|---:|---:|---:|")
+          counts = [passed, len(skips), len(xfailed), xpassed, len(failures), len(errors)]
+          print("| " + " | ".join(map(str, counts)) + f" | {seconds:.0f} s |")
 
           # pytest's own last line also says how many slow tests were deselected (pytest.ini: -m "not slow")
-          lines = [re.sub(r"\x1b\[[0-9;]*m", "", l).strip("= ") for l in log.read_text().splitlines()] if log.exists() else []
           last = next((l for l in reversed(lines) if re.search(r"\b(passed|failed|error|skipped|deselected)\b", l)), "")
           if last:
               print(f"\npytest: `{last}`")
@@ -120,9 +141,7 @@ jobs:
           reasons = collections.Counter()
           for s in skips:
               msg = s.get("message", "")
-              if s.get("type") == "pytest.xfail":
-                  reasons["expected failure (xfail)"] += 1
-              elif "no test footage" in msg or "no clean voice" in msg:  # SENT's clean voices are made from the footage
+              if "no test footage" in msg or "no clean voice" in msg:  # SENT's clean voices are made from the footage
                   reasons["no test footage in CI (`needs_footage`, SENT's clean voices): not covered by CI"] += 1
               else:
                   reasons[msg or "no reason given"] += 1
@@ -131,11 +150,10 @@ jobs:
               for reason, n in reasons.most_common():
                   print(f"- {n} × {reason}")
 
-          broken = [(c, "failed") for c in failed] + [(c, "error") for c in errors]
+          broken = [(c, e, "failed") for c, e in failures] + [(c, e, "error") for c, e in errors]
           if broken:
               print("\n**Failed**\n")
-              for c, kind in broken[:50]:
-                  el = c.find("failure" if kind == "failed" else "error")
+              for c, el, kind in broken[:50]:
                   first = (el.get("message") or "").splitlines()[0][:160] if el.get("message") else ""
                   print(f"- `{c.get('classname')}::{c.get('name')}` ({kind}) {first}")
               if len(broken) > 50:

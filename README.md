@@ -70,8 +70,7 @@ You only install Docker.
    ```
    `pow.png` shows why POW cut where it did; `final.mp4` and `contact_sheet.jpg` are the result.
    The stage backups (every demo step, checked, with a manifest) come from `scripts/make_backups.py`
-   (`docs/demo-runbook.md`). `--backup` only copies this clip over `demo/backup_render.mp4` without updating
-   `demo/backups.json`, so `make_backups.py --check` will flag it.
+   (`docs/demo-runbook.md`); `glow.run --backup` is refused and points there (`--only solo` for this clip).
 10. **Start the API:** `docker compose up`, then open http://127.0.0.1:8000/health. Stop it with Ctrl+C.
     At startup it creates the database `runs/glow.sqlite3` and applies the migrations in `glow/migrations/` that are
     missing. By hand: `docker compose run --rm glow python -m glow.db migrate`.
@@ -86,7 +85,8 @@ then runs in the container, as the runner's user:
 2. `python -m glow.db migrate`, then `python -m glow.doctor`: only its `footage` WARN is allowed; any other WARN or
    ERROR fails the job.
 
-The run's summary page lists how many tests passed, were skipped (and why) and failed, and which ones failed.
+The run's summary page lists how many tests passed, were skipped (and why), xfailed, xpassed, failed and errored
+(counted as pytest's own last line counts them, printed below), and which ones failed.
 Once branch protection on `main` requires `backend` (a repo admin sets it), a red check blocks the merge. It needs
 no secrets. It takes about 7 minutes (9 when the image's layers change), most of it the tests.
 
