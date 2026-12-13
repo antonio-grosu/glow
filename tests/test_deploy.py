@@ -3,6 +3,7 @@ scripts' refusals (no git, docker or SSH needed). The deploy itself (lock, check
 way back) was run end to end against a local clone acting as the server: docs/deploy.md §8."""
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -98,7 +99,8 @@ def cd_script() -> str:
     return "\n".join(line[indent:] for line in body) + "\n"
 
 
-def run_cd_script(tmp_path: Path, fail: str = "", override: bool = False) -> tuple[subprocess.CompletedProcess, list[str]]:
+def run_cd_script(tmp_path: Path, fail: str = "", override: bool = False,
+                  shell: str = "bash") -> tuple[subprocess.CompletedProcess, list[str]]:
     """The CD script exactly as written, run by bash on a stand-in server: fake git, docker and curl first on PATH
     record their calls; the one named in `fail` exits 1. `override`: the server has a docker-compose.override.yml."""
     fake, calls = tmp_path / "bin", tmp_path / "calls"
@@ -115,7 +117,7 @@ def run_cd_script(tmp_path: Path, fail: str = "", override: bool = False) -> tup
         (repo / "docker-compose.override.yml").write_text("services: {}\n")
     script = tmp_path / "cd.sh"
     script.write_text(cd_script())
-    result = subprocess.run(["bash", str(script)], capture_output=True, text=True, timeout=30,
+    result = subprocess.run([shell, str(script)], capture_output=True, text=True, timeout=30,
                             env={"PATH": f"{fake}:{os.environ['PATH']}", "DEPLOY_PATH": str(repo)})
     return result, calls.read_text().splitlines() if calls.exists() else []
 
@@ -130,6 +132,16 @@ def test_cd_pulls_main_then_rebuilds_with_the_production_setup_and_waits_for_hea
 
 def test_cd_takes_the_servers_override_file_when_there_is_one(tmp_path):
     result, calls = run_cd_script(tmp_path, override=True)
+    assert result.returncode == 0, result.stderr
+    assert ("docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.override.yml "
+            "up -d --build") in calls
+
+
+@pytest.mark.parametrize("shell", [s for s in ("sh", "zsh") if shutil.which(s)])
+def test_the_compose_files_split_the_same_in_other_login_shells(tmp_path, shell):
+    """The server runs the script with the user's login shell: zsh did not split an unquoted $files (the first CD run
+    asked Compose to open 'docker-compose.yml -f docker-compose.prod.yml' as one file)."""
+    result, calls = run_cd_script(tmp_path, override=True, shell=shell)
     assert result.returncode == 0, result.stderr
     assert ("docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.override.yml "
             "up -d --build") in calls
