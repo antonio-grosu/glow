@@ -777,6 +777,14 @@ def test_finding_10_the_rules_reasons_are_true_of_the_edit(fan):
     assert P.rule_reasons(friend, {**facts, "flow": P.FLOW["CHOIR"]})[1] == "Clipul e făcut din 2 telefoane din public."
 
 
+def test_the_cameras_reason_names_them_as_a_romanian_list():
+    """Three cameras: "a, b și c", never "a și b și c" (demo check, 13 Dec)."""
+    assert [P._ro_list(x) for x in (["a"], ["a", "b"], ["a", "b", "c"])] == ["a", "a și b", "a, b și c"]
+    roles = sorted(P.ROLE_RO)
+    assert (P._ro_list([P.ROLE_RO[r] for r in roles]).capitalize()
+            == "Camera de pe scenă, camera din spatele artistului și drona")
+
+
 @pytest.mark.parametrize("value,expected", [("7.5", 7.5), ("abc", 30.0), ("-1", 30.0), (None, 30.0)])
 def test_finding_11_glow_plan_timeout_s_sets_the_steps_time(fan, tmp_path, monkeypatch, value, expected):
     if value is not None:
