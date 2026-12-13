@@ -4,10 +4,10 @@
  */
 import type { TikTokConnection } from './tiktok';
 import type { Badge } from './perks';
-import { ApiError, apiFetch, getJson, RETURN_ROUTE_KEY } from './api';
+import { ApiError, apiFetch, getJson, RETURN_ROUTE_KEY, RETURN_ROUTE_USER_KEY } from './api';
 import { USER } from './data';
 import { isPublic, parse, type Route } from './router';
-import { setState } from './store';
+import { setState, TAB_USER_KEY } from './store';
 import { mustAcceptTerms } from './terms';
 
 /** `terms` (BE-20): the current version and the newest one this user accepted. The demo user has none. */
@@ -22,7 +22,7 @@ const DEMO_KEY = 'glow.demoSignedIn';
 const DEMO_USER: User = { id: 'demo', role: 'fan', display_name: USER.name, email_masked: '' };
 const FAN_HOME = '/clips';
 const STAFF_HOME = '/staff/insights';
-const STAFF_PAGES = ['insights', 'events', 'clips', 'redeem'];
+const STAFF_PAGES = ['insights', 'events', 'clips', 'redeem', 'choir'];
 /** Public routes (router.ts PUBLIC_ROUTES) a signed-in user is sent away from, to their landing page: only sign-in.
  * A reset link stays usable while signed in, because a reset signs this browser in to the link's account. */
 const SIGNED_OUT_ONLY: Route['name'][] = ['login'];
@@ -56,10 +56,11 @@ export function enterDemo() {
 
 export async function signOut(demo: boolean): Promise<void> {
   sessionStorage.removeItem(DEMO_KEY);
+  sessionStorage.removeItem(TAB_USER_KEY);
   try {
     if (!demo) await apiFetch('/api/auth/logout', { method: 'POST' });
   } finally {
-    setState({ user: null });
+    setState({ user: null, upload: null });   // leaving on purpose: nothing of this fan stays in the tab
   }
 }
 
@@ -85,7 +86,7 @@ export function initialsOf(user: User): string {
 
 export function canOpen(role: User['role'], route: Route): boolean {
   if (isPublic(route)) return !SIGNED_OUT_ONLY.includes(route.name);
-  return role === 'staff' ? route.name === 'staff' && STAFF_PAGES.includes(route.param ?? '') : route.name !== 'staff';
+  return role === 'staff' ? (route.name === 'staff' && STAFF_PAGES.includes(route.param ?? '') || (route.name === 'studio' || route.name === 'result') && !!route.choir) : route.name !== 'staff' && !route.choir;
 }
 
 /** The screen App shows: 'boot' until the session is known; for a signed-out visitor the route if it is public, else
@@ -101,21 +102,29 @@ export function screenFor(user: User | null, authChecked: boolean, route: Route)
 
 const homeOf = (role: User['role']) => (role === 'staff' ? STAFF_HOME : FAN_HOME);
 
-function takeLandingPath(role: User['role']): string {
-  const remembered = sessionStorage.getItem(RETURN_ROUTE_KEY);
+function forgetReturnRoute() {
   sessionStorage.removeItem(RETURN_ROUTE_KEY);
-  return remembered && canOpen(role, parse(remembered)) ? remembered.replace(/^#/, '') : homeOf(role);
+  sessionStorage.removeItem(RETURN_ROUTE_USER_KEY);
+}
+
+/** The remembered route, once: for the user who left it (or anyone, when nobody was signed in), if their role may open it. */
+function takeLandingPath(user: User): string {
+  const remembered = sessionStorage.getItem(RETURN_ROUTE_KEY);
+  const leftBy = sessionStorage.getItem(RETURN_ROUTE_USER_KEY);
+  forgetReturnRoute();
+  const theirs = !leftBy || leftBy === user.id;
+  return remembered && theirs && canOpen(user.role, parse(remembered)) ? remembered.replace(/^#/, '') : homeOf(user.role);
 }
 
 /** Where a reset lands: the role's home ("Clipurile mele" for a fan). A route remembered before the reset is dropped. */
 export function homeAfterReset(role: User['role']): string {
-  sessionStorage.removeItem(RETURN_ROUTE_KEY);
+  forgetReturnRoute();
   return homeOf(role);
 }
 
 export function redirectFor(user: User, route: Route): string | null {
   if (canOpen(user.role, route)) return null;
-  return SIGNED_OUT_ONLY.includes(route.name) ? takeLandingPath(user.role) : homeOf(user.role);
+  return SIGNED_OUT_ONLY.includes(route.name) ? takeLandingPath(user) : homeOf(user.role);
 }
 
 export const minutesToWait = (retryAfterS: number) => Math.max(1, Math.ceil(retryAfterS / 60));

@@ -1179,7 +1179,7 @@ CLAUDE.md §5 defines GLOW by it.
 
 **Non-functional**
 
-- Performance: the planning step adds at most 20 s per clip and keeps the whole run under 2 minutes (CLAUDE.md §7). On timeout, the rules' plan is used.
+- Performance: the planning step adds at most 30 s per clip (20 s until the real-API runs of 13 Dec 2026: Claude took 8.7–29.6 s) and keeps the whole run under 2 minutes (CLAUDE.md §7). On timeout, the rules' plan is used.
 - Cost: the fixed rules and schema are cached (prompt caching), and only the clip's compact facts change per request. Tokens and cost per clip are logged.
 - Privacy: no faces or images go to the LLM; the facts are numbers and labels. The server's API key lives in its git-ignored env file.
 - Honesty (CLAUDE.md §4.3): the LLM can only rearrange real footage and change gains within the validator's limits. It cannot add sound or footage.
@@ -2294,12 +2294,35 @@ work (lists, numbers) and plain everywhere, so that I can review clips and read 
 
   | Method · path | Request | Success | Errors |
   | --- | --- | --- | --- |
-  | `GET /api/staff/events/{id}/choir/coverage?section=chorus` (or `from_s` and `to_s`) | – | `200 {"part", "phones": 6, "usable": 5, "why_not": null}` | `404`; `403` |
-  | `POST /api/staff/events/{id}/choir` | `{"part": {"section": "chorus"} \| {"from_s","to_s"}}` | `201 {"id": "<clip id>"}` | `404`; `409 not_enough_phones` (+ `why_not`); `409 choir_run_in_progress` (+ `id`); `403` |
-  | `GET /api/staff/events/{id}/choir` | – | `200 {"runs": [ClipSummary + {"part","credits": [{"fan_label","tiktok","seconds_on_screen"}]}]}` | `404`; `403` |
-  | `GET /api/runs/{id}/events`, `/files/{name}`, `GET /api/clips/{id}/download` | – | allowed for staff on CHOIR runs | – |
+  | `GET /api/staff/events/{id}/choir/coverage?section=chorus` (or `from_s` and `to_s`) | – | `200 {"part", "phones": 6, "usable": 5, "why_not": null, "why_not_code": null}` | `404`; `400 invalid_request`; `403` |
+  | `POST /api/staff/events/{id}/choir` | `{"part": {"section": "chorus"} \| {"from_s","to_s"}}` | `201 {"id": "<clip id>"}` | `404`; `400 invalid_request`; `409 not_enough_phones` (+ `why_not`, `why_not_code`); `409 choir_run_in_progress` (+ `id`); `403` |
+  | `GET /api/staff/events/{id}/choir` | – | `200 {"runs": [ClipSummary + {"part","credits": [{"fan_label","tiktok","seconds_on_screen"}],"left_out","error_code"}]}` | `404`; `403` |
+  | `GET /api/runs/{id}/events`, `/files/{name}`, `POST /api/runs/{id}/retry`, `GET /api/clips/{id}[/download\|/original\|/poster.jpg]` | – | allowed for every staff member on CHOIR runs; `404` to fans | – |
 
   Only fan clips whose owner accepted a terms version with the usage clause are used (Q21).
+
+  *Added while building (2026-12-13):* `part` in answers is `{"section","song","artist","from_s","to_s"}` (where the
+  part is on the master timeline; `section`, `song` and `artist` are `null` for a range). A `section` may come with an
+  optional `song` (query `&song=`, or in the body) when several songs have it; without it, CHOIR's own rule picks one.
+  `why_not_code`, as BE-11/BE-13's: `no_phones` ("No phone filmed the chorus of Talk"), `one_phone` ("Only one phone
+  filmed the chorus of Talk"), `too_few_usable` ("Only one of the 3 phones that filmed … can be used: <reasons>"); the
+  app maps the code to Romanian. `400 invalid_request`: a section the event's set list does not know (the detail lists
+  the ones it knows), a range that does not end after it starts, a missing part. In the list: `left_out` (plain lines:
+  clips still being edited, phones whose fan has not accepted the usage clause, …, counted, never named) and
+  `error_code` (`choir_not_possible` when CHOIR refused the phones, e.g. no beat heard in the part). `credits` is `[]`
+  until the run is finished. A failed run can be tried again by any staff member (`409 choir_run_in_progress` while
+  another run of the event is in progress).
+
+  *Privacy (review of PR #77, coordinator's decision following BE-15 and CLAUDE.md §4; the team can loosen it later):*
+  - `fan_label` in `credits` is the run's own: "Fan 1", "Fan 2", … in order of seconds on screen. It is never BE-15's
+    `Fan #<hash>`, so staff cannot tie a credit to that fan's clips in their review queue.
+  - `tiktok` is the `@handle` of a post the fan linked only when the account is verified as theirs (BE-08), as for
+    BE-15's `fan_tiktok`. A checked post only proves the video exists, so `tiktok` is `null` until BE-08's real connect
+    exists; the field stays in the contract.
+  - A fan who takes the usage clause back after the run: their raw video is no longer served
+    (`GET /api/clips/{id}/original` answers `404` and `before_url` is `null` when theirs is the run's "before"), and
+    they are dropped from `credits`. The rendered CHOIR clip stays as it is: whether a finished clip must be re-made or
+    withdrawn is the team's open question (Q21).
 - **Subtasks:**
   - [ ] Migration 016 (table rebuild, every row kept)
   - [ ] Coverage: the event's stored fan clips that cover the part, with SYNC `ok`, owners with the usage clause
@@ -2358,26 +2381,53 @@ work (lists, numbers) and plain everywhere, so that I can review clips and read 
 - **Description:** ECHO turns the insights into a proposal of edit settings with evidence. A staff member applies it,
   and POW and HOOK read the active settings, inside the rules. Today's rules are version 0.
 - **Start from:** `glow/agents/echo.py`, `glow/echo_api.py`, `glow/style_params.py` (new: the active settings, with today's values as defaults), `glow/agents/pow.py` and `glow/agents/hook.py` (read the settings; coordinate with Antonio, who owns them), `glow/migrations/017_echo_params.sql` (new), `tests/test_echo_learning.py` (new)
-- **Migration `017_echo_params.sql`:** `echo_params(version PK, params JSON, evidence JSON, simulated, proposed_at, applied_by, applied_at, reverted_at)`
-- **Settings v1:**
+- **Migration `017_echo_params.sql`:** `echo_params(version PK, params JSON, evidence JSON, simulated, source, festival, proposed_at, applied_by, applied_at, reverted_at)`;
+  `source` / `festival` are the slice a proposal learned from (festival NULL = every festival; both NULL for version 0); version 0 is a row whose params `{}` mean every setting at today's value (`glow/style_params.py` is the only place those
+  values are written). Added while building: `echo_params_log(seq, version, action apply|revert, user_id, at)`, every apply
+  and revert, never changed: the audit and the history. The active version is that log replayed as a stack (apply pushes,
+  unless the version is already active; revert pops; empty = version 0), so two staff applying the same version at once
+  both show, and revert always returns to the version active before. `applied_by` / `applied_at` / `reverted_at` hold the
+  latest of each.
+- **Settings v1** (version 0 = today's rules, so the defaults give exactly today's EDLs):
 
-  | Setting | Bounds | Read by |
-  | --- | --- | --- |
-  | `hook_order` | the kinds of moment HOOK knows | HOOK |
-  | `shot_beats` | 2–4 | POW |
-  | `target_duration_s` | 10–60 | POW |
-  | `official_share_at_drop` | 0–40%, never pushing the fan under 60% | POW |
+  | Setting | Bounds | Read by | Version 0 | What it does |
+  | --- | --- | --- | --- | --- |
+  | `hook_order` | the kinds of moment HOOK knows | HOOK | `null`: the strongest moment that fits | the first listed kind with a moment that can open the clip opens it (the strongest of that kind); unlisted kinds after, by strength |
+  | `shot_beats` | 2–4 | POW | 2 | length of the scale shot (drone / crowd cam) at a drop, in beats. **Never proposed by ECHO** (see below) |
+  | `target_duration_s` | 10–60 | POW | `null`: the fan's moments decide | each second POW's window is away from it costs 1.0 (more than any second of content brings), so the window aims at it; it grows only through music or emotion, never through talking today's window leaves out (SENT's talking events); peaks are still never cut, HOOK adds 1–2 s |
+  | `official_share_at_drop` | 0–40%, never pushing the fan under 60% | POW | 0.40 (only the 60% rule limits it) | scale shots are left out, weakest drop first, until official cameras are at most this share; the ending on the fan is then decided again without them; the stage cam over an unusable picture always stays; never adds official footage |
+
+  From ECHO's buckets: clip length `≤15 s` → 12 s, `15–30 s` → 22, `30–60 s` → 45, `> 60 s` → 60; official `0%` → 0,
+  `1–20%` → 0.20, `21–40%` → 0.40. Shot length: no value. The evidence is the whole clip's average shot, which a longer
+  or shorter drone shot does not move (measured: `shot_beats` 3 made every synthetic phone's average shot longer), so
+  `shot_beats` stays at today's 2 in every proposal and its sentence says why. **Follow-up:** a setting that changes the
+  average shot (the number of cuts) needs its own card.
 
 - **Contract** (staff only):
 
   | Method · path | Request | Success | Errors |
   | --- | --- | --- | --- |
-  | `POST /api/staff/echo/proposals` | `{"source": "real" \| "simulated", "festival"}` | `201 {"version","params","evidence": [{"setting","value","groups","n","vs_overall","sentence"}],"simulated"}` | `409 not_enough_data`; `403` |
-  | `POST /api/staff/echo/proposals/{version}/apply` | – | `200 {"active": version}` | `404`; `403` |
-  | `POST /api/staff/echo/revert` | – | `200 {"active": previous}` | `409 nothing_to_revert`; `403` |
+  | `POST /api/staff/echo/proposals` | `{"source": "real" \| "simulated", "festival"}` | `201 {"version","params","evidence": [{"setting","value","groups","n","vs_overall","sentence"}],"simulated","source","festival"}` | `409 not_enough_data`; `400 bad_source`; `400 unknown_festival`; `403` |
+  | `POST /api/staff/echo/proposals/{version}/apply` | – | `200 {"active": version}` | `404 not_found`; `403` |
+  | `POST /api/staff/echo/revert` | optional `{"version": N}` | `200 {"active": previous}` | `409 nothing_to_revert`; `409 version_not_active` (+ `"active"`); `403` |
   | `GET /api/staff/echo/params` | – | `200 {"active": {...}, "history": [...]}` | `403` |
 
-  Every run's `glow.json` records the settings version it used and whether it was simulated.
+  Every run's `glow.json` records the settings version it used and whether it was simulated:
+  `"style_params": {"version", "simulated", "label": "SIMULAT" | null, "params"}` (solo, crew and CHOIR runs; CREW and CHOIR
+  plan their own cuts, so only `hook_order` changes them).
+  As built: `evidence[].groups` = the dimension's groups compared (`value, label, n, vs_overall, low_sample`); `n` and
+  `vs_overall` are the driving group's, both `null` for a setting that keeps today's value (its sentence says so). A
+  group drives a value only with n ≥ 5 (and, on one festival's slice of the simulated data, the insights headline's 20 in
+  and 20 outside) and `vs_overall` > 1; none for any setting → `409`. `source=real` has no rows yet → `409`.
+  Only `"festival": null` or no `festival` means every festival; anything else must be a festival id (`400`). Every
+  sentence names the slice ("În datele simulate ale festivalului Galaxia, …" / "În datele simulate din toate
+  festivalurile, …"), and the slice is stored with the version.
+  `active` = `{"version","params","evidence","simulated","label","source","festival","proposed_at","applied_at","applied_by": {"id","display_name"} | null}`;
+  `history` = every apply and revert, newest first: `{"version","action": "apply" | "revert","at","by": {"id","display_name"},"simulated","source","festival","params"}`.
+  No email address anywhere. Applying version 0 is allowed (back to today's rules, revertible). A version number past
+  SQLite's range is `404`. **Revert:** the frontend (FE-22) sends `{"version": <the active version it shows>}`, so two
+  staff tapping "Revino" at once undo one version: the second gets `409 version_not_active` with the version that is
+  active now. A revert without a body still works (undoes whatever is active).
 - **Subtasks:**
   - [ ] `style_params.py`: the active settings with today's values as defaults; bounds enforced
   - [ ] Proposals from the insights: the best group per setting with n ≥ 5, a sentence per value, the simulated flag
@@ -2448,15 +2498,26 @@ work (lists, numbers) and plain everywhere, so that I can review clips and read 
     1. SSH with the deploy key from GitHub secrets;
     2. note the current commit;
     3. `git fetch` and check out the ref;
-    4. `docker compose -f docker-compose.yml -f docker-compose.prod.yml build` only when the Dockerfile or `requirements.txt` changed, then `up -d`;
+    4. `docker compose -f docker-compose.yml -f docker-compose.prod.yml build` on every deploy, then `up -d`.
+       *(Changed 2026-12-13, while building it: the first version said "build only when the Dockerfile or
+       `requirements.txt` changed". With the code baked into the image (no source mount, below), a deploy that changes
+       only `glow/` would then keep running the old code. Docker's layer cache keeps the build cheap: only the
+       `COPY glow/ …` layers are rebuilt, unless `requirements.txt` changed.)*
     5. wait for `/health`;
     6. run `scripts/smoke_test.sh https://glow.grosu-development.com`.
   - On failure, the log ends with the previous commit and the exact command to go back to it.
+  - *(Added 2026-12-13, after PR #84's review.)* Only reviewed code: the ref must be a commit merged into `main`
+    (`main`, a commit or a tag on it; any other branch is refused, exit 3, before any change), because a key that
+    deploys any branch equals push access plus root on the server through the docker group; the team can widen it
+    later knowingly. The forced command and the deploy logic are installed once outside the repo, owned by root
+    (`/usr/local/lib/glow/`), and re-installed by hand when a reviewed PR changes them. The job runs only from `main`
+    (`if: github.ref == 'refs/heads/main'`), in the `production` Environment, which holds the secrets and allows only
+    `main`. A target older than the production setup is refused; going back to one is a hand procedure.
   - `docker-compose.prod.yml`: uvicorn without `--reload`, the code from the image (no source mount), only `runs/` and `footage/` mounted, and the server's own override for environment switches (`docs/deploy.md` §2).
   - Smoke data: the smoke test's account is marked as a test account (an email pattern, or a flag set by the CLI). Its clips are never assigned to staff and never count for perks or ECHO.
 - **Subtasks:**
   - [ ] `docker-compose.prod.yml` (no reload, no source mount) and its section in `docs/deploy.md`
-  - [ ] Deploy workflow: SSH secret, previous commit noted, conditional build, `up -d`, wait for `/health`, smoke test
+  - [ ] Deploy workflow: SSH secret, previous commit noted, build (layer cache), `up -d`, wait for `/health`, smoke test
   - [ ] One deploy at a time; a clear failure message with the commit to go back to
   - [ ] Smoke test data kept out of the staff queue, perks and ECHO
   - [ ] `docs/deploy.md`: how to deploy from GitHub, how to go back, how to set up the deploy key (Q22)

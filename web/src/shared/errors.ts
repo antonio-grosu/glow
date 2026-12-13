@@ -2,6 +2,10 @@
 import { ApiError } from './api';
 
 const COPY: Record<string, string> = {
+  bad_part: 'Alege o parte din concert sau un interval valid din înregistrare.',
+  invalid_request: 'Cererea nu e validă. Încearcă din nou.',
+  not_enough_phones: 'Mai puțin de două telefoane pot fi folosite pentru această parte.',
+  choir_run_in_progress: 'Un clip CHOIR este deja în lucru pentru acest eveniment.',
   forbidden: 'Doar echipa festivalului are acces aici.',
   bad_event: 'Verifică datele evenimentului.',
   unknown_festival: 'Festivalul ăsta nu există.',
@@ -21,6 +25,10 @@ const COPY: Record<string, string> = {
   email_taken: 'Există deja un cont cu acest email.',
   bad_credentials: 'Email sau parolă greșită.',
   too_many_attempts: 'Prea multe încercări.',
+  duplicate_clip: 'Videoclipul e deja în crew.',
+  group_clip_limit: 'Un crew are cel mult 20 de videoclipuri.',
+  cannot_combine: 'Videoclipurile nu pot fi combinate încă.',
+  not_yours: 'Doar cine a adăugat videoclipul îl poate șterge.',
   no_reference: 'Nu avem încă înregistrarea oficială pentru acest moment · încearcă mai târziu',
   bad_recorded_at: 'Ora la care ai filmat nu e validă.',
   empty_upload: 'Fișierul e gol.',
@@ -48,6 +56,10 @@ const COPY: Record<string, string> = {
   note_too_long: 'Nota poate avea cel mult 500 de caractere.',
   group_full: 'Crew-ul e plin (8/8).',
   bad_name: 'Numele crew-ului are între 1 și 40 de caractere.',
+  not_enough_data: 'ECHO nu are încă destule date pentru o propunere: fiecare grup comparat are nevoie de cel puțin 5 clipuri.',
+  nothing_to_revert: 'Sunt active regulile de azi: nu există o versiune anterioară la care să revii.',
+  version_not_active: 'Altcineva din echipă a schimbat deja setările: reîncarcă pagina și verifică versiunea activă.',
+  not_found: 'Nu am găsit ce cauți.',
 };
 const FALLBACK = 'Ceva n-a mers. Încearcă din nou.';
 

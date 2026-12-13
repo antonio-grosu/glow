@@ -15,7 +15,7 @@ export interface ClipEvent { id: string; name: string; stage: string; night: str
 
 export interface ClipSummary {
   id: string;
-  kind: 'solo' | 'crew';
+  kind: 'solo' | 'crew' | 'choir';
   original_name: string;
   festival: string;
   event: ClipEvent | null;
@@ -29,7 +29,8 @@ export interface ClipSummary {
   sync: { status: string; artist: string | null; song: string | null; section: string | null } | null;
   caption: string | null;
   poster_url: string | null;
-  before_url: string;
+  /** null: a crew edit none of whose videos is still in the crew. */
+  before_url: string | null;
   after_url: string | null;
   download_url: string | null;
   posts: Post[];
@@ -57,7 +58,7 @@ export function whyFailed(clip: ClipSummary): string {
   return 'Montajul nu a trecut verificările GLOW.';
 }
 
-export const isPlaceholderClip = (id: string) => id === 'choir' || GALLERY.includes(id) || CLIPS.some((clip) => clip.id === id);
+export const isPlaceholderClip = (id: string) => id === 'choir' || id === 'crew' || GALLERY.includes(id) || CLIPS.some((clip) => clip.id === id);
 
 export function fetchClips(before: string | null = null): Promise<ClipPage> {
   const query = new URLSearchParams({ limit: String(PAGE_SIZE) });

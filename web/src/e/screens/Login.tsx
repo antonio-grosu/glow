@@ -1,13 +1,19 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { useUniverse, Hud } from '../App';
+import { useUniverse, SkinSwitch } from '../App';
 import { setState, useStore } from '../../shared/store';
-import { AGENTS, FESTIVAL, type FestivalId } from '../../shared/data';
+import { FESTIVAL, type FestivalId } from '../../shared/data';
 import { ApiError } from '../../shared/api';
 import { enterDemo, looksLikeEmail, MAX_DISPLAY_NAME_CHARS, minutesToWait, passwordRules, signIn, signUp, type User } from '../../shared/auth';
 import { errorCopy } from '../../shared/errors';
 import { ForgotPassword } from './ForgotPassword';
 import { takeEmailForSignIn } from '../../shared/passwordReset';
 import { TERMS_HINT_ID, TermsConsent, useTerms } from './Terms';
+
+import { Card } from '../../design/Card';
+import { Button } from '../../design/Button';
+import { Input } from '../../design/Input';
+import { Tabs } from '../../design/Tabs';
+import { SimulatedBadge } from '../../design/SimulatedBadge';
 
 type Mode = 'signin' | 'signup' | 'forgot';
 type Problem = { text: string; offerSignIn: boolean };
@@ -29,7 +35,6 @@ export function Login() {
   const festival = useStore((s) => s.festival);
   const demo = useStore((s) => s.demo);
   const [leaving, setLeaving] = useState(false);
-  const [tick, setTick] = useState(0);
 
   useEffect(() => {
     if (!uni) return;
@@ -37,33 +42,30 @@ export function Login() {
     uni.onBodyClick = (id) => { const f: FestivalId = id === 'beachplease' ? 'beachplease' : id === 'nibiru' ? 'galaxia' : (id as FestivalId); setState({ festival: f }); uni.pulse(0.8); };
     return () => { uni.onBodyClick = null; };
   }, [uni]);
-  useEffect(() => { const id = setInterval(() => setTick((t) => t + 1), 2800); return () => clearInterval(id); }, []);
 
   const land = (enter: () => void) => { setLeaving(true); uni?.pulse(1.4); setTimeout(enter, 850); };
-  const agents = AGENTS.filter((a) => a.id !== 'glow');
-  const line = agents[tick % agents.length];
   const f = FESTIVAL[festival];
 
   return (
     <div className={`login ${leaving ? 'leaving' : ''}`}>
       <div className="login-title">
-        <span className="kicker">HACKSTAGE 2026 · Fans &amp; Audience</span>
-        <h1 className="title-xl" aria-label="GLOW">{'GLOW'.split('').map((c, i) => <span key={i} style={{ animationDelay: `${2.2 + i * 0.09}s` }}>{c}</span>)}</h1>
-        <p className="lede">Un univers în care fiecare festival e o planetă, iar fiecare clip de-al tău devine <em>montat ca de festival</em>, cu emoția ta.</p>
+        <p className="kicker">Video de festival, cu emoția ta</p>
+        <h1 className="title-xl">GLOW</h1>
+        <p className="lede">Transformă filmarea ta într-un clip montat ca de festival. Sunetul și reacțiile rămân ale tale.</p>
       </div>
 
       <div className="pick-hint">
-        <span className="kicker">Alege-ți planeta</span>
-        <p>Atinge <b className="t-bp">Beach, Please!</b> sau <b className="t-nb">NIBIRU</b> pe hartă. Acum: <b>{f.family === 'NIBIRU' ? `NIBIRU · ${f.name}` : f.name}</b></p>
+        <p>Alege festivalul</p>
+        <SkinSwitch />
+        <p>{f.family === 'NIBIRU' ? `NIBIRU · ${f.name}` : f.name}</p>
       </div>
-
-      <Hud title={demo ? 'Mod demo · simulat' : 'Acces'} code={`RO · ${new Date(2027, 6, 10).getFullYear()}`} className="login-card">
-        <div className="agent-tick" key={tick}><i style={{ background: line.color, color: line.color }} /><b>{line.name}</b><span>{line.ambient[tick % line.ambient.length]}</span></div>
+      <Card heading={demo ? 'Încearcă GLOW' : 'Contul tău'} className="login-card">
+        {demo && <SimulatedBadge />}
         {demo ? <DemoEntry onEnter={() => land(enterDemo)} /> : <AccountForm leaving={leaving} onSignedIn={(user) => land(() => setState({ user }))} />}
-      </Hud>
+      </Card>
 
       <footer className="login-foot">
-        <span>Fără recunoaștere facială</span><i /><span>Sunetul tău rămâne al tău — nimic fals</span><i /><span>9 festivaluri · 8 agenți</span>
+        <span>Fără recunoaștere facială</span><i /><span>Sunetul tău, fără reacții inventate</span>
       </footer>
     </div>
   );
@@ -73,7 +75,7 @@ function DemoEntry({ onEnter }: { onEnter: () => void }) {
   return (
     <div className="login-form">
       <p className="login-demo">Serverul GLOW nu răspunde, așa că intri în <b>modul demo</b>: fără cont real, cu clipuri și date simulate.</p>
-      <button className="btn" onClick={onEnter}>Intră în demo</button>
+      <Button  onClick={onEnter}>Intră în demo</Button>
     </div>
   );
 }
@@ -124,30 +126,20 @@ function AccountForm({ leaving, onSignedIn }: { leaving: boolean; onSignedIn: (u
 
   return (
     <form className="login-form" onSubmit={submit} noValidate>
-      <div className="skin login-modes" role="tablist" aria-label="Cont">
-        <button type="button" role="tab" aria-selected={!signup} onClick={() => switchTo('signin')}>Intră</button>
-        <button type="button" role="tab" aria-selected={signup} onClick={() => switchTo('signup')}>Creează cont</button>
+      <Tabs label="Cont" tabs={[{ id: 'signin', label: 'Intră' }, { id: 'signup', label: 'Creează cont' }]} selected={mode} onSelect={switchTo}>
+      <Input label="Email" id="login-email" ref={emailInput} name="email" type="email" inputMode="email" autoComplete="email" placeholder="nume@exemplu.ro" value={email} onChange={(e) => edit(() => setEmail(e.target.value))} />
+      <div className="password-field">
+        <Input label="Parola" id="login-password" name="password" type={showPassword ? 'text' : 'password'} autoComplete={signup ? 'new-password' : 'current-password'} value={password} onChange={(e) => edit(() => setPassword(e.target.value))} />
+        <Button variant="quiet" aria-pressed={showPassword} aria-controls="login-password" onClick={() => setShowPassword((s) => !s)}>{showPassword ? 'Ascunde' : 'Arată'}</Button>
       </div>
-      <label className="lbl" htmlFor="login-email">Email</label>
-      <div className="field plain">
-        <input id="login-email" ref={emailInput} name="email" type="email" inputMode="email" autoComplete="email" placeholder="nume@exemplu.ro" value={email} onChange={(e) => edit(() => setEmail(e.target.value))} />
-      </div>
-      <label className="lbl" htmlFor="login-password">Parola</label>
-      <div className="field plain">
-        <input id="login-password" name="password" type={showPassword ? 'text' : 'password'} autoComplete={signup ? 'new-password' : 'current-password'} value={password} onChange={(e) => edit(() => setPassword(e.target.value))} />
-        <button type="button" className="pw-toggle" aria-pressed={showPassword} aria-controls="login-password" onClick={() => setShowPassword((s) => !s)}>{showPassword ? 'Ascunde' : 'Arată'}</button>
-      </div>
-      {!signup && <button type="button" className="lnk reset-forgot" onClick={() => switchTo('forgot')}>Am uitat parola</button>}
+      {!signup && <Button type="button" variant="quiet" className="reset-forgot" onClick={() => switchTo('forgot')}>Am uitat parola</Button>}
       {signup && (
         <>
           <ul className="pw-rules" aria-live="polite">
             {rules.map((r) => <li key={r.text} className={r.ok ? 'ok' : ''}><span aria-hidden="true">{r.ok ? '✓' : '·'}</span> {r.text}{r.ok ? '' : ' (încă nu)'}</li>)}
             <li><span aria-hidden="true">·</span> nu una dintre cele mai folosite parole</li>
           </ul>
-          <label className="lbl" htmlFor="login-name">Nume afișat (opțional)</label>
-          <div className="field plain">
-            <input id="login-name" name="nickname" autoComplete="nickname" maxLength={MAX_DISPLAY_NAME_CHARS} value={name} onChange={(e) => edit(() => setName(e.target.value))} />
-          </div>
+          <Input label="Nume afișat (opțional)" id="login-name" name="nickname" autoComplete="nickname" maxLength={MAX_DISPLAY_NAME_CHARS} value={name} onChange={(e) => edit(() => setName(e.target.value))} />
           <TermsConsent state={terms} agreed={agreed} onAgree={(on) => edit(() => setAgreedVersion(on ? terms.terms?.version ?? null : null))} />
         </>
       )}
@@ -155,16 +147,17 @@ function AccountForm({ leaving, onSignedIn }: { leaving: boolean; onSignedIn: (u
       {problem && (
         <p className="login-error" role="alert">
           {problem.text}
-          {problem.offerSignIn && <> <button type="button" className="lnk" onClick={() => switchTo('signin')}>Intră în cont</button></>}
+          {problem.offerSignIn && <> <Button type="button" variant="quiet" onClick={() => switchTo('signin')}>Intră în cont</Button></>}
         </p>
       )}
-      <button className="btn" type="submit" disabled={!ready || busy || waitS > 0} aria-describedby={signup && terms.terms && !agreed ? TERMS_HINT_ID : undefined}>{leaving ? 'Aterizezi…' : busy ? 'Se verifică…' : signup ? 'Creează cont' : 'Intră în univers'}</button>
+      <Button  type="submit" disabled={!ready || busy || waitS > 0} aria-describedby={signup && terms.terms && !agreed ? TERMS_HINT_ID : undefined}>{leaving ? 'Se deschide…' : busy ? 'Se verifică…' : signup ? 'Creează cont' : 'Intră în cont'}</Button>
       <div className="or"><span>sau</span></div>
       <div className="duo">
-        <button type="button" className="btn-o" disabled>Apple · în curând</button>
-        <button type="button" className="btn-o" disabled>Google · în curând</button>
+        <Button type="button" variant="secondary" disabled>Apple · în curând</Button>
+        <Button type="button" variant="secondary" disabled>Google · în curând</Button>
       </div>
       {!signup && <a className="lnk terms-link" href="#/terms" target="_blank" rel="noopener">Termenii GLOW (tab nou)</a>}
+      </Tabs>
     </form>
   );
 }

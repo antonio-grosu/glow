@@ -34,6 +34,8 @@ const events: FestivalEvent[] = [
   { id: 'ev_6', festival: 'galaxia', stage: 'Main Stage', night: 'Noaptea 1', starts_at: '2027-07-15T17:00:00Z', ends_at: '2027-07-15T23:00:00Z',
     sets: [], reference: ready('2027-07-15T17:00:00Z') },
 ];
+export const mockEvent = (id: string) => events.find((event) => event.id === id);
+
 const processingSince = new Map<string, { at: number; fails: boolean }>();
 let nextId = events.length + 1;
 

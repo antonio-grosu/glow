@@ -3,7 +3,9 @@
  * endpoint exists. Each area adds its routes in mocks/<area>.ts; a request no route answers goes to the real backend.
  */
 import { authMocks } from './auth';
+import { choirMocks } from './choir';
 import { clipsMocks } from './clips';
+import { crewClipsMocks } from './crewClips';
 import { crewsMocks } from './crews';
 import { postsMocks } from './posts';
 import { followedMocks } from './followed';
@@ -15,12 +17,14 @@ import { statsMocks } from './stats';
 import { eventsMocks } from './events';
 import { festivalsMocks } from './festivals';
 import { insightsMocks } from './insights';
+import { echoMocks } from './echo';
+import { runsMocks } from './runs';
 
 export interface MockRequest { params: Record<string, string>; query: URLSearchParams; body: unknown }
 export interface MockAnswer { status?: number; body?: unknown }
 export interface MockRoute { method: string; path: string; answer: (request: MockRequest) => MockAnswer | null }
 
-const ROUTES: MockRoute[] = [...authMocks, ...insightsMocks, ...eventsMocks, ...festivalsMocks, ...clipsMocks, ...crewsMocks, ...postsMocks, ...statsMocks, ...perksMocks, ...staffMocks, ...tiktokMocks, ...redeemMocks, ...followedMocks];
+const ROUTES: MockRoute[] = [...authMocks, ...insightsMocks, ...echoMocks, ...eventsMocks, ...festivalsMocks, ...clipsMocks, ...crewsMocks, ...postsMocks, ...statsMocks, ...perksMocks, ...staffMocks, ...tiktokMocks, ...redeemMocks, ...followedMocks, ...crewClipsMocks, ...runsMocks, ...choirMocks];
 const LATENCY_MS = 300;
 
 export function matchPath(pattern: string, path: string): Record<string, string> | null {

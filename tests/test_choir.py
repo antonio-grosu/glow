@@ -490,7 +490,7 @@ def test_standin_end_to_end_every_check_passes(standin):
 
 
 def test_standin_reports_every_step_the_cache_and_the_uploaded_clips(standin):
-    report, steps = standin["report"], ["constant_fps", "sync", "sent", "choir", "hook", "render", "verify"]
+    report, steps = standin["report"], ["constant_fps", "sync", "sent", "choir", "hook", "plan", "render", "verify"]
     assert [(e["step"], e["state"]) for e in standin["events"]] == [(s, x) for s in steps for x in ("started", "done")]
     lines = {e["step"]: e["line"] for e in standin["events"] if e["state"] == "done"}
     assert all(lines[s] for s in ("sync", "sent", "choir", "hook"))

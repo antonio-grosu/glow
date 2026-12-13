@@ -41,11 +41,11 @@ const DIMENSIONS: { key: string; label: string; groups: GroupRow[] }[] = [
   ] },
 ];
 
-const FESTIVAL_SHARE: Record<FestivalId, number> = {
+export const FESTIVAL_SHARE: Record<FestivalId, number> = {
   beachplease: 0.45, galaxia: 0.12, nebulax: 0.1, rockdays: 0.08, stardust: 0.08, zilelemarii: 0.07, retrograde: 0.06, kpopdays: 0.04,
 };
 
-const isFestival = (id: string | null): id is FestivalId => FESTIVALS.some((f) => f.id === id);
+export const isFestival = (id: string | null): id is FestivalId => FESTIVALS.some((f) => f.id === id);
 
 function simulated(festival: FestivalId | null) {
   const share = festival ? FESTIVAL_SHARE[festival] : 1;
