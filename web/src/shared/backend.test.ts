@@ -1,7 +1,7 @@
 import { cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from './api';
-import { runErrorCopy, useGlowRun } from './backend';
+import { EDIT_FAILED, EDIT_UNCHECKED, runErrorCopy, useGlowRun, type RunStart } from './backend';
 import { UploadBroken } from './upload';
 
 /** The server's answer to POST /api/runs, through a fake XHR (uploads use XHR for progress). */
@@ -31,7 +31,7 @@ function backendReady() {
   }));
 }
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('runErrorCopy', () => {
   it('says each code in Romanian, never the server\'s English detail', () => {
@@ -58,5 +58,41 @@ describe('useGlowRun', () => {
     answerRuns(status, { detail: 'English detail from the server', code });
     const { result } = run();
     await waitFor(() => expect(result.current.error).toBe(copy));
+  });
+});
+
+/** The run's event stream: sends `events` once the studio listens. */
+function streamEvents(events: object[]) {
+  class FakeEventSource {
+    onmessage: ((m: { data: string }) => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor() { setTimeout(() => events.forEach((e) => this.onmessage?.({ data: JSON.stringify(e) })), 0); }
+    addEventListener() {}
+    close() {}
+  }
+  vi.stubGlobal('EventSource', FakeEventSource);
+}
+
+describe('useGlowRun, a run that ends badly', () => {
+  const follow: RunStart = { id: 'r1', event: null, recorded_at: null, recorded_at_source: null };
+  const run = () => renderHook(() => useGlowRun({ clipId: 'local-1', beforeSrc: 'blob:x', clipName: 'x.mov', attempt: 0, live: true, follow }));
+
+  it('says a failed edit in Romanian and keeps the server\'s words for "detalii"', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    backendReady();
+    streamEvents([{ step: 'sync', state: 'failed', error: 'ValueError: no audio stream' }]);
+    const { result } = run();
+    await waitFor(() => expect(result.current.error).toBe(EDIT_FAILED));
+    expect(result.current.errorDetail).toBe('ValueError: no audio stream');
+  });
+
+  it('says an edit that failed its checks in Romanian, with the problems only in "detalii"', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    backendReady();
+    streamEvents([{ state: 'finished', ok: false, problems: ['fan footage is 40% of the clip, below 60%'], failed_checks: [] }]);
+    const { result } = run();
+    await waitFor(() => expect(result.current.error).toBe(EDIT_UNCHECKED));
+    expect(result.current.errorDetail).toBe('fan footage is 40% of the clip, below 60%');
+    expect(result.current.error).not.toMatch(/fan footage/);
   });
 });

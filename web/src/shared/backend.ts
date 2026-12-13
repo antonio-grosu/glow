@@ -47,12 +47,14 @@ export interface GlowRun {
   downloadSrc: string | null;
   runId: string | null;
   error: string | null;
+  /** The server's own words for a failed or unchecked edit (often English): for "detalii", never the main message. */
+  errorDetail: string | null;
   canRetry: boolean;
 }
 
 const HEARTBEAT_TIMEOUT_MS = 8000;
 const SECTION_RO: Record<string, string> = { chorus: 'refren', break: 'pauză' };
-const CONNECTING: GlowRun = { mode: null, simulatedWhy: null, input: {}, finished: false, afterSrc: null, downloadSrc: null, runId: null, error: null, canRetry: true };
+const CONNECTING: GlowRun = { mode: null, simulatedWhy: null, input: {}, finished: false, afterSrc: null, downloadSrc: null, runId: null, error: null, errorDetail: null, canRetry: true };
 
 const runFile = (id: string, name: string) => `/api/runs/${id}/files/${name}`;
 
@@ -148,10 +150,11 @@ function toUiEdl(e: BackendEdl): Edl {
   return { output: e.output, segments, overlays: e.overlays, metrics: e.metrics };
 }
 
-function whyNotOk(e: Extract<BackendEvent, { state: 'finished' }>): string {
-  if (e.problems.length) return `Lista de montaj nu respectă regulile: ${e.problems.join('; ')}`;
-  return `Clipul nu a trecut verificările: ${e.failed_checks.join(', ')}`;
-}
+export const EDIT_FAILED = 'Editarea a eșuat. Încearcă din nou.';
+export const EDIT_UNCHECKED = 'Montajul nu a trecut verificarea finală, așa că nu ți-l dăm. Încearcă din nou.';
+
+/** The validator's problems or the failed checks, as the server wrote them: the "detalii" of an unchecked edit. */
+const whyNotOk = (e: Extract<BackendEvent, { state: 'finished' }>): string => (e.problems.length ? e.problems.join('; ') : e.failed_checks.join(', '));
 
 /**
  * One GLOW run of the clip in the studio. live: follow the backend, on `follow` (a clip already on the server) or on
@@ -172,8 +175,9 @@ export function useGlowRun({ clipId, beforeSrc, clipName, attempt, live, follow 
     setLiveRun(CONNECTING);
 
     const onEvent = (id: string, e: BackendEvent) => {
-      if (e.state === 'failed') return update({ error: e.error });
-      if (e.state === 'finished') return update(e.ok ? { finished: true, afterSrc: runFile(id, 'final.mp4'), downloadSrc: `/api/clips/${id}/download` } : { error: whyNotOk(e), canRetry: !follow });
+      if (e.state === 'failed') { console.warn('GLOW run failed:', e.error); return update({ error: EDIT_FAILED, errorDetail: e.error }); }
+      if (e.state === 'finished' && !e.ok) { console.warn('GLOW edit did not pass its checks:', whyNotOk(e)); return update({ error: EDIT_UNCHECKED, errorDetail: whyNotOk(e), canRetry: !follow }); }
+      if (e.state === 'finished') return update({ finished: true, afterSrc: runFile(id, 'final.mp4'), downloadSrc: `/api/clips/${id}/download` });
       const load = <T,>(file: string, toInput: (json: T) => Partial<RunInput>) => getJson<T>(runFile(id, file)).then((json) => found(toInput(json))).catch(fail);
       if (e.state === 'done' && e.step === 'event' && e.line) found({ event: e.line });
       if (e.state === 'done' && e.step === 'sync') void load<BackendSync>('sync.json', (s) => ({ sync: toSyncInfo(s) }));
@@ -197,7 +201,7 @@ export function useGlowRun({ clipId, beforeSrc, clipName, attempt, live, follow 
   const simulated = useMemo<GlowRun>(() => {
     if (!placeholder) return { ...CONNECTING, mode: 'simulated' };
     const afterSrc = mediaUrl(clipId === 'choir' ? 'choir' : 'glow_fan_01');
-    return { mode: 'simulated', simulatedWhy: null, input: simulatedInput(placeholder.sent, placeholder.edl), finished: true, afterSrc, downloadSrc: null, runId: null, error: null, canRetry: true };
+    return { mode: 'simulated', simulatedWhy: null, input: simulatedInput(placeholder.sent, placeholder.edl), finished: true, afterSrc, downloadSrc: null, runId: null, error: null, errorDetail: null, canRetry: true };
   }, [placeholder, clipId]);
 
   if (live && liveRun.mode !== 'simulated') return liveRun;
