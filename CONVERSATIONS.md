@@ -1,7 +1,7 @@
 # How GLOW was built: people, agents and the conversations between them
 
-GLOW was built in about 20 hours, from 12 Dec 2026 at 10:08 to 13 Dec at 06:12 (UTC), by a small team. Each person
-ran their own AI agents. This page shows how that worked, with real excerpts from the conversations between:
+During the HACKSTAGE hackathon (12–13 Dec 2026) a small team built GLOW's features, each person with their own AI
+agents. This page shows how that worked, with real excerpts from the conversations between:
 
 - the people;
 - one person's coordinating agent (Antonio's);
@@ -16,9 +16,9 @@ marked "…". Nothing was invented. E-mail addresses, passwords, keys and server
 
 | | |
 |---|---|
-| PRs merged into `main` | **94** in 20 hours (63 on 12 Dec, 31 on 13 Dec) |
-| PRs by branch prefix | `antonio/` 25, `backend/` 10, `design/` 1 (Antonio's agents); `pica/` 28; `steze/` 28; `david/` 2 |
-| Commits on `main` since 12 Dec | 556, of which 360 carry a `Co-Authored-By: Claude` trailer |
+| PRs merged into `main` | **83** in 15 hours, 12 Dec 15:14 to 13 Dec 06:12 UTC (52 on 12 Dec, 31 on 13 Dec) |
+| PRs by branch prefix | `antonio/` 25 (Antonio's agents), `pica/` 28, `steze/` 28, `david/` 2 |
+| Commits on `main` during the hackathon | 527, of which 338 carry a `Co-Authored-By: Claude` trailer |
 | Worker agents started by Antonio's coordinator alone | 54 (implementers, reviewers, verifiers, fixers) |
 | Hand-offs it sent to running workers | 57 |
 | Reports it got back | 36 `worker_done` reports, plus 4 questions and escalations |
@@ -76,33 +76,22 @@ Every card follows the same loop:
 
 ## The conversations
 
-### 1. Human → coordinator: short instructions, big effects
+### 1. Human → coordinator: short decisions, standing rules
 
-The people steer with one-line decisions, and the agents turn them into work.
+Antonio steered with short decisions. The coordinator turned each one into a rule that every later card followed:
 
-> **Antonio** (12 Dec, 18:15): merge each one once verified
->
-> **Antonio** (13 Dec, 00:47): Please do not spend more than $50
->
-> **Antonio** (03:25): Let's try to speed things up if you feel like disk space is not enough and things take too
-> long, just stop every long process and lets merge so that we can demo the product
->
-> **Antonio** (03:31): We fix everything here.
-
-Each one became a standing rule:
-
-- **"merge each one once verified"** sets the bar for a merge:
+- **When to merge.** A PR merges only when:
   - the review is done and its important findings are fixed;
   - the coordinator has re-checked the work;
   - the branch is up to date with `main` and the suite passes;
   - GitHub says the PR is mergeable.
 
   Background jobs then merge each PR the moment CI is green.
-- **"do not spend more than $50"** means every real Claude call is tallied. The coordinator reported "about $1.66
-  of the $50" with each real-API run.
-- **"stop every long process"** turned into "Wrap up in 10 minutes" hand-offs to every running worker. Whatever they
-  skipped is listed as skipped in their PRs.
-- **"We fix everything here"** made fixes after a merge ours, frontend included.
+- **A budget for real Claude calls: $50.** Every real call is tallied, and the coordinator reported the running total
+  ("about $1.66 of the $50") with each real-API run.
+- **Demo first.** When the disk and the time got short, every running worker got a "Wrap up in 10 minutes" hand-off.
+  Whatever a worker skipped is listed as skipped in its PR.
+- **Fixes after a merge are ours too**, frontend included.
 
 ### 2. Coordinator → worker: hand-offs that keep parallel agents out of each other's way
 
@@ -305,10 +294,10 @@ Who did what on FE-09:
    - containers run with an empty key unless a real call is meant, and real spend is tallied against the $50 cap;
    - deploy logs on the public repo leave out access lines;
    - `main` is protected, and merges are pinned to the verified head commit.
-7. **People decide, agents carry it out.** These were all one-line human decisions:
+7. **People decide, agents carry it out.** These were all short human decisions:
    - takeovers;
    - approvals;
-   - "stop and merge";
+   - when to stop long checks and merge;
    - the budget.
 
    The agents carried them out and reported what was and wasn't checked.
@@ -317,7 +306,5 @@ Who did what on FE-09:
 
 - **SYNC on real phones.** The acceptance cutoff needs re-tuning on real recordings. It is measured and documented,
   but deliberately not changed right before the demo.
-- **YAMNet in SENT.** It works (merged in #6, about 4 s per clip), but the team kept the explainable rules as the
-  default until it is tested on real voices.
 - **Automatic deploy.** It points at a different folder from the one serving the live site, so it stays paused until
   after the demo.
