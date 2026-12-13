@@ -5,12 +5,13 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { failure, getJson } from './api';
+import { errorCopy } from './errors';
 import { fetchClip, retryClip } from './clips';
 import type { FestivalId } from './data';
 import { mediaUrl, useClipData, type Edl, type SentData, type SentPeak } from './media';
 import { simulatedInput, type HookInfo, type RunInput, type SyncInfo } from './pipeline';
 import { getState } from './store';
-import { uploadFile, type UploadProgress } from './upload';
+import { UploadBroken, uploadFile, type UploadProgress } from './upload';
 
 type BackendEvent =
   | { state: 'started' | 'done'; step: string; line?: string | null }
@@ -88,6 +89,12 @@ export async function runFor(clipId: string, beforeSrc: string, attempt: number,
   return startRun(source, () => {});
 }
 
+const RUN_LOST = 'Conexiunea cu GLOW s-a întrerupt.';
+const UPLOAD_BROKEN = 'Încărcarea s-a întrerupt. Încearcă din nou.';
+
+/** What the studio says when a run cannot go on: Romanian copy by error code (errors.ts), never the server's English detail. */
+export const runErrorCopy = (error: unknown): string => (error instanceof UploadBroken ? UPLOAD_BROKEN : errorCopy(error));
+
 /** The server sends a heartbeat every 2 s; silence means the backend is gone even if the connection stays open. */
 function followRun(id: string, onEvent: (event: BackendEvent) => void, onLost: () => void): () => void {
   const source = new EventSource(`/api/runs/${id}/events`);
@@ -161,7 +168,7 @@ export function useGlowRun({ clipId, beforeSrc, clipName, attempt, live, follow 
     let stop = () => {};
     const update = (p: Partial<GlowRun>) => { if (active) setLiveRun((s) => ({ ...s, ...p })); };
     const found = (p: Partial<RunInput>) => { if (active) setLiveRun((s) => ({ ...s, input: { ...s.input, ...p } })); };
-    const fail = (e: unknown) => update({ error: e instanceof Error ? e.message : String(e) });
+    const fail = (e: unknown) => update({ error: runErrorCopy(e) });
     setLiveRun(CONNECTING);
 
     const onEvent = (id: string, e: BackendEvent) => {
@@ -181,7 +188,7 @@ export function useGlowRun({ clipId, beforeSrc, clipName, attempt, live, follow 
       if (!active) return;
       update({ mode: 'live', runId: run.id });
       if (run.event) found({ event: run.event.name });
-      stop = followRun(run.id, (e) => onEvent(run.id, e), () => fail(new Error('Conexiunea cu GLOW s-a întrerupt.')));
+      stop = followRun(run.id, (e) => onEvent(run.id, e), () => update({ error: RUN_LOST }));
     };
     start().catch(fail);
     return () => { active = false; stop(); };
