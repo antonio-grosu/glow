@@ -18,7 +18,7 @@ dist/
 .DS_Store
 
 # Generated placeholder media (regenerate with: cd web && npm run media)
-web/public/media/
+web/public/media
 web/tools/footage/out/
 
 # Python tests
@@ -46,3 +46,6 @@ footage/tiktok/
 
 # Database (runs/glow.sqlite3 by default; GLOW_DB may point elsewhere): never commit it or its -wal/-shm files
 *.sqlite3*
+
+demo/backups.json
+demo/replay/

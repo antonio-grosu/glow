@@ -3,6 +3,7 @@
  * timeline shows where friends filmed the same moment. CREW combines them (FE-10).
  */
 import { ApiError, apiFetch, getJson } from './api';
+import { badgeOf, isWorking, type ClipSummary } from './clips';
 import { uploadFile, type UploadProgress } from './upload';
 
 export const CREW_CLIP_LIMIT = 20;
@@ -30,13 +31,16 @@ export interface CrewClip {
 }
 
 export interface Overlap { start_s: number; end_s: number; clip_ids: string[] }
+/** A crew edit (BE-13). error_code is 'cannot_combine' when CREW refused the videos: add videos rather than try again. */
+export interface CrewEdit extends ClipSummary { started_by_me: boolean; error_code: string | null }
+
 export interface CrewTimeline {
   clips: CrewClip[];
   overlaps: Overlap[];
   can_combine: boolean;
   why_not: string | null;
   why_not_code: string | null;
-  edits: unknown[];
+  edits: CrewEdit[];
 }
 
 const crewPath = (crewId: string) => `/api/groups/${encodeURIComponent(crewId)}`;
@@ -49,6 +53,33 @@ export const uploadCrewClip = (crewId: string, file: File, onProgress: UploadPro
 export async function deleteCrewClip(crewId: string, clipId: string): Promise<void> {
   await apiFetch(`${crewPath(crewId)}/clips/${encodeURIComponent(clipId)}`, { method: 'DELETE' });
 }
+
+async function startCrewRun(crewId: string): Promise<{ id: string }> {
+  return (await apiFetch(`${crewPath(crewId)}/runs`, { method: 'POST' })).json();
+}
+
+/** The crew edit to follow: a new one, or the one already being made (409 crew_run_in_progress names it). */
+export async function crewRunToFollow(crewId: string): Promise<string> {
+  try {
+    return (await startCrewRun(crewId)).id;
+  } catch (error) {
+    if (error instanceof ApiError && error.code === 'crew_run_in_progress' && typeof error.extra.id === 'string') return error.extra.id;
+    throw error;
+  }
+}
+
+/** A crew edit in the studio or the result, with its crew so the result can show the friends' angles. */
+export const crewRunPath = (screen: 'studio' | 'result', id: string, crewId: string | null) =>
+  `/${screen}/${encodeURIComponent(id)}${crewId ? `?${new URLSearchParams({ crew: crewId })}` : ''}`;
+
+/** Where an edit opens: the studio while it is being made or failed, the result once it is ready. */
+export const crewEditPath = (crewId: string, edit: CrewEdit) => crewRunPath(badgeOf(edit) === 'ready' ? 'result' : 'studio', edit.id, crewId);
+
+/** The crew's videos an edit shows, in its order: CREW names each source after its video (NN_<video id>.<ext>). */
+export const videosInEdit = (angles: string[], clips: CrewClip[]) =>
+  angles.flatMap((source) => clips.filter((clip) => source.includes(`_${clip.id}.`)));
+
+export const editInProgress = (timeline: CrewTimeline) => timeline.edits.find(isWorking) ?? null;
 
 export const STATUS_LABEL: Record<CrewClipStatus, string> = {
   waiting: 'În așteptare',
@@ -71,6 +102,9 @@ export const freeSlots = (timeline: CrewTimeline, sending: number) =>
 export const isRetryable = (error: unknown) => !(error instanceof ApiError) || error.status >= 500;
 
 export const isQueueFull = (error: unknown) => error instanceof ApiError && error.code === 'too_many_in_progress';
+
+/** The timeline is asked again while SYNC places a video or CREW makes an edit. */
+export const needsPolling = (timeline: CrewTimeline) => isSyncing(timeline) || editInProgress(timeline) !== null;
 
 const WHY_NOT: Record<string, string> = {
   need_two_videos: 'Aveți nevoie de cel puțin 2 clipuri filmate în același moment.',

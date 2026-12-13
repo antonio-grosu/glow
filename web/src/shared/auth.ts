@@ -22,7 +22,7 @@ const DEMO_KEY = 'glow.demoSignedIn';
 const DEMO_USER: User = { id: 'demo', role: 'fan', display_name: USER.name, email_masked: '' };
 const FAN_HOME = '/clips';
 const STAFF_HOME = '/staff/insights';
-const STAFF_PAGES = ['insights', 'events', 'clips', 'redeem'];
+const STAFF_PAGES = ['insights', 'events', 'clips', 'redeem', 'choir'];
 /** Public routes (router.ts PUBLIC_ROUTES) a signed-in user is sent away from, to their landing page: only sign-in.
  * A reset link stays usable while signed in, because a reset signs this browser in to the link's account. */
 const SIGNED_OUT_ONLY: Route['name'][] = ['login'];
@@ -86,7 +86,7 @@ export function initialsOf(user: User): string {
 
 export function canOpen(role: User['role'], route: Route): boolean {
   if (isPublic(route)) return !SIGNED_OUT_ONLY.includes(route.name);
-  return role === 'staff' ? route.name === 'staff' && STAFF_PAGES.includes(route.param ?? '') : route.name !== 'staff';
+  return role === 'staff' ? (route.name === 'staff' && STAFF_PAGES.includes(route.param ?? '') || (route.name === 'studio' || route.name === 'result') && !!route.choir) : route.name !== 'staff' && !route.choir;
 }
 
 /** The screen App shows: 'boot' until the session is known; for a signed-out visitor the route if it is public, else

@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from './api';
 import {
-  concertTime, freeSlots, isQueueFull, isRetryable, isSyncing, overlapText, STATUS_LABEL, timelineLayout, whyNotText, type CrewClip, type CrewTimeline,
+  concertTime, crewEditPath, crewRunToFollow, freeSlots, isQueueFull, isRetryable, isSyncing, needsPolling, overlapText, STATUS_LABEL, timelineLayout,
+  videosInEdit, whyNotText, type CrewClip, type CrewEdit, type CrewTimeline,
 } from './crewClips';
 import { UploadBroken } from './upload';
 
@@ -52,6 +53,47 @@ describe('statuses and copy', () => {
   it('writes the concert time and the overlap summary', () => {
     expect([concertTime(12.9), concertTime(3734), concertTime(-1)]).toEqual(['00:12', '1:02:14', '00:00']);
     expect(overlapText({ start_s: 12, end_s: 24, clip_ids: ['a', 'b', 'c'] })).toBe('3 clipuri se suprapun 00:12–00:24');
+  });
+});
+
+const edit = (id: string, status: CrewEdit['status'], ok: boolean | null = null): CrewEdit => ({
+  id, kind: 'crew', original_name: '01_gc_a.mp4', festival: 'beachplease', event: null, recorded_at: null, status, ok, error: null,
+  created_at: '2027-07-10T21:00:00Z', finished_at: null, duration_s: null, sync: null, caption: null, poster_url: null, before_url: null,
+  after_url: null, download_url: null, posts: [], started_by_me: true, error_code: null,
+});
+
+describe('crew edits', () => {
+  afterEach(() => { vi.unstubAllEnvs(); sessionStorage.clear(); });
+
+  it('keeps polling while an edit is queued or being made', () => {
+    const placed = [clip('a', 'placed', 0, 1)];
+    expect(needsPolling({ ...timeline(placed), edits: [edit('e1', 'processing')] })).toBe(true);
+    expect(needsPolling({ ...timeline(placed), edits: [edit('e2', 'queued')] })).toBe(true);
+    expect(needsPolling({ ...timeline(placed), edits: [edit('e3', 'finished', true), edit('e4', 'failed')] })).toBe(false);
+  });
+
+  it('opens a ready edit in the result and any other in the studio, with its crew', () => {
+    expect(crewEditPath('g_1', edit('crew_g_1_x', 'finished', true))).toBe('/result/crew_g_1_x?crew=g_1');
+    expect(crewEditPath('g_1', edit('crew_g_1_y', 'processing'))).toBe('/studio/crew_g_1_y?crew=g_1');
+    expect(crewEditPath('g_1', edit('crew_g_1_z', 'failed'))).toBe('/studio/crew_g_1_z?crew=g_1');
+  });
+
+  it("finds the crew's videos an edit shows, in the edit's order", () => {
+    const clips = [clip('gc_aaaa1111', 'placed', 0, 1), clip('gc_bbbb2222', 'placed', 0, 1), clip('gc_cccc3333', 'placed', 0, 1)];
+    expect(videosInEdit(['fan:02_gc_cccc3333.mp4', 'fan:01_gc_aaaa1111.mov'], clips).map((c) => c.id)).toEqual(['gc_cccc3333', 'gc_aaaa1111']);
+    expect(videosInEdit(['fan:01_gc_gone0000.mp4'], clips)).toEqual([]);
+  });
+
+  it('follows the edit already being made instead of starting another', async () => {
+    vi.stubEnv('VITE_API_MOCKS', '1');
+    const first = await crewRunToFollow('g_gard01');
+    expect(first).toMatch(/^crew_g_gard01_/);
+    expect(await crewRunToFollow('g_gard01')).toBe(first);
+  });
+
+  it('passes on a refusal it cannot follow', async () => {
+    vi.stubEnv('VITE_API_MOCKS', '1');
+    await expect(crewRunToFollow('g_rand01')).rejects.toMatchObject({ status: 409, code: 'cannot_combine' });
   });
 });
 

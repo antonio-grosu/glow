@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ApiError } from '../../shared/api';
+import { BADGE, badgeOf, titleOf, whenOf, whyFailed } from '../../shared/clips';
 import {
-  concertTime, CREW_CLIP_LIMIT, deleteCrewClip, fetchTimeline, freeSlots, IDLE_POLL_MS, isQueueFull, isRetryable, isSyncing, overlapText, POLL_MS, STATUS_LABEL,
-  timelineLayout, uploadCrewClip, whyNotText, type CrewClip, type CrewTimeline,
+  concertTime, CREW_CLIP_LIMIT, crewEditPath, crewRunPath, crewRunToFollow, deleteCrewClip, editInProgress, fetchTimeline, freeSlots, IDLE_POLL_MS, isQueueFull, isRetryable,
+  needsPolling, overlapText, POLL_MS, STATUS_LABEL, timelineLayout, uploadCrewClip, whyNotText, type CrewClip, type CrewEdit, type CrewTimeline,
 } from '../../shared/crewClips';
 import { errorCopy } from '../../shared/errors';
 import { checkClipFile, CLIP_ACCEPT } from '../../shared/festivals';
+import { go } from '../../shared/router';
 
 type Load = { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; timeline: CrewTimeline; stale: boolean };
 /**
@@ -39,7 +42,7 @@ export function CrewVideos({ crewId }: { crewId: string }) {
   const waiting = uploads.some((u) => u.state === 'queued');
   useEffect(() => {
     if (load.kind !== 'ready') return;
-    const busy = load.stale || waiting || isSyncing(load.timeline);
+    const busy = load.stale || waiting || needsPolling(load.timeline);
     const timer = setTimeout(() => { if (busy || document.visibilityState === 'visible') void refresh(); }, busy ? POLL_MS : IDLE_POLL_MS);
     return () => clearTimeout(timer);
   }, [load, waiting, refresh]);
@@ -153,10 +156,8 @@ function Videos({ crewId, timeline, stale, onChanged }: { crewId: string; timeli
       {full && <p className="crew-empty" role="status">Crew-ul are deja {CREW_CLIP_LIMIT} de clipuri. Ștergeți unul ca să adăugați altul.</p>}
       {!timeline.clips.length && <p className="crew-empty">Niciun videoclip încă. Fiecare membru își adaugă aici videoclipurile din aceeași seară.</p>}
       <Timeline timeline={timeline} />
-      <div className="crew-combine">
-        <button className="btn" disabled={!timeline.can_combine}>Faceți clipul crew-ului</button>
-        {!timeline.can_combine && <p>{whyNotText(timeline)}</p>}
-      </div>
+      <Combine crewId={crewId} timeline={timeline} onRefused={onChanged} />
+      {timeline.edits.length > 0 && <Edits crewId={crewId} edits={timeline.edits} />}
       {listed.length > 0 && (
         <ul className="crew-clips" aria-label="Videoclipuri">
           {listed.map((clip) => <ClipRow key={clip.id} crewId={crewId} clip={clip} onDeleted={onChanged} />)}
@@ -172,6 +173,74 @@ function Videos({ crewId, timeline, stale, onChanged }: { crewId: string; timeli
         </section>
       )}
     </>
+  );
+}
+
+/** "Faceți clipul crew-ului" starts a crew edit and opens it in the studio; while one is being made, it opens that one. */
+function Combine({ crewId, timeline, onRefused }: { crewId: string; timeline: CrewTimeline; onRefused: () => void }) {
+  const [starting, setStarting] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const running = editInProgress(timeline);
+  const open = (id: string) => go(crewRunPath('studio', id, crewId));
+  const start = async () => {
+    setStarting(true);
+    setProblem(null);
+    try {
+      open(await crewRunToFollow(crewId));
+    } catch (error) {
+      setProblem(errorCopy(error));
+      if (error instanceof ApiError && error.code === 'cannot_combine') onRefused();
+    } finally {
+      setStarting(false);
+    }
+  };
+  if (running) {
+    return (
+      <div className="crew-combine">
+        <button className="btn" onClick={() => open(running.id)}>Vezi clipul în lucru</button>
+        <p role="status">GLOW face clipul crew-ului acum.</p>
+      </div>
+    );
+  }
+  return (
+    <div className="crew-combine">
+      <button className="btn" disabled={!timeline.can_combine || starting} onClick={() => void start()}>
+        {starting ? 'Pornesc…' : timeline.edits.length ? 'Faceți din nou' : 'Faceți clipul crew-ului'}
+      </button>
+      {!timeline.can_combine && <p>{whyNotText(timeline)}</p>}
+      {problem && <p className="crew-error" role="alert">{problem}</p>}
+    </div>
+  );
+}
+
+/** "Clipurile crew-ului": every version the crew made, the newest first. */
+function Edits({ crewId, edits }: { crewId: string; edits: CrewEdit[] }) {
+  return (
+    <section className="crew-edits" aria-label="Clipurile crew-ului">
+      <h3>Clipurile crew-ului</h3>
+      <ul>
+        {edits.map((edit, i) => <EditRow key={edit.id} crewId={crewId} edit={edit} version={edits.length - i} />)}
+      </ul>
+    </section>
+  );
+}
+
+function EditRow({ crewId, edit, version }: { crewId: string; edit: CrewEdit; version: number }) {
+  const badge = badgeOf(edit);
+  return (
+    <li className={`crew-clip crew-edit ${badge}`}>
+      {edit.poster_url ? <img src={edit.poster_url} alt="" /> : <span className="crew-clip-blank" />}
+      <span className="crew-clip-info">
+        <b>Versiunea {version}{edit.started_by_me && ' · pornită de tine'}</b>
+        <span>{whenOf(edit)}{edit.sync?.status === 'ok' && ` · ${titleOf(edit)}`}</span>
+        <em className="crew-status">{BADGE[badge]}</em>
+        {badge === 'failed' && <small className="crew-error">{edit.error_code === 'cannot_combine' ? 'CREW nu a putut combina videoclipurile. Adăugați altele.' : whyFailed(edit)}</small>}
+      </span>
+      <span className="crew-clip-actions">
+        <button className="lnk" onClick={() => go(crewEditPath(crewId, edit))}>{badge === 'ready' ? 'Vezi' : badge === 'working' ? 'Urmărește' : 'Detalii'}</button>
+        {edit.download_url && <a className="lnk" href={edit.download_url} download>Descarcă</a>}
+      </span>
+    </li>
   );
 }
 

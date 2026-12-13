@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { uploadCrewClip } from '../../shared/crewClips';
+import { crewRunToFollow, uploadCrewClip } from '../../shared/crewClips';
 import { crewTimelineRequests, resetCrewClipsMock } from '../../shared/mocks/crewClips';
 import { CrewVideos } from './CrewGroup';
 
@@ -93,4 +93,28 @@ describe('CrewVideos', () => {
     expect(screen.queryByRole('button', { name: 'Reîncearcă' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Închide' })).toBeTruthy();
   }, 15000);
+
+  it('starts the crew edit and opens it in the studio, then shows it in progress and listed', async () => {
+    render(<CrewVideos crewId="g_gard01" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Faceți clipul crew-ului' }, { timeout: 3000 }));
+    await waitFor(() => expect(location.hash).toMatch(/^#\/studio\/crew_g_gard01_[0-9a-f]+\?crew=g_gard01$/), { timeout: 3000 });
+    cleanup();
+    render(<CrewVideos crewId="g_gard01" />);
+    const versions = await screen.findByRole('region', { name: 'Clipurile crew-ului' }, { timeout: 3000 });
+    expect(within(versions).getByText('Versiunea 1 · pornită de tine')).toBeTruthy();
+    expect(within(versions).getByText('În lucru')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Vezi clipul în lucru' })).toBeTruthy();
+  }, 15000);
+
+  it('offers a new version once the edit is ready, and its download', async () => {
+    await crewRunToFollow('g_gard01');
+    render(<CrewVideos crewId="g_gard01" />);
+    const again = await screen.findByRole('button', { name: 'Faceți din nou' }, { timeout: 12000 });
+    expect((again as HTMLButtonElement).disabled).toBe(false);
+    const versions = screen.getByRole('region', { name: 'Clipurile crew-ului' });
+    expect(within(versions).getByText('Gata')).toBeTruthy();
+    expect(within(versions).getByRole('link', { name: 'Descarcă' }).getAttribute('href')).toBe('/media/glow_fan_01.mp4');
+    fireEvent.click(within(versions).getByRole('button', { name: 'Vezi' }));
+    expect(location.hash).toMatch(/^#\/result\/crew_g_gard01_[0-9a-f]+\?crew=g_gard01$/);
+  }, 20000);
 });
