@@ -2456,6 +2456,13 @@ work (lists, numbers) and plain everywhere, so that I can review clips and read 
     5. wait for `/health`;
     6. run `scripts/smoke_test.sh https://glow.grosu-development.com`.
   - On failure, the log ends with the previous commit and the exact command to go back to it.
+  - *(Added 2026-12-13, after PR #84's review.)* Only reviewed code: the ref must be a commit merged into `main`
+    (`main`, a commit or a tag on it; any other branch is refused, exit 3, before any change), because a key that
+    deploys any branch equals push access plus root on the server through the docker group; the team can widen it
+    later knowingly. The forced command and the deploy logic are installed once outside the repo, owned by root
+    (`/usr/local/lib/glow/`), and re-installed by hand when a reviewed PR changes them. The job runs only from `main`
+    (`if: github.ref == 'refs/heads/main'`), in the `production` Environment, which holds the secrets and allows only
+    `main`. A target older than the production setup is refused; going back to one is a hand procedure.
   - `docker-compose.prod.yml`: uvicorn without `--reload`, the code from the image (no source mount), only `runs/` and `footage/` mounted, and the server's own override for environment switches (`docs/deploy.md` §2).
   - Smoke data: the smoke test's account is marked as a test account (an email pattern, or a flag set by the CLI). Its clips are never assigned to staff and never count for perks or ECHO.
 - **Subtasks:**

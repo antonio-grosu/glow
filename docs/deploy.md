@@ -95,8 +95,14 @@ Instead of generating it, a teammate who already has the `footage/` videos can c
 
 ## 4. Deploy from GitHub
 
-GitHub → **Actions** → **Deploy** → **Run workflow**, choose the ref (a branch, a tag or a commit; `main` by default),
-**Run workflow**. Nothing deploys by itself: merges to `main` do not deploy (Q22).
+GitHub → **Actions** → **Deploy** → **Run workflow** (with "Use workflow from" on `main`), choose the ref (`main` by
+default, or a commit or tag on `main`), **Run workflow**. Nothing deploys by itself: merges to `main` do not deploy
+(Q22).
+
+**Only reviewed code is deployed.** The ref must be a commit merged into `main`; any other branch is refused. That is
+by design: a key that deploys any branch equals push access plus root on the server (the deploy user is in the
+`docker` group). The team can widen it later, knowing that. The workflow only runs from `main` (`if:`), and its
+secrets live in the `production` Environment, which only `main` may use (section 6).
 
 The workflow (`.github/workflows/deploy.yml`) connects to the server over SSH with the deploy key and sends the ref.
 On the server, the key may run one thing only, `scripts/deploy_ssh.sh`, which runs `scripts/deploy.sh <ref>
@@ -111,8 +117,9 @@ https://glow.grosu-development.com`. Its output is the workflow's log, and the r
 2. **Notes the current commit**: `current commit: <sha> <subject>`.
 3. **Refuses changes to tracked files** (it lists them). Untracked files, such as `docker-compose.override.yml`, are
    fine.
-4. **`git fetch`**, then checks out the ref as a detached HEAD: a branch on `origin`, a tag or a commit. An unknown
-   ref is refused.
+4. **`git fetch`**, then checks out the ref as a detached HEAD: `main`, or a commit or tag on `main`. An unknown ref,
+   a commit that is not on `main` (`git merge-base --is-ancestor`), and a commit older than the production setup (no
+   `docker-compose.prod.yml`, section 5) are refused before anything changes.
 5. **Builds the image**, every time (section 1), and says how long it took.
 6. **`up -d`**: the container is recreated on the new image.
 7. **Waits for `/health`** to answer `200` (at most 3 minutes, `GLOW_DEPLOY_HEALTH_TIMEOUT_S`). If it never does, the
@@ -139,9 +146,9 @@ then check it: /srv/glow/scripts/smoke_test.sh https://glow.grosu-development.co
 
 The server keeps the failed commit running until someone goes back (section 5): there is no automatic rollback.
 
-By hand on the server, the same deploy: `scripts/deploy.sh main https://glow.grosu-development.com` (as the deploy
-user, section 6). The server stays on a detached HEAD at the deployed commit, so update it with `scripts/deploy.sh`,
-not `git pull`.
+By hand on the server, the same deploy, with the installed copy (section 6):
+`sudo -u glow-deploy -H env GLOW_DEPLOY_REPO=/srv/glow /usr/local/lib/glow/deploy.sh main https://glow.grosu-development.com`.
+The server stays on a detached HEAD at the deployed commit, so update it this way, not with `git pull`.
 
 If a deploy is cancelled half-way (the workflow's 30-minute timeout, a lost connection), the server may have the new
 commit checked out with the old container still running. Deploy again, or go back.
@@ -156,11 +163,21 @@ cd /srv/glow && git checkout --detach <previous commit> \
 scripts/smoke_test.sh https://glow.grosu-development.com
 ```
 
-A successful deploy also prints this command for the commit it replaced (`to go back later: …`). When the previous
-commit is older than this setup (no `docker-compose.prod.yml`), the command is the development setup's
-`docker compose up -d --build`.
+A successful deploy also prints this command for the commit it replaced (`to go back later: …`).
 
-Or, from GitHub: run **Deploy** with the previous commit as the ref. That also runs the smoke test.
+Or, from GitHub: run **Deploy** with the previous commit as the ref (it is on `main`). That also runs the smoke test.
+
+**Commits older than the production setup** (before BE-31, no `docker-compose.prod.yml`) can only be gone back to by
+hand: the button and `deploy.sh` refuse them, with nothing changed. The failed deploy's log then says so and prints
+the hand procedure, which goes back to the development setup those commits ran (the repo folder mounted, `--reload`):
+
+```bash
+sudo -u glow-deploy -H bash -c 'cd /srv/glow && git checkout --detach <previous commit> && docker compose up -d --build'
+scripts/smoke_test.sh https://glow.grosu-development.com
+```
+
+Plain `docker compose` reads `docker-compose.yml` and the server's `docker-compose.override.yml`, as before BE-31.
+To come back to production afterwards, deploy `main` again (the installed scripts do not depend on the checkout).
 
 ## 6. One-time setup on the server (Q22)
 
@@ -204,18 +221,36 @@ SSH key is tied to one command.
    ssh-keygen -t ed25519 -N "" -C "github actions deploy" -f glow_actions_deploy
    ```
 
+   **Install the forced command and the deploy logic outside the repo, owned by root**, so that no checkout can
+   change what the key runs. Copy them from the reviewed `main`, not from the working folder:
+
+   ```bash
+   sudo -u glow-deploy git -C /srv/glow fetch
+   sudo install -d -o root -g root -m 755 /usr/local/lib/glow
+   sudo -u glow-deploy git -C /srv/glow show origin/main:scripts/deploy_ssh.sh | sudo tee /usr/local/lib/glow/deploy_ssh.sh >/dev/null
+   sudo -u glow-deploy git -C /srv/glow show origin/main:scripts/deploy.sh | sudo tee /usr/local/lib/glow/deploy.sh >/dev/null
+   sudo chown root:root /usr/local/lib/glow/*.sh && sudo chmod 755 /usr/local/lib/glow/*.sh
+   ```
+
+   `glow-deploy` cannot write there. **Re-install them the same way, by hand and deliberately, whenever a reviewed PR
+   changes `scripts/deploy.sh` or `scripts/deploy_ssh.sh`**: deploys never update them.
+
    Put the public half in `/home/glow-deploy/.ssh/authorized_keys` on the server, on one line, with the forced
    command and `restrict`:
 
    ```
-   restrict,command="/srv/glow/scripts/deploy_ssh.sh https://glow.grosu-development.com" ssh-ed25519 AAAA… github actions deploy
+   restrict,command="GLOW_DEPLOY_REPO=/srv/glow /usr/local/lib/glow/deploy_ssh.sh https://glow.grosu-development.com" ssh-ed25519 AAAA… github actions deploy
    ```
 
-   `restrict` turns off forwarding and the terminal. `command=` runs `deploy_ssh.sh` whatever is asked: it takes the
-   ref the workflow sends, checks it, and runs `scripts/deploy.sh` with it and the address above. Anything else is
-   refused. (The command lives in the repo: after going back to a commit older than this setup, the button stops
-   working until a deploy by hand.)
-5. **The secrets** in GitHub → the repo's **Settings** → **Secrets and variables** → **Actions**:
+   `restrict` turns off forwarding and the terminal. `command=` runs the installed `deploy_ssh.sh` whatever is asked:
+   it takes the ref the workflow sends, checks it, and runs the installed `deploy.sh` next to it, on the folder
+   `GLOW_DEPLOY_REPO`, with the address above. `deploy.sh` deploys only commits on `main` (section 4). Anything else
+   is refused.
+5. **The `production` Environment and its secrets.** GitHub → the repo's **Settings** → **Environments** → **New
+   environment** `production`. Protect it: **Deployment branches and tags** → **Selected branches and tags** → add
+   `main` only (optionally also **Required reviewers**). Then add the secrets **to that Environment** (its **Environment
+   secrets**), not as repository secrets, and delete any repository secret named `DEPLOY_*`: a run started from another
+   branch, with an edited copy of the workflow, then never gets them.
 
    | Secret | Value |
    | --- | --- |
@@ -227,17 +262,17 @@ SSH key is tied to one command.
 
    The workflow writes the key to a file only the job can read, never prints it, deletes it at the end, and accepts
    only the host keys in `DEPLOY_KNOWN_HOSTS` (`StrictHostKeyChecking=yes`).
-6. **Move the server to the production setup**, once, by hand as the deploy user, after this setup is on `main`:
+6. **Move the server to the production setup**, once, by hand as the deploy user, after this setup is on `main` and
+   the scripts are installed (step 4):
 
    ```bash
-   sudo -u glow-deploy -H bash -c 'cd /srv/glow && git fetch && git checkout --detach origin/main \
-     && scripts/deploy.sh main https://glow.grosu-development.com'
+   sudo -u glow-deploy -H env GLOW_DEPLOY_REPO=/srv/glow /usr/local/lib/glow/deploy.sh main https://glow.grosu-development.com
    ```
 
    It builds `glow-backend-prod`, replaces the development container and runs the smoke test. The database in
    `runs/` is kept. If the folder had changes to tracked files, `git checkout` stops: see section 4, step 3. If
    `up -d` says port 8000 is already allocated, the old container was started under another compose project name:
-   `docker ps` shows it; `docker stop <its name>`, then run `scripts/deploy.sh` again.
+   `docker ps` shows it; `docker stop <its name>`, then run the command above again.
 7. **The first run from the button**: Actions → Deploy → Run workflow → `main`. It should end with `ALL PASSED` and
    `DEPLOYED <commit>`.
 

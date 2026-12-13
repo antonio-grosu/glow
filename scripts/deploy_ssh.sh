@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# The SSH forced command of the GitHub "Deploy" workflow's key (docs/deploy.md §5). In the deploy user's
-# ~/.ssh/authorized_keys, on one line:
+# The SSH forced command of the GitHub "Deploy" workflow's key (docs/deploy.md §6). Installed once outside the repo,
+# owned by root, next to the deploy logic (/usr/local/lib/glow/deploy_ssh.sh and deploy.sh), so no checkout can
+# change what the key runs. In the deploy user's ~/.ssh/authorized_keys, on one line:
 #
-#   restrict,command="/srv/glow/scripts/deploy_ssh.sh https://glow.grosu-development.com" ssh-ed25519 AAAA… glow-deploy
+#   restrict,command="GLOW_DEPLOY_REPO=/srv/glow /usr/local/lib/glow/deploy_ssh.sh https://glow.grosu-development.com" ssh-ed25519 AAAA…
 #
 # Whatever the key's holder asks for, sshd runs this instead, with what was asked in $SSH_ORIGINAL_COMMAND. The
-# workflow asks for the ref alone (`ssh deploy@server main`); this checks it and runs scripts/deploy.sh with it and the
+# workflow asks for the ref alone (`ssh deploy@server main`); this checks it and runs the deploy.sh next to it with the
 # address written above. So the key can deploy a ref of the repo and nothing else: no shell, no other command, no
 # forwarding (`restrict`).
 set -uo pipefail

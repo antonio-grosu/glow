@@ -54,6 +54,8 @@ fail() {
     echo
     log "DEPLOY FAILED at step '$1': $2"
     log "Checked out now: $(subject "$TARGET"). Before this deploy the server ran: $(subject "$PREV")"
+    git cat-file -e "$PREV:docker-compose.prod.yml" 2>/dev/null \
+        || echo "The previous commit is older than the production setup: only by hand, its development setup (docs/deploy.md §5)."
     echo "To go back to the previous commit, run on the server:"
     echo
     echo "    cd $REPO && git checkout --detach $PREV && $(compose_command "$PREV") up -d --build"
@@ -84,7 +86,9 @@ main() {
         echo "refused: '$URL' is not a base address such as https://glow.grosu-development.com" >&2
         return 2
     fi
-    REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd) || return 2
+    # The folder to deploy: GLOW_DEPLOY_REPO (the installed copy outside the repo, docs/deploy.md §6), else the repo
+    # this script is in (run by hand from a checkout).
+    REPO=$(cd "${GLOW_DEPLOY_REPO:-$(dirname "${BASH_SOURCE[0]}")/..}" && pwd) || return 2
     cd "$REPO" || return 2
     local git_dir
     git_dir=$(git rev-parse --absolute-git-dir 2>/dev/null) || refuse "$REPO is not a git checkout"
@@ -117,6 +121,12 @@ main() {
         TARGET=$(git rev-parse --verify --quiet "$candidate^{commit}") && break
     done
     [ -n "$TARGET" ] || refuse "'$ref' is not a branch on origin, a tag or a commit"
+    # Only reviewed code: a commit merged into main (given as main, a commit or a tag). A key that deploys any branch
+    # would be push access plus root on the server (the deploy user is in the docker group).
+    git merge-base --is-ancestor "$TARGET" refs/remotes/origin/main \
+        || refuse "'$ref' ($TARGET) is not on main: only commits merged into main can be deployed"
+    git cat-file -e "$TARGET:docker-compose.prod.yml" 2>/dev/null \
+        || refuse "'$ref' is older than the production setup (no docker-compose.prod.yml): go back to it by hand, docs/deploy.md §5"
     log "deploying: $(subject "$TARGET")"
     git checkout --quiet --detach "$TARGET" || fail checkout "git checkout --detach $TARGET failed"
 
