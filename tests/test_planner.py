@@ -1,12 +1,16 @@
 """GLOW's planning step (glow/planner.py) with a fake Claude client: no network, no key.
 
   answers   a valid EDL; an invalid one fixed on the 2nd try; still invalid after 3 tries; no tool call; a refusal;
-            max_tokens; a timeout (the SDK's, and the step's own deadline); API errors; no key
-  caption   the artist or song while SYNC is not ok, another artist, a number, 4 lines, an emoji: refused
+            max_tokens; a timeout (the SDK's, and the step's own deadline, the request abandoned); API errors; no key;
+            every other failure of the step (facts, reasons, the client, planner.json) keeps the rules
+  checks    the caption (names with or without diacritics, numbers, claims, one caption at the top long enough to
+            read, the logo GLOW's); the reasons; official cameras, speed, near gain over talking, repeats; friends'
+            phones only where the rules showed them (CREW / CHOIR)
   request   model, adaptive thinking, effort, the strict tool, tool_choice auto, the refusal fallback, the cache layout,
-            timeout and max_retries; planner.json never holds the key
+            timeout (GLOW_PLAN_TIMEOUT_S) and max_retries=0; aliases, never a file name or path; never the key
   facts     deterministic, compact, the artist and song only when SYNC is ok
-  pipeline  the plan step event, glow.json, and a Claude edit rendered and checked like any other
+  pipeline  the plan step event, glow.json, a Claude edit rendered and checked like any other, the rules rendered when
+            it fails glow.verify, hook.json after a Claude plan, and no real client in the whole suite
 """
 from __future__ import annotations
 
@@ -15,6 +19,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -61,9 +66,10 @@ def rule_edl(fan: Path, status: str = "ok") -> dict:
                           "position": "top"}]}
 
 
-def segment(a: float, b: float, reason: str, speed: float = 1.0) -> dict:
-    return {"source": "fan:fan.mp4", "in_s": a, "out_s": b, "speed": speed, "layout": "fill", "reason": reason,
-            "audio": {"gain_db": 0.0, "near_gain_db": 0.0}}
+def segment(a: float, b: float, reason: str, speed: float = 1.0, source: str = "fan:fan.mp4", near: float = 0.0,
+            gain: float = 0.0) -> dict:
+    return {"source": source, "in_s": a, "out_s": b, "speed": speed, "layout": "fill", "reason": reason,
+            "audio": {"gain_db": gain, "near_gain_db": near}}
 
 
 def agents(status: str = "ok") -> tuple[dict, dict, dict, dict]:
@@ -136,6 +142,7 @@ class FakeClaude:
         self.requests.append(copy.deepcopy(request))
         time.sleep(self.delay)
         answer = self.answers.pop(0)
+        answer = answer() if callable(answer) else answer           # e.g. one that waits for the test
         if isinstance(answer, Exception):
             raise answer
         return answer
@@ -158,7 +165,8 @@ def test_a_valid_edl_is_used_with_its_reasons(fan, tmp_path):
     res = plan(fan, tmp_path, claude)
     assert (res["used"], res["tries"], res["why_rules"], res["problems"]) == ("llm", 1, None, [])
     assert res["reasons"] == ["Deschid cu refrenul cântat de tine.", "Caption nou, cu ce ai cântat."]
-    assert res["edl"]["segments"][0]["reason"] == "HOOK: the fan sings the chorus"
+    assert [s["reason"] for s in res["edl"]["segments"]] == ["GLOW plan (Claude): the opening",
+                                                              "GLOW plan (Claude): the fan's own view"]   # GLOW's own
     assert E.validate(res["edl"]) == [] and res["edl"]["overlays"][1]["text"] == CAPTION
     assert res["tokens"] == {"input_tokens": 1200, "output_tokens": 900, "cache_creation_input_tokens": 0,
                              "cache_read_input_tokens": 4000}
@@ -203,15 +211,15 @@ def test_an_answer_without_the_tool_counts_as_a_try(fan, tmp_path):
     assert claude.requests[1]["messages"][2] == {"role": "user", "content": res["problems"][0].split(": ", 1)[1]}
 
 
-@pytest.mark.parametrize("stop", ["refusal", "max_tokens"])
-def test_a_refusal_or_max_tokens_keeps_the_rules_without_reading_the_content(fan, tmp_path, stop):
-    details = SimpleNamespace(category="cyber", explanation="declined") if stop == "refusal" else None
+@pytest.mark.parametrize("stop,details,logged", [
+    ("refusal", SimpleNamespace(category="cyber", explanation="declined"), {"category": "cyber", "explanation": "declined"}),
+    ("max_tokens", None, None)])
+def test_a_refusal_or_max_tokens_keeps_the_rules_without_reading_the_content(fan, tmp_path, stop, details, logged):
     claude = FakeClaude(SimpleNamespace(stop_reason=stop, model=P.MODEL, content=[], usage=usage(), stop_details=details))
     res = plan(fan, tmp_path, claude)
     assert (res["used"], res["tries"], res["why_rules"]) == ("rules", 1, stop)
     assert res["edl"] == rule_edl(fan) and len(claude.requests) == 1
-    if stop == "refusal":
-        assert written(tmp_path)["replies"][0]["stop_details"] == {"category": "cyber", "explanation": "declined"}
+    assert written(tmp_path)["replies"][0]["stop_details"] == logged
 
 
 def test_a_timeout_keeps_the_rules(fan, tmp_path):
@@ -228,11 +236,18 @@ def test_the_step_never_waits_longer_than_its_timeout(fan, tmp_path):
 
 
 def test_the_deadline_covers_every_try(fan, tmp_path):
-    """The 1st answer takes most of the time and is not valid: no 2nd call is waited for past the deadline."""
-    claude = FakeClaude(reply(better(fan, segments=[segment(1.0, 1.1, "too short")])), reply(better(fan)), delay=0.6)
-    res = plan(fan, tmp_path, claude, timeout_s=1.0)
-    assert (res["used"], res["why_rules"], res["tries"]) == ("rules", "timeout", 2) and res["seconds"] < 1.6
-    assert claude.options[0]["timeout"] <= 1.0 and claude.options[1]["timeout"] <= 0.4      # what was left of the 1 s
+    """The 1st answer is not valid; the 2nd never comes: the step ends at its deadline, the 2nd request gets only what
+    was left of the time and is logged as abandoned (with max_retries=0 the SDK sends nothing after it)."""
+    gate = threading.Event()
+    claude = FakeClaude(reply(better(fan, segments=[segment(1.0, 1.1, "too short")])),
+                        lambda: (gate.wait(10), reply(better(fan)))[1])
+    try:
+        res = plan(fan, tmp_path, claude, timeout_s=1.0)
+    finally:
+        gate.set()
+    assert (res["used"], res["why_rules"], res["tries"]) == ("rules", "timeout", 2) and res["seconds"] < 3.0
+    assert claude.options[1]["timeout"] < claude.options[0]["timeout"] <= 1.0
+    assert written(tmp_path)["abandoned"] is True and {o["max_retries"] for o in claude.options} == {0}
 
 
 @pytest.mark.parametrize("error", [
@@ -277,12 +292,15 @@ def test_no_real_client_is_built_under_pytest(fan, tmp_path, monkeypatch):
 
 
 def test_a_key_set_outside_pytest_never_reaches_the_tests():
-    """The check above, in a pytest started with a key in its environment (a fake one: nothing is sent)."""
-    env = {**os.environ, "ANTHROPIC_API_KEY": "sk-ant-fake-key-for-the-test"}
-    out = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
-                          f"{Path(__file__).relative_to(ROOT)}::test_no_real_client_is_built_under_pytest"],
-                         cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
-    assert out.returncode == 0 and "1 passed" in out.stdout, out.stdout[-2000:]
+    """A pytest started with a (fake) key in its environment, where building any Anthropic client ends the process:
+    the check above, and CHOIR's stand-in, whose module-scoped fixture runs before any function-scoped one."""
+    boom = "def boom(*a, **k):\n    print('A REAL CLAUDE CLIENT WAS BUILT', flush=True); os._exit(3)\n"
+    code = (f"import os, sys, anthropic, pytest\n{boom}anthropic.Anthropic = boom\n"
+            f"sys.exit(pytest.main(['-q', '-p', 'no:cacheprovider', '{Path(__file__).relative_to(ROOT)}"
+            "::test_no_real_client_is_built_under_pytest', 'tests/test_choir.py::test_standin_end_to_end_every_check_passes']))")
+    out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=600,
+                         env={**os.environ, "ANTHROPIC_API_KEY": "sk-ant-sentinel-not-a-real-key"})
+    assert out.returncode == 0 and "2 passed" in out.stdout, out.stdout[-2000:]
 
 
 # ------------------------------------------------------------------ the caption check
@@ -374,22 +392,23 @@ def test_the_request_follows_the_api_contract(fan, tmp_path):
     assert "Beach, Please! / NIBIRU editing style" in r["system"][-1]["text"]           # the style guide, cached
     assert "CCTV" in r["system"][0]["text"] and "60%" in r["system"][0]["text"]
     [first] = r["messages"]
-    assert first["role"] == "user" and P._json(facts_for(fan)) in first["content"]      # the facts after the cache
-    assert claude.options == [{"timeout": pytest.approx(20, abs=0.5), "max_retries": 1}]
+    sent = P._json(P._alias(facts_for(fan), {"fan:fan.mp4": "fan:1"}))                     # aliased, after the cache
+    assert first["role"] == "user" and sent in first["content"] and "fan.mp4" not in first["content"]
+    assert claude.options == [{"timeout": pytest.approx(20, abs=0.5), "max_retries": 0}]
 
 
-def test_the_cached_prefix_is_the_same_for_every_clip(fan, tmp_path):
-    a, b = FakeClaude(reply(better(fan))), FakeClaude(reply(better(fan)))
-    plan(fan, tmp_path / "a", a)
-    plan(fan, tmp_path / "b", b, status="unsure")
-    assert a.requests[0]["tools"] == b.requests[0]["tools"] and a.requests[0]["system"] == b.requests[0]["system"]
-    assert a.requests[0]["messages"] != b.requests[0]["messages"]
+def test_the_cached_prefix_is_the_same_bytes_in_every_process():
+    """A cache hit needs byte-identical tools + system: no set or hash order may leak into them (worker restarts)."""
+    shas = {subprocess.run([sys.executable, "-c", "from glow import planner; print(planner.PROMPT_SHA)"], cwd=ROOT,
+                           env={**os.environ, "PYTHONHASHSEED": seed}, capture_output=True, text=True).stdout.strip()
+            for seed in ("1", "2")}
+    assert shas == {P.PROMPT_SHA}
 
 
 def test_the_tool_schema_is_strict(fan):
     def walk(node):
         if isinstance(node, dict):
-            assert not {"oneOf", "default", "title", "minItems", "discriminator"} & set(node)
+            assert not ({"oneOf", *P.UNSUPPORTED} & set(node))
             if "properties" in node:
                 assert node["additionalProperties"] is False and set(node["required"]) == set(node["properties"])
             for v in node.values():
@@ -399,7 +418,10 @@ def test_the_tool_schema_is_strict(fan):
                 walk(v)
     walk(P.TOOL_DEF["input_schema"])
     seg = P.TOOL_DEF["input_schema"]["$defs"]["Segment"]
-    assert set(seg["properties"]) == set(E.Segment.model_fields)                      # in step with glow/edl.py
+    assert set(seg["properties"]) == set(E.Segment.model_fields) - {"layout", "reason"}   # GLOW writes those two
+    assert P.TOOL_DEF["input_schema"]["properties"]["overlays"]["items"] == {"$ref": "#/$defs/TextOverlay"}  # no logo
+    limits = {"type": "object", "properties": {k: {"type": "number", k: 1} for k in P.UNSUPPORTED}}
+    assert all(set(v) == {"type"} for v in P._strict(limits)["properties"].values())  # a future Field(ge=...) is stripped
 
 
 def test_planner_json_never_holds_the_key(fan, tmp_path, monkeypatch):
@@ -496,7 +518,7 @@ def test_a_claude_edit_is_rendered_and_checked_like_any_other(tmp_path, monkeypa
 
     claude = Lazy()
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-fake-key-for-the-test")
-    monkeypatch.setattr(anthropic, "Anthropic", lambda *a, **k: claude)
+    monkeypatch.setattr(P, "_client", lambda: claude)
     events = []
     report = orchestrator.run(make_clip(tmp_path / "fan.mp4"), run_dir=run_dir, log=lambda line: None,
                               on_step=events.append)
@@ -507,6 +529,237 @@ def test_a_claude_edit_is_rendered_and_checked_like_any_other(tmp_path, monkeypa
     assert glow["plan"]["used"] == "llm" and glow["plan"]["reasons"] == ["Deschid cu primul beat.", "Caption nou."]
     assert glow["lines"][-1].startswith("GLOW: Deschid cu primul beat. (plan: Claude, 1 try")
     edl = json.loads((run_dir / "edit.edl.json").read_text())
-    assert all(s["reason"].startswith("GLOW: ") for s in edl["segments"])
+    assert all(s["reason"].startswith("GLOW plan (Claude): ") for s in edl["segments"])          # GLOW writes them
     assert next(o for o in edl["overlays"] if o["type"] == "text")["text"] == "POV: tu și prietenii tăi"
     assert len(claude.requests) == 1
+
+
+# ------------------------------------------------------------------ the review's findings (runs/review_508351/REPORT.md)
+def stub_run(monkeypatch, tmp_path, hook_out: dict, **kw) -> tuple[dict, list[dict]]:
+    """orchestrator.run with the agents replaced by stubs (as tests/test_events.py does)."""
+    class Agent:
+        run = lambda self, *a, **k: hook_out if self.hook else {}        # noqa: E731
+        summary = lambda self, out: None                                # noqa: E731
+
+        def __init__(self, hook=False):
+            self.hook = hook
+    monkeypatch.setattr(orchestrator, "with_constant_frame_rate", lambda clip, d: clip)
+    for name in ("SYNC", "SENT", "POW", "HOOK"):
+        monkeypatch.setattr(orchestrator, name, Agent(name == "HOOK"))
+    events: list[dict] = []
+    report = orchestrator.run(tmp_path / "clip.mp4", run_dir=tmp_path, log=lambda *a: None, on_step=events.append,
+                              metadata_path=tmp_path / "none.json", **kw)
+    return report, events
+
+
+@pytest.mark.parametrize("fails", ["verify", "render"])
+def test_finding_1_a_claude_edit_that_fails_verify_is_replaced_by_the_rules(fan, tmp_path, monkeypatch, fails):
+    rule, rendered = rule_edl(fan), []
+    hook_json = {"hook": {"in_s": 3.0}, "moment": {"t": 3.0, "kind": "singing"}, "caption": {"text": "x", "template": "x"}}
+    (tmp_path / "hook.json").write_text(json.dumps(hook_json))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-fake-key-for-the-test")
+    monkeypatch.setattr(P, "_client", lambda: FakeClaude(reply(better(fan, caption="POV: cânți cât te țin plămânii"))))
+
+    def render(edl, video):
+        rendered.append(edl["segments"])
+        if fails == "render" and len(rendered) == 1:
+            raise RuntimeError("ffmpeg failed")
+        return {"seconds": 0.1, "loudness": None}
+    verdicts = [{"ok": False, "checks": [{"name": "near gains", "ok": False, "detail": "1.68 dB"}]}] * (fails == "verify")
+    monkeypatch.setattr("glow.render.render", render)
+    monkeypatch.setattr("glow.verify.verify", lambda edl, video: verdicts.pop(0) if verdicts else {"ok": True, "checks": []})
+    report, events = stub_run(monkeypatch, tmp_path, {"_edl": rule})
+    assert report["ok"] and report["plan"]["why_rules"] == "verify_failed" and report["plan"]["used"] == "rules"
+    assert report["plan"]["verify_failed"] == (["near gains: 1.68 dB"] if fails == "verify" else ["render: RuntimeError: ffmpeg failed"])
+    assert rendered[-1] == rule["segments"] != rendered[0]                       # the rules rendered last
+    assert json.loads((tmp_path / "edit.edl.json").read_text())["segments"] == rule["segments"]
+    assert json.loads((tmp_path / "hook.json").read_text()) == hook_json and not (tmp_path / "hook.rules.json").exists()
+    assert written(tmp_path)["why_rules"] == "verify_failed" and events[-1]["step"] == "verify"
+    assert report["lines"][-1] == "GLOW: plan: reguli (Claude's edit failed glow.verify)" and "plan_claude" in report["seconds"]
+
+
+def agents_rich() -> tuple[dict, dict]:
+    """A clip with a drone, two drops, a blocked view, slow motion and nearby talking (soundtrack seconds), and its EDL
+    frame: the shapes edit_problems() reads."""
+    facts = {"music": {"beats": {"every_s": 0.4}, "drops": [{"t": 2.0}]}, "picture": {"unusable": [{"start": 4.0, "end": 4.6}]},
+             "emotion": {"slow_motion": [{"start": 1.0, "end": 2.0, "speed": 0.5}],
+                         "near_sound_plan": [{"start": 5.0, "end": 6.0, "near_gain_db": -8.0}]}}
+    frame = {"version": 1, "output": {"width": 1080, "height": 1920, "fps": 30, "max_duration_s": 180.0},
+             "sources": {"fan:fan.mp4": {"path": "x", "kind": "fan", "master_offset_s": 13.0},
+                         "official:drone.mp4": {"path": "d", "kind": "official", "master_offset_s": 0.0}},
+             "audio": {"source": "fan:fan.mp4", "loudness_lufs": -15.0, "near_stem": "near.wav"}, "overlays": []}
+    return facts, frame
+
+
+def drone(a: float, b: float) -> dict:
+    return segment(a + 13.0, b + 13.0, "drone", source="official:drone.mp4")    # a, b: the fan's seconds
+
+
+@pytest.mark.parametrize("segments,expected", [
+    ([segment(0, 1.0, "f"), segment(1.0, 2.0, "slow", speed=0.5), drone(3.0, 3.8), segment(3.8, 4.0, "f"), drone(4.0, 4.8),
+      segment(4.8, 6.0, "talk", near=-8.0)], None),         # what POW does (scale shot, cover, slow motion): no problem
+    ([segment(0, 7.0, "f"), drone(7.0, 7.8)], "official camera"),                   # a quiet stretch
+    ([segment(0, 2.8, "f"), drone(2.8, 6.0)], "official camera"),                   # 8 beats at the drop
+    ([segment(0, 3.0, "f"), segment(3.0, 3.5, "slow", speed=0.25)], "speed"),        # slow motion SENT never suggested
+    ([segment(0, 4.0, "fast", speed=4.0)], "speed"),
+    ([segment(4.8, 6.0, "talk up", near=9.0, gain=6.0)], "talking near the phone"),
+    ([segment(1.0, 2.0, "loop")] * 3, "plays 3 times")])
+def test_finding_2_the_rules_pow_and_hook_keep(segments, expected):
+    facts, frame = agents_rich()
+    problems = P.edit_problems({**frame, "segments": segments}, facts)
+    assert (problems == []) if expected is None else any(expected in p for p in problems), problems
+
+
+@pytest.mark.parametrize("overlays,expected", [
+    ([{"type": "text", "text": CAPTION, "start_s": 0, "end_s": 2.7, "position": "top"}] * 2, "exactly one caption"),
+    ([{"type": "text", "text": CAPTION, "start_s": 1.0, "end_s": 2.7, "position": "lower"}], "at the top"),
+    ([{"type": "text", "text": CAPTION, "start_s": 0, "end_s": 0.3, "position": "top"}], "the caption stays 2.67-3.00 s"),
+    ([{"type": "logo", "festival": "nibiru", "start_s": 0, "end_s": 1.0},
+      {"type": "text", "text": CAPTION, "start_s": 0, "end_s": 2.7, "position": "top"}], None)])
+def test_finding_2_one_caption_long_enough_to_read_and_glows_logo(fan, overlays, expected):
+    edl, _, problems = P.check(better(fan, overlays=overlays), rule_edl(fan), facts_for(fan))
+    assert (problems == []) if expected is None else any(expected in p for p in problems), problems
+    if expected is None:                                    # the rule plan's logo, stretched; Claude's ignored
+        assert edl["overlays"][0] == {"type": "logo", "festival": "beachplease", "start_s": 0, "end_s": 7.6}
+
+
+def test_finding_2_layout_follows_the_cameras_role(fan):
+    facts = {**facts_for(fan), "sources": {"fan:fan.mp4": {"kind": "fan", "layout": "fill"},
+                                           "official:drone.mp4": {"kind": "official", "role": "wide", "layout": "letterbox"}}}
+    rule = rule_edl(fan)
+    rule["sources"]["official:drone.mp4"] = {"path": str(fan), "kind": "official", "master_offset_s": 0.0}
+    edl = P.check(better(fan, segments=[{**segment(1, 2, "x"), "source": "official:drone"}]), rule, facts)[0]
+    assert edl["segments"][0]["layout"] == "letterbox" and edl["segments"][0]["source"] == "official:drone.mp4"
+
+
+def test_finding_3_a_friends_phone_only_where_the_rules_showed_it(fan):
+    sync, sent, _, hook = agents()
+    rule = rule_edl(fan)
+    rule["sources"]["fan:friend.mp4"] = {**rule["sources"]["fan:fan.mp4"], "master_offset_s": 14.0}
+    rule["segments"].insert(1, segment(2.0, 3.0, "friend", source="fan:friend.mp4"))
+    crew = {"agent": "CREW", "clips": [], "_hook_input": {"look": {"unusable": [{"start": 5.5, "end": 6.0}]}}}
+    facts = P.facts(sync, sent, crew, {**hook, "_edl": rule}, META)
+    assert facts["sources"]["fan:friend.mp4"]["shown_by_rules"] == [{"end": 3.0, "start": 2.0}]
+    assert facts["sources"]["fan:fan.mp4"]["unusable"] == [{"end": 6.0, "start": 5.5}]
+    seen = [segment(2.2, 2.8, "inside", source="fan:friend.mp4"), segment(3.5, 4.5, "outside", source="fan:friend.mp4")]
+    problems = P.picture_problems({**rule, "segments": seen}, facts)
+    assert len(problems) == 1 and problems[0].startswith("segment 2 shows a friend's phone at 3.5-4.5 s")
+
+
+@pytest.mark.parametrize("status,text,expected", [
+    ("unsure", "POV: Ştefan Bănică cântă și tu țipi", "names 'Ștefan Bănică'"),          # a cedilla, not a comma
+    ("unsure", "POV: Stefan Banica cântă și tu țipi", "names 'Ștefan Bănică'"),
+    ("ok", "POV: drop-ul lui Travis Scott și tu țipi", "names Travis, Scott"),            # in no set at all
+    ("ok", "POV: tot Costineștiul sare", "claims"), ("ok", "POV: cel mai tare drop din viața ta", "claims"),
+    ("ok", "POV: cincizeci de mii de oameni cântă cu tine", "claims"),
+    ("ok", "POV: vara asta la Costinești", None),                                         # "Vara" is another set's song
+    ("ok", "POV: Beach, Please! 2026 și tu țipi", None), ("ok", "POV: al 2-lea drop de la Yeat", None)])
+def test_findings_4_and_12_names_numbers_and_claims_in_what_the_fan_reads(fan, status, text, expected):
+    facts = {**facts_for(fan, status), "music": {"drops": [{"t": 1.0}, {"t": 4.0}]}}
+    facts["names_not_allowed"] = facts["names_not_allowed"] + ["Ștefan Bănică", "Vara"]
+    problems = P.text_problems("overlay 2: the caption", text, facts)
+    assert (problems == []) if expected is None else any(expected in p for p in problems), problems
+
+
+def test_findings_4_and_13_the_reasons_too_and_every_problem_at_once(fan):
+    answer = better(fan, caption="POV: Don Toliver și tu țipi", segments=[segment(1.0, 2.6, "x"), segment(0.0, 9.0, "x")],
+                    reasons=["Deschid cu refrenul de la „Talk” cu Yeat.", "50 000 de oameni au țipat cu tine."])
+    problems = P.check(answer, rule_edl(fan, "unsure"), facts_for(fan, "unsure"))[2]
+    for expected in ("past the end", "the caption names 'Don Toliver'", "reason 1 names 'Talk'", "reason 2 says 000, 50"):
+        assert any(expected in p for p in problems), (expected, problems)
+
+
+def test_finding_5_no_file_name_or_path_reaches_anthropic(tmp_path):
+    run_dir = tmp_path / "Maria-Popescu-15-ani_20261212-230000_abc123"
+    clip = make_clip((run_dir / "upload").mkdir(parents=True) or run_dir / "upload" / "Maria-Popescu-15-ani.mp4")
+    rule = json.loads(json.dumps(rule_edl(clip)).replace("fan:fan.mp4", "fan:Maria-Popescu-15-ani.mp4"))
+    sync, sent, pow_res, hook = agents()
+    facts = P.facts(sync, sent, pow_res, {**hook, "_edl": rule}, META)
+    past_end = better(clip, segments=[segment(1.0, 2.6, "x", source="fan:1"), segment(0.0, 9.0, "x", source="fan:1")])
+    claude = FakeClaude(reply(past_end), reply(better(clip, segments=[segment(1.0, 2.6, "x", source="fan:1"),
+                                                                      segment(0.0, 6.0, "x", source="fan:1")])))
+    res = P.plan(rule, facts, run_dir, client=claude)
+    assert res["used"] == "llm" and res["edl"]["segments"][0]["source"] == "fan:Maria-Popescu-15-ani.mp4"
+    assert "past the end of fan:1" in str(claude.requests[1]["messages"][2])
+    for request in claude.requests:
+        sent_text = json.dumps(request, default=str)
+        assert "Maria" not in sent_text and "abc123" not in sent_text and str(tmp_path) not in sent_text
+
+
+@pytest.mark.parametrize("breaks", ["facts", "rule_reasons", "client", "planner.json"])
+def test_finding_6_every_failure_of_the_step_keeps_the_rules(fan, tmp_path, monkeypatch, breaks):
+    facts = facts_for(fan)
+    if breaks == "facts":
+        facts = lambda: {}["from_s"]                                           # noqa: E731 - a KeyError inside facts()
+    if breaks == "rule_reasons":
+        monkeypatch.setattr(P, "rule_reasons", lambda edl, f: 1 / 0)
+    if breaks == "client":                                                     # stands in for `import anthropic`
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-fake-key-for-the-test")
+        monkeypatch.setattr(P, "_client", lambda: 1 / 0)
+    if breaks == "planner.json":
+        (tmp_path / "planner.json").mkdir()
+    res = P.plan(rule_edl(fan), facts, tmp_path)
+    assert res["edl"] == rule_edl(fan) and res["used"] == "rules" and res["reasons"]
+    assert res["why_rules"] == ("no_key" if breaks == "planner.json" else "error")
+    assert ("IsADirectoryError" in res["log_error"]) if breaks == "planner.json" else written(tmp_path)["error"]
+
+
+def test_finding_6_a_bug_in_facts_never_fails_the_clip(tmp_path, monkeypatch, demo_edl):
+    monkeypatch.setattr(P, "facts", lambda *a, **k: {}["from_s"])
+    report, _ = stub_run(monkeypatch, tmp_path, {"_edl": demo_edl}, render=False)
+    assert report["plan"]["why_rules"] == "error" and "KeyError" in written(tmp_path)["error"]
+
+
+def test_finding_7_the_sdk_sends_no_retry_and_iterations_are_counted(fan, tmp_path):
+    """Through the installed SDK on a MockTransport (nothing leaves the machine): a 500 is not retried by the SDK;
+    a fallback reply's tokens are summed over usage.iterations (cost labelled an estimate)."""
+    bodies = []
+    usage_ = {"input_tokens": 1, "output_tokens": 1, "iterations": [
+        {"type": "message", "input_tokens": 3000, "output_tokens": 0, "cache_read_input_tokens": 4000},
+        {"type": "fallback_message", "input_tokens": 3000, "output_tokens": 900}]}
+
+    def handler(request):
+        bodies.append(request)
+        if len(bodies) == 1:
+            return httpx2.Response(500, json={"type": "error", "error": {"type": "api_error", "message": "boom"}})
+        return httpx2.Response(200, json={"id": "m", "type": "message", "role": "assistant", "model": P.MODEL,
+                                          "stop_reason": "max_tokens", "stop_sequence": None, "content": [], "usage": usage_})
+    client = anthropic.Anthropic(api_key="sk-dummy-local-only", http_client=httpx2.Client(transport=httpx2.MockTransport(handler)))
+    assert plan(fan, tmp_path, client)["why_rules"] == "api_error" and len(bodies) == 1
+    res = plan(fan, tmp_path, client)
+    assert res["tokens"] == {"input_tokens": 6000, "output_tokens": 900, "cache_creation_input_tokens": 0,
+                             "cache_read_input_tokens": 4000} and res["cost_is_estimate"] is True
+
+
+def test_finding_9_hook_json_describes_the_final_edit(fan, tmp_path):
+    from glow.agents import echo
+
+    _, _, _, hook = agents()
+    (tmp_path / "hook.json").write_text(json.dumps(hook))
+    res = plan(fan, tmp_path, FakeClaude(reply(better(fan))))
+    final = json.loads((tmp_path / "hook.json").read_text())
+    assert json.loads((tmp_path / "hook.rules.json").read_text()) == hook
+    assert final["caption"]["text"] == CAPTION and final["hook"]["in_s"] == 1.0
+    assert final["moment"] == {"type": "singing", "t": 1.023, "end": 5.5, "strength": 0.812, "kind": "singing_chorus"}
+    features = echo.edit_features(res["edl"], final)                          # ECHO; the poster reads moment.t
+    assert (features["hook_type"], features["caption_template"]) == ("singing_chorus", None)
+
+
+def test_finding_10_the_rules_reasons_are_true_of_the_edit(fan):
+    _, frame = agents_rich()
+    friend = {**frame, "sources": {"fan:fan.mp4": frame["sources"]["fan:fan.mp4"],
+                                   "fan:friend.mp4": {"path": "y", "kind": "fan", "master_offset_s": 13.0}},
+              "segments": [segment(0, 3.0, "f", near=4.0), segment(3.0, 4.0, "g", source="fan:friend.mp4")]}
+    facts = {**facts_for(fan), "emotion": agents_rich()[0]["emotion"]}                 # SENT also lowers talking
+    assert P.rule_reasons(friend, facts)[1:] == ["Clipul e 100% filmările voastre, de pe 2 telefoane.",
+                                                 "Vocile de lângă telefon sunt mai tari; nu am adăugat niciun sunet."]
+    assert P.rule_reasons(friend, {**facts, "flow": P.FLOW["CHOIR"]})[1] == "Clipul e făcut din 2 telefoane din public."
+
+
+@pytest.mark.parametrize("value,expected", [("7.5", 7.5), ("abc", 20.0), ("-1", 20.0), (None, 20.0)])
+def test_finding_11_glow_plan_timeout_s_sets_the_steps_time(fan, tmp_path, monkeypatch, value, expected):
+    if value is not None:
+        monkeypatch.setenv("GLOW_PLAN_TIMEOUT_S", value)
+    claude = FakeClaude(reply(better(fan)))
+    plan(fan, tmp_path, claude)
+    assert written(tmp_path)["timeout_s"] == expected and claude.options[0]["timeout"] == pytest.approx(expected, abs=0.5)
