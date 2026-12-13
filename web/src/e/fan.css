@@ -16,7 +16,7 @@
 .e-root[data-fan] .btn { background: var(--color-accent); color: var(--color-accent-ink); }
 .e-root[data-fan] .btn-o { background: var(--color-surface); color: var(--color-text); border: 1px solid var(--color-line-strong); }
 .e-root[data-fan] .lnk { font: 500 var(--text-sm)/var(--leading-normal) var(--font-text); color: var(--color-text); letter-spacing: normal; text-transform: none; }
-.e-root[data-fan] :is(.login-card,.clips-panel,.gallery,.found,.perks-panel,.perk-detail,.quests-panel) { position: static; inset: auto; width: auto; max-width: 100%; translate: none; animation: none; transform: none; }
+.e-root[data-fan] :is(.login-card,.clips-panel,.gallery,.found,.perks-panel,.perk-detail,.quests-panel) { position: static; inset: auto; width: auto; max-width: 100%; translate: none; animation: none; }
 .e-root[data-fan] .ds-card { background: var(--color-surface); border: 1px solid var(--color-line); border-radius: var(--radius-lg); padding: var(--space-3); box-shadow: none; backdrop-filter: none; }
 .e-root[data-fan] .ds-card-heading { font: 600 var(--text-lg)/var(--leading-tight) var(--font-display); margin: 0 0 var(--space-3); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
 .e-root[data-fan] .ds-badge { text-transform: none; letter-spacing: normal; font: 500 var(--text-xs)/var(--leading-normal) var(--font-text); }
@@ -89,9 +89,9 @@
 .e-root[data-fan] :is(.perk-list button,.quests li) { min-height: var(--target-min); font-size: var(--text-md); }
 .e-root[data-fan] .sky { min-height: 360px; }
 .e-root[data-fan] .upload { position: relative; inset: auto; max-width: 1120px; margin: auto; min-height: 100%; padding: var(--space-4); display: grid; gap: var(--space-3); align-content: start; }
-.e-root[data-fan] .up-title { position: static; inset: auto; transform: none; translate: none; max-width: 100%; width: auto; animation: none; text-align: left; }
+.e-root[data-fan] .up-title { position: static; inset: auto; translate: none; max-width: 100%; width: auto; animation: none; text-align: left; }
 .e-root[data-fan] .up-title p { font: 400 var(--text-md)/var(--leading-normal) var(--font-text); color: var(--color-muted); }
-.e-root[data-fan] .drop-hint { position: static; inset: auto; transform: none; translate: none; animation: none; min-height: 180px; border: 1px dashed var(--color-line-strong); border-radius: var(--radius-lg); color: var(--color-text); background: var(--color-surface); width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-2); }
+.e-root[data-fan] .drop-hint { position: static; inset: auto; translate: none; animation: none; min-height: 180px; border: 1px dashed var(--color-line-strong); border-radius: var(--radius-lg); color: var(--color-text); background: var(--color-surface); width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-2); }
 .e-root[data-fan] .drop-hint b { font: 500 var(--text-lg)/var(--leading-normal) var(--font-text); }
 .e-root[data-fan] .drop-hint u { font: 400 var(--text-sm)/var(--leading-normal) var(--font-text); color: var(--color-muted); }
 .e-root[data-fan] .gal-row { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: var(--space-2); }
