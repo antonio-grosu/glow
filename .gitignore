@@ -26,6 +26,13 @@ web/tools/footage/out/
 demo/*.jpg
 demo/verify.json
 
+# Demo backups (scripts/make_backups.py): videos, the studio's replay JSON, the manifest and screenshots are
+# machine-made and never committed (docs/demo-runbook.md says where the copies live). demo/fan_01.edl.json stays tracked.
+demo/backups.json
+demo/replay/
+demo/*.png
+demo/.*.tmp
+
 # Model files (download them: docs/sent-yamnet.md)
 models/**/*.tflite
 
