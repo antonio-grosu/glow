@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seenPerks } from '../shared/glow';
 import type { MyPerks } from '../shared/perks';
@@ -25,6 +25,7 @@ describe('CelebrationHost', () => {
     expect(await screen.findByRole('dialog', { name: 'Ai deblocat 2 beneficii!' })).toBeTruthy();
     expect(screen.getAllByRole('button', { name: 'Distribuie' })).toHaveLength(2);
     expect(screen.getByText('Simulat')).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Mai departe' })));
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
     expect([...seenPerks('u_ana')]).toEqual(['bp-badge', 'bp-charge']);
