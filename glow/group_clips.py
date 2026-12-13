@@ -444,7 +444,7 @@ def picture_s(video: Path) -> float | None:
     when the header does not say."""
     try:
         out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=nb_frames",
-                              "-of", "csv=p=0", str(video)], capture_output=True, text=True, timeout=30)
+                              "-of", "default=nw=1:nk=1", str(video)], capture_output=True, text=True, timeout=30)
         return round(int(out.stdout.strip()) / probe(str(video))["video"]["fps"], 3)
     except (ValueError, TypeError, KeyError, ZeroDivisionError, OSError, subprocess.SubprocessError, FFmpegError):
         return None
