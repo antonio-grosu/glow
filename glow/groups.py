@@ -207,11 +207,12 @@ def join(raw_code: object, user_id: str) -> dict:
 
 
 def remove_clips(group_id: str, user_id: str | None = None) -> None:
-    """Hook for BE-11: remove from the crew the clips `user_id` dropped in it, or every clip of the crew when user_id is
-    None (the crew is about to be deleted). leave() calls it inside its transaction.
+    """Remove from the crew the videos `user_id` dropped in it, or every video of the crew when user_id is None (the
+    crew is about to be deleted). leave() calls it inside its transaction: group_clips.remove_from_crew deletes the
+    rows there, and the files once the transaction is saved."""
+    from glow import group_clips   # imported here: group_clips imports this module
 
-    Crews have no clips until BE-11 adds them (008_group_clips.sql): it deletes their rows here, and their files once
-    the transaction is saved."""
+    group_clips.remove_from_crew(group_id, user_id)
 
 
 def leave(group_id: str, user_id: str) -> None:

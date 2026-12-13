@@ -12,7 +12,7 @@ from glow import api, auth, db, stats, terms
 
 PASSWORD = "Costinesti-2026 drop"
 T0 = datetime(2026, 12, 12, 21, 0, tzinfo=timezone.utc)
-STATS_KEYS = {"source", "latest", "history", "last_error", "next_refresh_at"}
+STATS_KEYS = {"source", "latest", "history", "last_error", "next_refresh_at", "demo_tiktok"}
 SNAPSHOT_KEYS = {"fetched_at", "views", "likes", "comments", "shares", "source"}
 
 

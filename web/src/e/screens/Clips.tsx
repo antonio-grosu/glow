@@ -9,6 +9,7 @@ import { isBackendReady } from '../../shared/backend';
 import { errorCopy } from '../../shared/errors';
 import { fetchMyTotals, type MyTotals } from '../../shared/stats';
 import { badgeByFestival, fetchMyPerks } from '../../shared/perks';
+import { FollowedView, useFollowed } from './Followed';
 import {
   appendPage, BADGE, badgeOf, canRetry, fetchClip, fetchClips, isWorking, POLL_MS, retryClip, titleOf, whenOf, whereOf, whyFailed, withUpdates,
   type ClipBadge, type ClipSummary,
@@ -18,8 +19,14 @@ type Filter = 'all' | 'posted' | 'ready' | 'raw';
 const inFilter = (c: Clip, f: Filter) => f === 'all' || (f === 'posted' ? c.status === 'posted' || c.status === 'choir' : f === 'ready' ? c.status === 'ready' : c.status === 'raw' || c.status === 'processing');
 
 type BadgeFilter = 'all' | ClipBadge;
-const BADGE_FILTERS: [BadgeFilter, string][] = [['all', 'Toate'], ['working', BADGE.working], ['ready', BADGE.ready], ['failed', BADGE.failed]];
+type ListFilter = BadgeFilter | 'external';
 const inBadge = (clip: ClipSummary, filter: BadgeFilter) => filter === 'all' || badgeOf(clip) === filter;
+
+/** The chips of "Clipurile mele" with their counts: the clips by status, then the TikToks followed without GLOW. */
+export function clipFilters(clips: ClipSummary[], followed: number | null): [ListFilter, string, number | null][] {
+  const byBadge: [BadgeFilter, string][] = [['all', 'Toate'], ['working', BADGE.working], ['ready', BADGE.ready], ['failed', BADGE.failed]];
+  return [...byBadge.map(([key, label]): [ListFilter, string, number] => [key, label, clips.filter((clip) => inBadge(clip, key)).length]), ['external', 'Fără GLOW', followed]];
+}
 
 type List =
   | { kind: 'loading' }
@@ -97,29 +104,35 @@ export function Clips() {
 }
 
 function ClipList({ clips, hasMore, more, stale, onMore, onQueued }: { clips: ClipSummary[]; hasMore: boolean; more: string; stale: boolean; onMore: () => void; onQueued: (id: string) => void }) {
-  const [filter, setFilter] = useState<BadgeFilter>('all');
+  const [filter, setFilter] = useState<ListFilter>('all');
   const badges = useFestivalBadges();
+  const followed = useFollowed();
+  const followedCount = followed.followed.kind === 'ready' ? followed.followed.posts.length : null;
   return (
     <>
       <MyKpis />
       <div className="filters">
-        {BADGE_FILTERS.map(([k, l]) => (
-          <button key={k} className={filter === k ? 'on' : ''} aria-pressed={filter === k} onClick={() => setFilter(k)}>{l}<i>{clips.filter((clip) => inBadge(clip, k)).length}</i></button>
+        {clipFilters(clips, followedCount).map(([k, l, n]) => (
+          <button key={k} className={filter === k ? 'on' : ''} aria-pressed={filter === k} onClick={() => setFilter(k)}>{l}{n !== null && <i>{n}</i>}</button>
         ))}
       </div>
-      {stale && <p className="clips-note" role="status">Nu am putut actualiza clipurile în lucru · reîncerc</p>}
-      {badges.kind === 'error' && <p className="clips-note" role="status">Insignele nu s-au încărcat. {badges.message}</p>}
-      <div className="cards">
-        <button className="card new" onClick={() => go('/upload')}>
-          <span className="plus">+</span><b>Clip nou</b><span>{clips.length ? 'Lansează-l pe orbită' : 'Niciun clip încă'}</span>
-        </button>
-        {clips.filter((clip) => inBadge(clip, filter)).map((clip, i) => <ClipCard key={clip.id} clip={clip} i={i} onQueued={onQueued} badge={badges.kind === 'ready' ? badges.byFestival[clip.festival] ?? null : null} />)}
-      </div>
-      {hasMore && (
-        <div className="clips-more">
-          <button className="btn-o" disabled={more === 'loading'} onClick={onMore}>{more === 'loading' ? 'Se încarcă…' : 'Mai multe'}</button>
-          {more !== 'idle' && more !== 'loading' && <span role="alert">{more}</span>}
-        </div>
+      {filter === 'external' ? <FollowedView {...followed} /> : (
+        <>
+          {stale && <p className="clips-note" role="status">Nu am putut actualiza clipurile în lucru · reîncerc</p>}
+          {badges.kind === 'error' && <p className="clips-note" role="status">Insignele nu s-au încărcat. {badges.message}</p>}
+          <div className="cards">
+            <button className="card new" onClick={() => go('/upload')}>
+              <span className="plus">+</span><b>Clip nou</b><span>{clips.length ? 'Lansează-l pe orbită' : 'Niciun clip încă'}</span>
+            </button>
+            {clips.filter((clip) => inBadge(clip, filter)).map((clip, i) => <ClipCard key={clip.id} clip={clip} i={i} onQueued={onQueued} badge={badges.kind === 'ready' ? badges.byFestival[clip.festival] ?? null : null} />)}
+          </div>
+          {hasMore && (
+            <div className="clips-more">
+              <button className="btn-o" disabled={more === 'loading'} onClick={onMore}>{more === 'loading' ? 'Se încarcă…' : 'Mai multe'}</button>
+              {more !== 'idle' && more !== 'loading' && <span role="alert">{more}</span>}
+            </div>
+          )}
+        </>
       )}
     </>
   );
