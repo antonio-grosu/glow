@@ -4,7 +4,8 @@
 
 Writes runs/<clip>_<time>/: sync.json/.png, sent.json/.png, near.wav, pow.json/.png, edit.edl.json, final.mp4,
 verify.json, contact sheet, glow.json (this report). --backup copies final.mp4 to demo/backup_render.mp4, only if
-every check passed (watch the clip first).
+every check passed; it does not update demo/backups.json, so `scripts/make_backups.py --check` will flag it (the stage
+backups are made by scripts/make_backups.py).
 """
 import argparse
 import sys
@@ -17,7 +18,9 @@ def main() -> None:
     p.add_argument("clip", help="path to the fan clip, e.g. footage/fans/fan_01.mp4")
     p.add_argument("--run", help="run directory (default runs/<clip>_<time>)")
     p.add_argument("--no-render", action="store_true", help="stop after the EDL")
-    p.add_argument("--backup", action="store_true", help="copy the clip to demo/backup_render.mp4 if every check passed")
+    p.add_argument("--backup", action="store_true",
+                   help="copy the clip to demo/backup_render.mp4 if every check passed; does not update "
+                        "demo/backups.json (make_backups.py --check will flag it: use scripts/make_backups.py)")
     args = p.parse_args()
     report = orchestrator.run(args.clip, run_dir=args.run, render=not args.no_render, backup=args.backup)
     if report["problems"]:
@@ -31,7 +34,8 @@ def main() -> None:
     if "checks" in report:
         print("ALL CHECKS PASSED" if report["ok"] else "SOME CHECKS FAILED")
     if report.get("backup"):
-        print(f"copied to {report['backup']}")
+        print(f"copied to {report['backup']} (demo/backups.json not updated: make_backups.py --check will flag it; "
+              "the stage backups come from scripts/make_backups.py)")
     sys.exit(0 if report["ok"] else 1)
 
 

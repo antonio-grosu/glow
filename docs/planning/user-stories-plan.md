@@ -9,9 +9,9 @@ How to read this file:
 
 1. [System map](#1-system-map): what the code is today
 2. [Gap analysis](#2-gap-analysis-per-story): what each story already has and what is missing
-3. [Enhanced user stories](#3-enhanced-user-stories) US-01 … US-21
-4. [Backend tickets](#4-backend-tickets) BE-01 … BE-23, API contract first
-5. [Frontend tickets](#5-frontend-tickets) FE-01 … FE-20
+3. [Enhanced user stories](#3-enhanced-user-stories) US-01 … US-28
+4. [Backend tickets](#4-backend-tickets) BE-01 … BE-31, API contract first
+5. [Frontend tickets](#5-frontend-tickets) FE-01 … FE-27
 6. [Assignments and Planka placement](#6-assignments-and-planka-placement)
 7. [Assumptions, open questions and risks](#7-assumptions-open-questions-and-risks)
 
@@ -43,13 +43,16 @@ How they map to the stories below:
 | 10. *(team request, 2026-12-12)* Gamified perks with a mascot | **US-19** Play along with Licu, GLOW's mascot · FE-07 rewritten as a constellation |
 | 11. *(added 2026-12-12)* CHOIR, step 4 of the stage demo (CLAUDE.md §10), left out of the first plan | **US-20** One CHOIR clip from many phones at the same chorus |
 | 12. *(added 2026-12-12)* GLOW's LLM planning step (CLAUDE.md §5, milestone 6), left out of the first plan | **US-21** GLOW plans the edit with an LLM, inside the rules |
+| 13. *(added 2026-12-13)* The remaining milestones 7, 9 and 10 (CLAUDE.md §9) | **US-22** CHOIR in the app · **US-23** DIRECTOR highlights · **US-24** ECHO applies edit settings · **US-25** Backups and timings for the demo |
+| 14. *(added 2026-12-13)* CI/CD: no workflows existed, deploys were manual | **US-26** Every change tested before it merges, one-click deploy with a smoke test |
+| 15. *(team request, 2026-12-13)* The UI should look professional, not generated | **US-27** Design system and the fan's demo path · **US-28** The staff screens on the same design system |
 
 Stories were split wherever a team story was over 8 points (INVEST). US-01 is the only story the team did not write. It is
 a technical enabler (accounts and roles) that five of the team's stories need, and it is marked as such.
 
-> **Timing.** The hackathon is today and tomorrow (12–13 Dec 2026, 24 h). The whole plan is 127 ticket points; the
-> **Must** stories are 53. Section 6 proposes the cut line. CHOIR is US-20 and the LLM planning step is US-21. DIRECTOR
-> (CLAUDE.md milestone 7) is still not planned here, but it competes for the same hours.
+> **Timing.** The hackathon is today and tomorrow (12–13 Dec 2026, 24 h). The whole plan is 173 ticket points; the
+> **Must** stories are 66. Section 6 proposes the cut line. Every milestone of CLAUDE.md §9 now has cards: CHOIR (US-20,
+> US-22), the LLM planning step (US-21), DIRECTOR (US-23), ECHO's learning (US-24) and the demo hardening (US-25).
 
 ### Team decisions (2026-12-12)
 
@@ -1188,6 +1191,277 @@ the fan about the edit, fine-tuning, and ECHO's learning loop.
 
 ---
 
+### US-22 · Staff make a CHOIR clip for an event, in the app *(milestone 7)*
+
+**Where it comes from:** the CHOIR agent works from the command line (BE-22), but nobody can start it from the app.
+Added 2026-12-13 for milestone 7.
+
+**Story:** As a **festival staff member**, I want to pick an event and a part of the concert (e.g. the chorus of "Talk")
+and get one CHOIR clip from all the fans' phones, so that the festival's and the artist's accounts get the crowd clip
+without anyone touching the command line.
+
+**Priority:** Should (stage demo step 4 can also use a CHOIR render made from the command line) · **Estimate:** 8 (6) · **Tickets:** BE-24, FE-21
+
+**Acceptance criteria**
+
+1. **Given** I am staff, **when** I open "CHOIR", pick an event and a part (a section of the set list, or a start and end time), **then** I see how many phones cover that part before I start.
+2. **Given** at least 2 phones cover the part, **when** I tap "Fă clipul CHOIR", **then** the studio follows the run live (SYNC → SENT → CHOIR → HOOK → render) and the result shows the clip and the list of phones used, for crediting.
+3. **Given** fewer than 2 phones cover the part, **then** the button is disabled, with the reason ("Doar un telefon a filmat refrenul").
+4. **Given** a CHOIR run of that event is already queued or running, **then** I follow it instead of starting another.
+5. **Given** the finished clip, **then** I can download it, and it appears in the event's CHOIR list.
+6. **Given** a fan calls these endpoints, **then** they answer 403.
+
+**Edge cases and validation**
+
+- Only clips of fans who accepted the terms with the usage clause are used (US-17; Q21: do the terms cover uploaded clips?).
+- A fan's clip that is deleted or still being edited when the run starts is left out, and the report says so.
+
+**Non-functional**
+
+- Performance: the run goes through the same single editing worker as fan clips; the studio shows "În așteptare" while it waits.
+- Privacy: the credit list shows fan labels (`Fan #…`) and linked TikTok handles, never emails.
+
+**Out of scope:** the mosaic layout, choosing phones by hand, CHOIR for crews.
+
+**Dependencies:** BE-22 (the agent, merged), BE-17 (events), BE-04/BE-05 (stored fan clips).
+
+---
+
+### US-23 · DIRECTOR cuts festival highlights from the official cameras *(milestone 7)*
+
+**Where it comes from:** CLAUDE.md §5 (DIRECTOR: "festival-style highlight clips + a moment library POW can use"),
+milestone 7. `glow/agents/director.py` is a stub that raises an error.
+
+**Story:** As the **festival's content team**, I want GLOW to find the night's big moments in the official cameras (the
+drops, the pyro, the loudest crowd) and cut short vertical highlights from them, so that the festival posts its own
+highlights within minutes of a set ending.
+
+**Priority:** Could (CLAUDE.md lists DIRECTOR as lower priority) · **Estimate:** 8 (8) · **Tickets:** BE-25, BE-26
+
+**Acceptance criteria**
+
+1. **Given** an event's official cameras (the reference and any other angles in its metadata), **when** DIRECTOR runs, **then** it writes a moment library: every moment with its master time, kind (drop, pyro, crowd peak, chorus), camera and score.
+2. **Given** the moment library, **then** DIRECTOR renders the top N moments (default 3) as vertical highlight clips of 10–20 s, cut on the beat in the festival's style (style guide §4).
+3. **Given** a highlight, **then** its sound is the official camera's own recording, untouched, and it passes every `glow.verify` check in the new "official highlight" mode (BE-25).
+4. **Given** a highlight clip, **then** it is never mixed into a fan's clip as if it were the fan's (CLAUDE.md §4.2): fan edits keep their own rules.
+5. **Given** a recording with no clear moment, **then** DIRECTOR says so and renders nothing.
+
+**Edge cases and validation**
+
+- A camera that does not cover a moment is never used for it.
+- Pyro is found from sudden brightness, drops from the music map (`glow/music.py`), crowd peaks from the sound's energy; every moment's score comes with its reasons.
+
+**Non-functional**
+
+- Performance: a 1-hour recording analysed in under 5 minutes; the analysis reuses the reference cache (BE-18).
+- Privacy: no face recognition; official cameras only (never CCTV, CLAUDE.md §4.4).
+
+**Out of scope:** POW using the moment library inside fan edits (later), a DIRECTOR screen in the app (later), choosing moments by hand.
+
+**Dependencies:** none for the command line on the synthetic official cameras (stage, drone, behind the artist).
+
+---
+
+### US-24 · ECHO proposes edit settings from what performs, and staff apply them *(milestone 9)*
+
+**Where it comes from:** CLAUDE.md §5 (ECHO: "updated style/edit parameters"), milestone 9. The staff insights panel
+(US-11) shows what performs, but nothing changes the edit rules yet.
+
+**Story:** As a **festival staff member**, I want ECHO to propose new edit settings from what performs (e.g. "open with
+the scream at the drop", "shots of 1–2 s"), with the evidence, and to apply them with one tap, so that GLOW's edits keep
+improving without anyone touching the code.
+
+**Priority:** Should (stage demo step 5 shows the ECHO panel; this makes it do something) · **Estimate:** 8 (8) · **Tickets:** BE-27, FE-22
+
+**Acceptance criteria**
+
+1. **Given** the insights data (real verified stats, or the simulated dataset), **when** ECHO runs, **then** it proposes values for a small set of edit settings:
+   - the order of preferred opening moments (HOOK);
+   - the target shot length and the target clip length (POW);
+   - the share of official cameras at drops, never below the fan's 60% (POW).
+   Each value shows its evidence (groups compared, number of clips, change in median views).
+2. **Given** a group under 5 clips, **then** it never drives a proposal.
+3. **Given** a proposal, **when** a staff member taps "Aplică", **then** the new settings are used by every edit started from then on, and the run reports say which settings version they used.
+4. **Given** a proposal built from simulated data, **then** it is labelled "SIMULAT" everywhere, including in the run reports of the edits that use it.
+5. **Given** the applied settings, **then** every edit still passes the validator: the settings can only move inside the rules (CLAUDE.md §4).
+6. **Given** a bad change, **when** a staff member taps "Revino", **then** the previous version is active again.
+7. **Given** a fan calls these endpoints, **then** they answer 403.
+
+**Edge cases and validation**
+
+- ECHO never applies settings by itself: a staff member always decides.
+- Two staff members applying at once: the last one wins, and the history shows both.
+
+**Non-functional**
+
+- Explainable: every proposal can be read as plain sentences on the dashboard.
+- Audit: every applied version stores who applied it and when.
+
+**Out of scope:** automatic A/B tests, per-fan settings, changing SENT or SYNC.
+
+**Dependencies:** US-11 (insights, merged), BE-14 (edit features).
+
+---
+
+### US-25 · The demo cannot fail: backups for every step and timings on real footage *(milestone 10)*
+
+**Where it comes from:** CLAUDE.md §10 step 6 ("a pre-rendered backup exists for every step") and §7 (the 2-minute
+target). `demo/backup_render.mp4` does not exist yet, and nothing has been timed on real footage.
+
+**Story:** As the **team on stage**, I want a checked backup of every demo step and real timings, so that if the venue's
+network, the server or a run fails, the demo goes on and we know how long each step really takes.
+
+**Priority:** Must (stage demo) · **Estimate:** 8 (7) · **Tickets:** BE-28, BE-29, FE-23
+
+**Acceptance criteria**
+
+1. **Given** the demo footage, **when** the team runs the backup script, **then** it renders and checks a backup for every step of CLAUDE.md §10:
+   - the solo fan edit (`demo/backup_render.mp4`);
+   - a CREW edit;
+   - the CHOIR chorus;
+   - the agents' JSON results that the studio replays.
+   Each passes every `glow.verify` check.
+2. **Given** the backups, **then** a manifest lists each file, the footage it came from, the time it was made, and whether the footage is simulated.
+3. **Given** a run fails on stage, **when** the app falls back, **then** it plays the real backup of that step, labelled "înregistrare de rezervă", never presented as live.
+4. **Given** real footage, **when** the timing script runs, **then** it reports the seconds per step and in total for each clip, against the 2-minute target, in `docs/timings.md`.
+5. **Given** the runbook, **then** anyone on the team can follow the demo step by step, including which backup to show when.
+
+**Edge cases and validation**
+
+- The backups are large video files, so they are not committed: the script writes them to `demo/` (git-ignored), and the runbook says where the copies live (demo laptop, server).
+- A backup made from the synthetic footage is labelled simulated, like the footage (CLAUDE.md §8).
+
+**Non-functional**
+
+- Honesty (CLAUDE.md §4.5): a backup is always labelled as a backup.
+
+**Out of scope:** recording a full video of the demo, load testing the server.
+
+**Dependencies:** the agents (merged), CREW and CHOIR (merged). Real timings need Steze's footage.
+
+---
+
+### US-26 · Every change is tested before it merges, and deploys are one click with a smoke test *(CI/CD)*
+
+**Where it comes from:** the repo has no `.github/workflows/`. The tests and the web build run only when someone runs
+them locally, and deploys are manual (`docs/deploy.md`). With several workers merging in parallel before the stage demo,
+a broken merge would only show up on the server. Added on 2026-12-13.
+
+**Story:** As the **team**, I want every pull request tested automatically and the server deployed with one click and
+checked right after, so that nothing broken reaches `main` or the demo server.
+
+**Priority:** Must (it protects the stage demo) · **Estimate:** 8 (6) · **Tickets:** BE-30, FE-24, BE-31
+
+**Acceptance criteria**
+
+1. **Given** a pull request, **when** it is opened or updated, **then** the backend tests run in the Docker image and the web app is built and tested, and the PR shows a pass or fail for each.
+2. **Given** a failing check, **then** the PR cannot be merged into `main` (branch protection requires the checks).
+3. **Given** a push to `main`, **then** the same checks run on `main`.
+4. **Given** a team member starts "Deploy" in GitHub Actions, **then** the server pulls `main`, rebuilds the image only when it changed, restarts the API, and runs the smoke test against the live address.
+5. **Given** the smoke test fails, **then** the deploy run fails with the failing step, and its log shows the previous commit and the command to go back to it.
+6. **Given** the server, **then** it runs a production setup: no `--reload`, and the code baked into the image instead of the repo folder mounted live.
+
+**Edge cases and validation**
+
+- Tests that need footage are skipped in CI, as they are locally (`tests/conftest.py` `needs_footage`); the CI summary lists how many were skipped.
+- The smoke test's throwaway account and clip are marked as test data, so they never land in the staff queue, perks or ECHO.
+- Two deploys at once: the second waits (one deploy at a time).
+
+**Non-functional**
+
+- Speed: the CI finishes in under 10 minutes, thanks to the Docker layer and npm caches.
+- Security: the server's SSH key is a GitHub secret, scoped to a deploy user that can only update the GLOW folder and restart its container. No secret is printed in a log.
+
+**Out of scope:** deploying every merge automatically (the team decides, Q22), preview servers per PR, rolling back with one click.
+
+**Dependencies:** none. External: an SSH deploy key for the server, added as a GitHub secret (Q22).
+
+---
+
+### US-27 · GLOW looks like a real product: a design system and the fan's demo path
+
+**Where it comes from:** the team (2026-12-13): the current UI "screams AI slop". An audit of `web/src` on 2026-12-13 found:
+- sci-fi HUD frames with corner brackets on 22 panels, with uppercase mono "kicker" labels above them (34 uppercase rules, 62 letter-spacing rules);
+- 98 distinct colours, of which only about 15 are tokens, and 91 separate `font-size` declarations in `e.css`, so there is no type scale;
+- 56 box shadows, 11 text glows, 20 gradients, 11 blurred-glass panels and 48 animations;
+- space metaphors in the copy ("Orbita ta", "Misiune încheiată", "univers") and a 3D universe behind every screen;
+- placeholder numbers that look invented ("214 telefoane", 1.2M views), and the "simulat" label written 219 times in different styles.
+
+The jury includes the festival's own web developer, so the app must look built, not generated.
+
+**Story:** As a **fan** (and as the jury watching the demo), I want GLOW to look like a calm, confident festival product,
+with clear type, few colours and the festival's brand where it counts, so that I trust it with my videos and the demo
+reads as a real product.
+
+**Priority:** Should (stage impression; do it after the Must work) · **Estimate:** 8 (8) · **Tickets:** FE-25, FE-26
+
+**Design direction (proposal, Q23)**
+
+- **Restraint:** one display font and one text font (the current mono only for numbers and times), a 6-step type scale, an 8-px spacing grid, and a small palette as tokens: background, surface, line, text, muted, one accent per festival skin, plus success, warning and error.
+- **The festival's brand where it counts:** the skin's accent (Beach, Please!'s green triangle, NIBIRU's planets) on the primary action and the brand mark, not on every border and glow.
+- **No decoration for its own sake:**
+  - plain panels instead of HUD frames with corner brackets;
+  - no text glows, no glass blur;
+  - shadows only where something floats (menus, dialogs);
+  - motion only where it means something (the GLOW it moment, progress, a perk unlocking).
+- **Plain copy:** say what things are ("Clipurile mele", "Clip nou", "Gata"), not space metaphors. Romanian, short, sentence case; no all-caps labels.
+- **One honest "simulat" badge:** one component, one style, used everywhere something is simulated (CLAUDE.md §4.5), instead of 219 hand-written labels.
+- **The 3D universe:** keep it for the moments it serves (sign-in, and the "GLOW it" dive into the core), and use a calm, flat surface on the other screens (Q23).
+
+**Acceptance criteria**
+
+1. **Given** the app, **then** every colour, font size, spacing and radius comes from the design tokens. A check in CI (or a test) finds no raw hex colours or pixel font sizes outside the token file.
+2. **Given** the screens of the stage demo (sign-in, Clipurile mele, Clip nou, the studio, the result), **then** they use the shared components (button, input, card, badge, tabs, empty state, the "simulat" badge) and no HUD frames.
+3. **Given** a simulated value anywhere, **then** it carries the one "simulat" badge, the same everywhere.
+4. **Given** the copy on those screens, **then** it is plain Romanian: no space metaphors, no all-caps labels, no invented-looking numbers (placeholder figures are clearly placeholder or removed).
+5. **Given** a phone (390 px) and a desktop (1440 px), **then** every demo screen fits without horizontal scrolling, and touch targets are at least 44 px.
+6. **Given** a keyboard or a screen reader, **then** every demo screen can be used, with visible focus and colour contrast at WCAG AA.
+7. **Given** reduced motion, **then** only the essential motion remains.
+
+**Edge cases and validation**
+
+- Both festival skins (Beach, Please! and NIBIRU) work with the same tokens.
+- Existing tests keep passing; behaviour does not change, only the look.
+
+**Non-functional**
+
+- Performance: fewer effects and no universe behind the plain screens make them lighter on phones; measure the first load before and after.
+- Review: before/after screenshots of every demo screen go to the team for a short design review before merging.
+
+**Out of scope:** new features, the staff screens (US-28), Licu's look (US-19), the 3D core's look in the studio, a new logo.
+
+**Dependencies:** none. Coordinate with the open frontend PRs (FE-01, FE-09, FE-10, FE-20): land the tokens and components first, then each screen in its own PR.
+
+---
+
+### US-28 · The staff screens on the same design system
+
+**Story:** As a **festival staff member**, I want the staff screens to be as clear and calm as the fan's, dense where I
+work (lists, numbers) and plain everywhere, so that I can review clips and read the dashboard fast.
+
+**Priority:** Should · **Estimate:** 3 (3) · **Tickets:** FE-27
+
+**Acceptance criteria**
+
+1. **Given** the staff screens (the review queue, "Ce funcționează", events and references, perk codes, CHOIR), **then** they use the design tokens and shared components from US-27, with no HUD frames or glows.
+2. **Given** lists and tables, **then** they are compact and aligned, with numbers in tabular figures and clear empty, loading and error states.
+3. **Given** the dashboard's charts, **then** they use the same palette and keep their values in text (CLAUDE.md §4.5, the "simulat" badge).
+4. **Given** a laptop (1280 px) and a phone (390 px), **then** the staff screens work at both.
+
+**Edge cases and validation**
+
+- Behaviour does not change; the existing staff tests keep passing.
+
+**Non-functional**
+
+- Accessibility: keyboard use, visible focus, contrast at WCAG AA.
+
+**Out of scope:** new staff features.
+
+**Dependencies:** US-27 (FE-25's tokens and components).
+
+---
+
 ## 4. Backend tickets
 
 ### API conventions (apply to every ticket)
@@ -1218,6 +1492,8 @@ the fan about the edit, fine-tuning, and ECHO's learning loop.
 | `013_perk_redemptions.sql` | BE-19 |
 | `014_terms.sql` | BE-20 |
 | `015_password_resets.sql` | BE-21 |
+| `016_choir_runs.sql` | BE-24 |
+| `017_echo_params.sql` | BE-27 |
 
 ### Definition of Done (common to every backend ticket)
 
@@ -2007,6 +2283,246 @@ the fan about the edit, fine-tuning, and ECHO's learning loop.
   - Run without a key, the same command renders the rules' plan, reports `used: "rules"`, and takes the same time as today.
   - The PR reports tokens, cost and the planner's seconds per clip, and shows two clips' captions and reasons side by side with the rules' version.
 
+### BE-24 · CHOIR runs through the API, for staff
+
+- **Parent:** US-22 · **Assignee:** Razvan Pica · **Estimate:** 3 · **Depends on:** BE-22 (CHOIR agent), BE-17 (events), BE-04 (clips); all merged
+- **Description:** staff start a CHOIR run for an event and a part of the concert. It works like crew runs (BE-13,
+  `glow/crew_runs.py`): a `clips` row, the editing worker's queue, the stored events and their stream, the run's files.
+- **Start from:** `glow/crew_runs.py` (the pattern to copy), `glow/orchestrator.py` (`run_choir`), `glow/clips.py`, `glow/events.py`, `glow/festivals.py`, `glow/terms.py` (`has_usage_clause`), `glow/staff_api.py`, `glow/migrations/016_choir_runs.sql` (new), `tests/test_choir_runs.py` (new)
+- **Migration `016_choir_runs.sql`:** `clips.kind` also allows `'choir'` (SQLite: rebuild the table, keeping every row and index); `clips` gains `event_id` for CHOIR runs if it is not there yet.
+- **Contract** (staff only):
+
+  | Method · path | Request | Success | Errors |
+  | --- | --- | --- | --- |
+  | `GET /api/staff/events/{id}/choir/coverage?section=chorus` (or `from_s` and `to_s`) | – | `200 {"part", "phones": 6, "usable": 5, "why_not": null, "why_not_code": null}` | `404`; `400 invalid_request`; `403` |
+  | `POST /api/staff/events/{id}/choir` | `{"part": {"section": "chorus"} \| {"from_s","to_s"}}` | `201 {"id": "<clip id>"}` | `404`; `400 invalid_request`; `409 not_enough_phones` (+ `why_not`, `why_not_code`); `409 choir_run_in_progress` (+ `id`); `403` |
+  | `GET /api/staff/events/{id}/choir` | – | `200 {"runs": [ClipSummary + {"part","credits": [{"fan_label","tiktok","seconds_on_screen"}],"left_out","error_code"}]}` | `404`; `403` |
+  | `GET /api/runs/{id}/events`, `/files/{name}`, `POST /api/runs/{id}/retry`, `GET /api/clips/{id}[/download\|/original\|/poster.jpg]` | – | allowed for every staff member on CHOIR runs; `404` to fans | – |
+
+  Only fan clips whose owner accepted a terms version with the usage clause are used (Q21).
+
+  *Added while building (2026-12-13):* `part` in answers is `{"section","song","artist","from_s","to_s"}` (where the
+  part is on the master timeline; `section`, `song` and `artist` are `null` for a range). A `section` may come with an
+  optional `song` (query `&song=`, or in the body) when several songs have it; without it, CHOIR's own rule picks one.
+  `why_not_code`, as BE-11/BE-13's: `no_phones` ("No phone filmed the chorus of Talk"), `one_phone` ("Only one phone
+  filmed the chorus of Talk"), `too_few_usable` ("Only one of the 3 phones that filmed … can be used: <reasons>"); the
+  app maps the code to Romanian. `400 invalid_request`: a section the event's set list does not know (the detail lists
+  the ones it knows), a range that does not end after it starts, a missing part. In the list: `left_out` (plain lines:
+  clips still being edited, phones whose fan has not accepted the usage clause, …, counted, never named) and
+  `error_code` (`choir_not_possible` when CHOIR refused the phones, e.g. no beat heard in the part). `credits` is `[]`
+  until the run is finished. A failed run can be tried again by any staff member (`409 choir_run_in_progress` while
+  another run of the event is in progress).
+
+  *Privacy (review of PR #77, coordinator's decision following BE-15 and CLAUDE.md §4; the team can loosen it later):*
+  - `fan_label` in `credits` is the run's own: "Fan 1", "Fan 2", … in order of seconds on screen. It is never BE-15's
+    `Fan #<hash>`, so staff cannot tie a credit to that fan's clips in their review queue.
+  - `tiktok` is the `@handle` of a post the fan linked only when the account is verified as theirs (BE-08), as for
+    BE-15's `fan_tiktok`. A checked post only proves the video exists, so `tiktok` is `null` until BE-08's real connect
+    exists; the field stays in the contract.
+  - A fan who takes the usage clause back after the run: their raw video is no longer served
+    (`GET /api/clips/{id}/original` answers `404` and `before_url` is `null` when theirs is the run's "before"), and
+    they are dropped from `credits`. The rendered CHOIR clip stays as it is: whether a finished clip must be re-made or
+    withdrawn is the team's open question (Q21).
+- **Subtasks:**
+  - [ ] Migration 016 (table rebuild, every row kept)
+  - [ ] Coverage: the event's stored fan clips that cover the part, with SYNC `ok`, owners with the usage clause
+  - [ ] Start: refusals in order, videos hard-linked into a staging folder, saved inside `BEGIN IMMEDIATE` (as crew runs)
+  - [ ] The worker runs `orchestrator.run_choir` for `kind = 'choir'`; events, files and download for staff
+  - [ ] The event's CHOIR list with credits from `choir.json`
+  - [ ] Tests: coverage, not enough phones, run in progress, a fan gets 403, restart queues it again
+- **Done when:** a staff account starts a CHOIR run of the synthetic chorus from `curl`, follows its events, downloads the clip (watched and listened to), and the credits list the phones used.
+
+### BE-25 · EDL "official highlight" mode: validator, renderer and verify for clips made only from official cameras
+
+- **Parent:** US-23 · **Assignee:** Antonio Grosu · **Estimate:** 3 · **Depends on:** none
+- **Description:** today every EDL is a fan edit: at least 60% fan footage, and the fan's own sound. DIRECTOR's highlights
+  are made only from official cameras, so the EDL gets a `purpose` with its own rules. Fan edits keep exactly today's rules.
+- **Start from:** `glow/edl.py` (model, `validate`, `compute_metrics`), `glow/render.py`, `glow/verify.py`, `tests/test_edl.py`, `tests/test_render.py`
+- **Contract:**
+  - `EDL.purpose`: `"fan_edit"` (default, today's rules unchanged) or `"official_highlight"`.
+  - In `official_highlight`: every source is `official`; `audio.source` is the official camera whose sound plays; that camera covers every moment used; no fan sources; no near-sound gains. The 60% rule does not apply.
+  - `python -m glow.edl schema` shows the field. Old EDLs without it stay valid as fan edits.
+- **Subtasks:**
+  - [ ] `purpose` in the model, default `fan_edit`
+  - [ ] Validator rules per purpose (fan rules unchanged; official rules above)
+  - [ ] Renderer: the soundtrack from the official camera in `official_highlight`
+  - [ ] Verify: the same frame and sound checks, against the official soundtrack
+  - [ ] Tests: every existing EDL test still passes; a valid official highlight; a fan source refused in it; an official-only fan edit still refused
+- **Done when:** a hand-written official highlight of the synthetic drop renders and passes every `glow.verify` check (watched and listened to), and all existing tests pass unchanged.
+
+### BE-26 · DIRECTOR agent: moment library and highlight clips from the official cameras
+
+- **Parent:** US-23 · **Assignee:** Antonio Grosu · **Estimate:** 5 · **Depends on:** BE-25
+- **Description:** implement `glow/agents/director.py`, today a stub. It scores moments in the official cameras with
+  explainable rules, writes a moment library, and renders the top moments as vertical highlights in the new mode.
+- **Start from:** `glow/agents/director.py` (stub), `glow/music.py` (beats, drops), `glow/refcache.py` (reference cache), `glow/look.py`, `glow/agents/pow.py` (beat-grid and letterbox helpers), `style/beachplease_style.md` §4, `footage/metadata.json` (cameras and roles; drops at 10.0 s and 20.4 s, pyro at 10.0–11.6 s and 20.4–22.0 s), `footage/ground_truth.json`, `tests/test_director.py` (new)
+- **Contract (Python):**
+  - `director.run(metadata_path, run_dir, top_n=3, render=True) -> dict`
+  - It writes `runs/<run_id>/director.json`: `{"agent": "DIRECTOR", "moments": [{"master_s","end_s","kind": "drop" | "pyro" | "crowd_peak" | "chorus","camera","score","reasons"}], "highlights": [{"moment","edl","video","seconds"}]}`, plus `director.png`.
+  - CLI: `python -m glow.agents.director [--metadata footage/metadata.json] [--top 3] [--run runs/x] [--no-render]`.
+- **Rules (v1):**
+  - drops from the music map;
+  - pyro from sudden brightness in a camera;
+  - crowd peaks from the sound's energy;
+  - the chorus from the set list;
+  - moments that overlap are merged.
+  - Each highlight runs 10–20 s on the beat: a bar of build-up, then the moment; the stage camera by default, and the drone or behind-the-artist camera letterboxed at a drop; the sound is the reference camera's own.
+- **Subtasks:**
+  - [ ] Moment detection (drops, pyro, crowd peaks, chorus), with a score and reasons
+  - [ ] Moment library `director.json` and the debug plot
+  - [ ] Highlight EDLs in `official_highlight` mode, on the beat, with the style guide's letterbox at drops
+  - [ ] Render and verify each highlight; CLI
+  - [ ] Tests on the synthetic cameras: both drops and both pyro moments found within 0.2 s of `metadata.json`, none invented; a silent recording gives no moments
+- **Done when:** on the synthetic official cameras, the moment library matches the known drops and pyro, the 3 highlights pass every `glow.verify` check, and they were watched and listened to.
+
+### BE-27 · ECHO learns: proposals of edit settings, staff apply them, POW and HOOK use them
+
+- **Parent:** US-24 · **Assignee:** Razvan Pica · **Estimate:** 5 · **Depends on:** BE-14 (insights, merged)
+- **Description:** ECHO turns the insights into a proposal of edit settings with evidence. A staff member applies it,
+  and POW and HOOK read the active settings, inside the rules. Today's rules are version 0.
+- **Start from:** `glow/agents/echo.py`, `glow/echo_api.py`, `glow/style_params.py` (new: the active settings, with today's values as defaults), `glow/agents/pow.py` and `glow/agents/hook.py` (read the settings; coordinate with Antonio, who owns them), `glow/migrations/017_echo_params.sql` (new), `tests/test_echo_learning.py` (new)
+- **Migration `017_echo_params.sql`:** `echo_params(version PK, params JSON, evidence JSON, simulated, source, festival, proposed_at, applied_by, applied_at, reverted_at)`;
+  `source` / `festival` are the slice a proposal learned from (festival NULL = every festival; both NULL for version 0); version 0 is a row whose params `{}` mean every setting at today's value (`glow/style_params.py` is the only place those
+  values are written). Added while building: `echo_params_log(seq, version, action apply|revert, user_id, at)`, every apply
+  and revert, never changed: the audit and the history. The active version is that log replayed as a stack (apply pushes,
+  unless the version is already active; revert pops; empty = version 0), so two staff applying the same version at once
+  both show, and revert always returns to the version active before. `applied_by` / `applied_at` / `reverted_at` hold the
+  latest of each.
+- **Settings v1** (version 0 = today's rules, so the defaults give exactly today's EDLs):
+
+  | Setting | Bounds | Read by | Version 0 | What it does |
+  | --- | --- | --- | --- | --- |
+  | `hook_order` | the kinds of moment HOOK knows | HOOK | `null`: the strongest moment that fits | the first listed kind with a moment that can open the clip opens it (the strongest of that kind); unlisted kinds after, by strength |
+  | `shot_beats` | 2–4 | POW | 2 | length of the scale shot (drone / crowd cam) at a drop, in beats. **Never proposed by ECHO** (see below) |
+  | `target_duration_s` | 10–60 | POW | `null`: the fan's moments decide | each second POW's window is away from it costs 1.0 (more than any second of content brings), so the window aims at it; it grows only through music or emotion, never through talking today's window leaves out (SENT's talking events); peaks are still never cut, HOOK adds 1–2 s |
+  | `official_share_at_drop` | 0–40%, never pushing the fan under 60% | POW | 0.40 (only the 60% rule limits it) | scale shots are left out, weakest drop first, until official cameras are at most this share; the ending on the fan is then decided again without them; the stage cam over an unusable picture always stays; never adds official footage |
+
+  From ECHO's buckets: clip length `≤15 s` → 12 s, `15–30 s` → 22, `30–60 s` → 45, `> 60 s` → 60; official `0%` → 0,
+  `1–20%` → 0.20, `21–40%` → 0.40. Shot length: no value. The evidence is the whole clip's average shot, which a longer
+  or shorter drone shot does not move (measured: `shot_beats` 3 made every synthetic phone's average shot longer), so
+  `shot_beats` stays at today's 2 in every proposal and its sentence says why. **Follow-up:** a setting that changes the
+  average shot (the number of cuts) needs its own card.
+
+- **Contract** (staff only):
+
+  | Method · path | Request | Success | Errors |
+  | --- | --- | --- | --- |
+  | `POST /api/staff/echo/proposals` | `{"source": "real" \| "simulated", "festival"}` | `201 {"version","params","evidence": [{"setting","value","groups","n","vs_overall","sentence"}],"simulated","source","festival"}` | `409 not_enough_data`; `400 bad_source`; `400 unknown_festival`; `403` |
+  | `POST /api/staff/echo/proposals/{version}/apply` | – | `200 {"active": version}` | `404 not_found`; `403` |
+  | `POST /api/staff/echo/revert` | optional `{"version": N}` | `200 {"active": previous}` | `409 nothing_to_revert`; `409 version_not_active` (+ `"active"`); `403` |
+  | `GET /api/staff/echo/params` | – | `200 {"active": {...}, "history": [...]}` | `403` |
+
+  Every run's `glow.json` records the settings version it used and whether it was simulated:
+  `"style_params": {"version", "simulated", "label": "SIMULAT" | null, "params"}` (solo, crew and CHOIR runs; CREW and CHOIR
+  plan their own cuts, so only `hook_order` changes them).
+  As built: `evidence[].groups` = the dimension's groups compared (`value, label, n, vs_overall, low_sample`); `n` and
+  `vs_overall` are the driving group's, both `null` for a setting that keeps today's value (its sentence says so). A
+  group drives a value only with n ≥ 5 (and, on one festival's slice of the simulated data, the insights headline's 20 in
+  and 20 outside) and `vs_overall` > 1; none for any setting → `409`. `source=real` has no rows yet → `409`.
+  Only `"festival": null` or no `festival` means every festival; anything else must be a festival id (`400`). Every
+  sentence names the slice ("În datele simulate ale festivalului Galaxia, …" / "În datele simulate din toate
+  festivalurile, …"), and the slice is stored with the version.
+  `active` = `{"version","params","evidence","simulated","label","source","festival","proposed_at","applied_at","applied_by": {"id","display_name"} | null}`;
+  `history` = every apply and revert, newest first: `{"version","action": "apply" | "revert","at","by": {"id","display_name"},"simulated","source","festival","params"}`.
+  No email address anywhere. Applying version 0 is allowed (back to today's rules, revertible). A version number past
+  SQLite's range is `404`. **Revert:** the frontend (FE-22) sends `{"version": <the active version it shows>}`, so two
+  staff tapping "Revino" at once undo one version: the second gets `409 version_not_active` with the version that is
+  active now. A revert without a body still works (undoes whatever is active).
+- **Subtasks:**
+  - [ ] `style_params.py`: the active settings with today's values as defaults; bounds enforced
+  - [ ] Proposals from the insights: the best group per setting with n ≥ 5, a sentence per value, the simulated flag
+  - [ ] Apply, revert, history (migration 017)
+  - [ ] POW and HOOK read the settings; `glow.json` records the version
+  - [ ] Tests: the defaults give exactly today's EDLs on the synthetic phones; extreme settings still validate; a group with n < 5 never drives a proposal; apply and revert
+- **Done when:** a simulated proposal is applied from `curl`, the next edit of `fan_01` uses it (its `glow.json` says so) and passes every `glow.verify` check (watched); revert restores today's edit exactly.
+
+### BE-28 · Backups of every demo step, with a manifest and the demo runbook
+
+- **Parent:** US-25 · **Assignee:** Razvan Pica · **Estimate:** 3 · **Depends on:** none (agents, CREW and CHOIR are merged)
+- **Description:** one script that renders and checks a backup of every demo step, writes a manifest, and the runbook
+  that says what to show when.
+- **Start from:** `scripts/make_backups.py` (new), `glow/orchestrator.py` (`run`, `run_crew`, `run_choir`), `glow/run.py` (`--backup`), `scripts/smoke_test.sh`, `docs/deploy.md`, `docs/demo-runbook.md` (new), `demo/`
+- **Contract:**
+  - `python scripts/make_backups.py [--footage synthetic|real]` writes into `demo/`:
+    - `backup_render.mp4` (the solo `fan_01` edit), `backup_crew.mp4`, `backup_choir.mp4`;
+    - each run's JSON (`sync`, `sent`, `pow`, `hook`, `edl`) for the studio's replay;
+    - `backups.json`: file, footage, made at, `simulated`, the `glow.verify` result.
+  - It refuses to write a backup that fails a check.
+- **Subtasks:**
+  - [ ] The script: the three runs, verify, copy into `demo/`, the manifest
+  - [ ] JSON results packed for the studio's replay (the web app's placeholder format)
+  - [ ] `docs/demo-runbook.md`: every demo step, what to click, the backup for each, where the copies live (demo laptop, server)
+  - [ ] Watch and listen to the three backups
+- **Done when:** on the synthetic footage the script writes the three backups and the manifest, every backup passes `glow.verify`, all three were watched and listened to, and a teammate followed the runbook once.
+
+### BE-29 · Timings on real footage against the 2-minute target
+
+- **Parent:** US-25 · **Assignee:** Razvan Pica · **Estimate:** 2 · **Depends on:** Steze's real footage
+- **Description:** time the whole chain on the real footage, clip by clip and step by step, on the demo laptop and on the server.
+- **Start from:** `scripts/timings.py` (new), `glow/orchestrator.py` (the `seconds` in each report), `scripts/refcache_bench.py` (for the cache's effect), `docs/timings.md` (new)
+- **Subtasks:**
+  - [ ] The script: run every real clip, collect each step's seconds, with an empty and a warm reference cache
+  - [ ] `docs/timings.md`: a table per machine (laptop, server) against the 2-minute target, with the slowest step named
+  - [ ] Note on the card while the footage is still with Steze
+- **Done when:** `docs/timings.md` has real numbers from both machines, and any clip over 2 minutes is named with its slowest step.
+
+### BE-30 · CI for the backend: tests in the Docker image on every PR and push to main
+
+- **Parent:** US-26 · **Assignee:** Razvan Pica · **Estimate:** 2 · **Depends on:** none
+- **Description:** a GitHub Actions workflow that builds the Docker image (cached) and runs `pytest` and the doctor
+  check in it, on every pull request and every push to `main`. Then require it before merging.
+- **Start from:** `.github/workflows/backend.yml` (new), `Dockerfile`, `docker-compose.yml`, `pytest.ini`, `tests/conftest.py` (`needs_footage`), `glow/doctor.py`, `README.md` (add the badge and how CI works)
+- **Contract:**
+  - Triggers: `pull_request`, and `push` to `main`.
+  - Job `backend`: build the image with the GitHub Actions cache, then `docker compose run --rm glow pytest -q` and `docker compose run --rm glow python -m glow.doctor`.
+  - The doctor's `footage` warning is allowed in CI (there is no footage); any other failure fails the job.
+  - The job summary shows the counts of passed, skipped and failed tests.
+- **Subtasks:**
+  - [ ] Workflow with the cached image build
+  - [ ] `pytest` and `glow.doctor` in the container; the footage warning allowed, everything else fatal
+  - [ ] Test counts in the job summary
+  - [ ] Branch protection on `main`: require the `backend` check (a repo admin does this; Antonio)
+  - [ ] README: the badge, and what CI does and does not cover (footage tests)
+- **Done when:** a test PR with a deliberately failing test is red and cannot be merged; reverted, it goes green; the run takes under 10 minutes with a warm cache.
+
+### BE-31 · One-click deploy to the server, with the smoke test and a production setup
+
+- **Parent:** US-26 · **Assignee:** Razvan Pica · **Estimate:** 3 · **Depends on:** BE-30
+- **Description:** a manual "Deploy" workflow that updates the server over SSH, restarts GLOW and runs the smoke test
+  against the live address. It also adds a production compose setup, so the server stops running the development
+  setup (`--reload`, the repo folder mounted live).
+- **Start from:** `.github/workflows/deploy.yml` (new), `docker-compose.yml`, `docker-compose.prod.yml` (new), `Dockerfile`, `scripts/smoke_test.sh`, `docs/deploy.md`, `glow/users.py` and `glow/assign.py` (test accounts kept out of the staff queue)
+- **Contract:**
+  - Trigger: `workflow_dispatch` (a "Run workflow" button), with a `ref` input (default `main`). One deploy at a time (`concurrency`).
+  - Steps:
+    1. SSH with the deploy key from GitHub secrets;
+    2. note the current commit;
+    3. `git fetch` and check out the ref;
+    4. `docker compose -f docker-compose.yml -f docker-compose.prod.yml build` on every deploy, then `up -d`.
+       *(Changed 2026-12-13, while building it: the first version said "build only when the Dockerfile or
+       `requirements.txt` changed". With the code baked into the image (no source mount, below), a deploy that changes
+       only `glow/` would then keep running the old code. Docker's layer cache keeps the build cheap: only the
+       `COPY glow/ …` layers are rebuilt, unless `requirements.txt` changed.)*
+    5. wait for `/health`;
+    6. run `scripts/smoke_test.sh https://glow.grosu-development.com`.
+  - On failure, the log ends with the previous commit and the exact command to go back to it.
+  - *(Added 2026-12-13, after PR #84's review.)* Only reviewed code: the ref must be a commit merged into `main`
+    (`main`, a commit or a tag on it; any other branch is refused, exit 3, before any change), because a key that
+    deploys any branch equals push access plus root on the server through the docker group; the team can widen it
+    later knowingly. The forced command and the deploy logic are installed once outside the repo, owned by root
+    (`/usr/local/lib/glow/`), and re-installed by hand when a reviewed PR changes them. The job runs only from `main`
+    (`if: github.ref == 'refs/heads/main'`), in the `production` Environment, which holds the secrets and allows only
+    `main`. A target older than the production setup is refused; going back to one is a hand procedure.
+  - `docker-compose.prod.yml`: uvicorn without `--reload`, the code from the image (no source mount), only `runs/` and `footage/` mounted, and the server's own override for environment switches (`docs/deploy.md` §2).
+  - Smoke data: the smoke test's account is marked as a test account (an email pattern, or a flag set by the CLI). Its clips are never assigned to staff and never count for perks or ECHO.
+- **Subtasks:**
+  - [ ] `docker-compose.prod.yml` (no reload, no source mount) and its section in `docs/deploy.md`
+  - [ ] Deploy workflow: SSH secret, previous commit noted, build (layer cache), `up -d`, wait for `/health`, smoke test
+  - [ ] One deploy at a time; a clear failure message with the commit to go back to
+  - [ ] Smoke test data kept out of the staff queue, perks and ECHO
+  - [ ] `docs/deploy.md`: how to deploy from GitHub, how to go back, how to set up the deploy key (Q22)
+- **Done when:** a deploy of `main` from the GitHub button passes the smoke test on the live server; a deploy of a deliberately broken commit fails at the smoke test and its log shows how to go back; the smoke clip is not in any staff queue.
+
 ---
 
 ## 5. Frontend tickets
@@ -2359,6 +2875,104 @@ the fan about the edit, fine-tuning, and ECHO's learning loop.
   - [ ] Tests: step mapping, reasons with and without the LLM
 - **Done when:** in Chrome (desktop and 390 px), a live run shows the planning step and the reasons; a run without the LLM shows the rules' reasons and the note.
 
+### FE-21 · Staff: make a CHOIR clip for an event
+
+- **Parent:** US-22 · **Assignee:** Steze Stez · **Estimate:** 3 · **API:** BE-24
+- **Description:** a staff screen to pick an event and a part of the concert, see the coverage, start a CHOIR run,
+  follow it in the studio, and see the result with its credits.
+- **Start from:** `web/src/e/screens/staff/` (new `Choir.tsx`), `web/src/shared/router.ts`, `web/src/shared/pipeline.ts` (a CHOIR pipeline: SYNC → SENT → CHOIR → HOOK), `web/src/e/screens/Studio.tsx`, `web/src/e/screens/Result.tsx` (the existing CHOIR result), `web/src/shared/data.ts` (the placeholder CHOIR clip), `web/src/shared/mocks/`
+- **Subtasks:**
+  - [ ] Mocks from the BE-24 contract
+  - [ ] `#/staff/choir`: event picker, part (set-list sections or times), live coverage ("5 telefoane acoperă refrenul")
+  - [ ] Start, then follow the run in the studio with the CHOIR pipeline; follow an existing run on `choir_run_in_progress`
+  - [ ] Result: the clip, the credits list, download; the event's CHOIR list
+  - [ ] Remove the `completion` value from the placeholder CHOIR clip in `data.ts` (team decision Q7)
+  - [ ] Tests
+- **Done when:** in Chrome (desktop and 390 px), a staff account makes a CHOIR clip of the synthetic chorus, follows it live, and downloads it with its credits.
+
+### FE-22 · Staff dashboard: "ECHO recomandă", apply and revert
+
+- **Parent:** US-24 · **Assignee:** Steze Stez · **Estimate:** 3 · **API:** BE-27
+- **Description:** on the staff dashboard, ECHO's proposal as plain sentences with evidence, an "Aplică" button, the
+  active settings, the history and "Revino".
+- **Start from:** `web/src/e/screens/staff/Insights.tsx`, `web/src/shared/mocks/`, `web/src/shared/api.ts`
+- **Subtasks:**
+  - [ ] Mocks from the BE-27 contract (real, simulated, not enough data)
+  - [ ] "ECHO recomandă": one card per setting, with its sentence, the groups compared and n; "SIMULAT" when simulated
+  - [ ] "Aplică" with a confirmation; the active settings; the history with who applied what and when; "Revino"
+  - [ ] `not_enough_data` copy
+  - [ ] Tests
+- **Done when:** in Chrome, a staff account generates a simulated proposal, applies it, sees it active and labelled SIMULAT, and reverts it.
+
+### FE-23 · Backup playback on stage, labelled "înregistrare de rezervă"
+
+- **Parent:** US-25 · **Assignee:** Steze Stez · **Estimate:** 2 · **API:** none (`demo/backups.json` and the backup files, served next to the app)
+- **Description:** when a run fails or the backend cannot be reached during the demo, the app plays the real backup of
+  that step instead of the placeholder media, always labelled as a backup.
+- **Start from:** `web/src/shared/backend.ts` (the simulated fallback), `web/src/shared/media.ts`, `web/src/e/screens/Result.tsx`, `web/src/e/core/CoreStudio.tsx`, `web/public/media/`
+- **Subtasks:**
+  - [ ] Read `backups.json`; map each demo step (solo, CREW, CHOIR) to its backup
+  - [ ] In the fallback, play the backup and replay its JSON in the studio; label "înregistrare de rezervă" everywhere it shows
+  - [ ] Keep the placeholder media when there are no backups
+  - [ ] Tests: fallback picks the right backup; the label always shows
+- **Done when:** in Chrome, with the backend stopped, each demo step plays its real backup with the label, and with no backups the placeholder still works.
+
+### FE-24 · CI for the web app: type check, build and tests on every PR
+
+- **Parent:** US-26 · **Assignee:** Steze Stez · **Estimate:** 1 · **API:** none
+- **Description:** a GitHub Actions job that installs the web app's dependencies (cached) and runs the type check, the
+  production build and the Vitest tests on every pull request and push to `main`.
+- **Start from:** `.github/workflows/web.yml` (new), `web/package.json` (`build`: `tsc --noEmit && vite build`; `test`: `vitest run`), `web/package-lock.json`
+- **Subtasks:**
+  - [ ] Workflow: `npm ci` with the npm cache, in `web/`
+  - [ ] `npm run build` and `npm test`; any failure fails the job
+  - [ ] Branch protection: also require the `web` check (with BE-30's)
+- **Done when:** a test PR with a TypeScript error is red and cannot be merged; fixed, it goes green.
+
+### FE-25 · Design system: tokens, type scale and the shared components
+
+- **Parent:** US-27 · **Assignee:** Steze Stez · **Estimate:** 3 · **API:** none
+- **Description:** the foundation every screen will use: tokens for colour, type, spacing, radius and motion, a small
+  set of components, and one "simulat" badge, documented on one page.
+- **Start from:** `web/src/e/e.css` (603 lines, today's tokens `--bg`, `--ink`, `--acc`…), `web/src/e/core/core.css`, `web/src/main.tsx` (font imports: Archivo, Space Grotesk, JetBrains Mono), `web/src/e/App.tsx` (`Hud`, `SkinSwitch`), `web/src/design/` (new: `tokens.css`, components), `web/package.json`
+- **Subtasks:**
+  - [ ] Audit with screenshots: every demo screen at 390 px and 1440 px, before any change (kept for the before/after review)
+  - [ ] `tokens.css`: palette (background, surface, line, text, muted, accent per skin, success, warning, error), a 6-step type scale, 8-px spacing, radii, motion durations; both festival skins
+  - [ ] Two fonts at most (one display, one text; mono only for numbers and times); drop the unused imports
+  - [ ] Components: Button (primary, secondary, quiet), Input, Card, Badge, Tabs, EmptyState, Dialog, and the one `SimulatedBadge`
+  - [ ] A check (a Vitest test, or a lint script in FE-24's CI) that fails on raw hex colours or pixel font sizes outside `tokens.css`
+  - [ ] A short `web/src/design/README.md` with the tokens and components, and when to use each
+- **Done when:** the tokens and components are merged with their docs, the check runs, and both skins render the component page correctly in Chrome (screenshots in the PR).
+
+### FE-26 · The fan's demo screens on the design system: sign-in, my clips, upload, studio, result
+
+- **Parent:** US-27 · **Assignee:** Steze Stez · **Estimate:** 5 · **API:** none
+- **Description:** rework the screens of the stage demo with the tokens and components: plain panels instead of HUD
+  frames, plain copy, one "simulat" badge, the universe only where it serves.
+- **Start from:** `web/src/e/screens/Login.tsx`, `Clips.tsx`, `Upload.tsx`, `Studio.tsx`, `Result.tsx`, `Perks.tsx`, `web/src/e/App.tsx` (`TopBar`, `Hud`), `web/src/e/universe.ts` (which screens show it), `web/src/shared/data.ts` (placeholder numbers and ambient lines), `web/src/e/e.css`
+- **Subtasks:**
+  - [ ] Replace `Hud` frames and kickers with Card and plain headings on these screens; remove text glows, glass blur and decorative gradients
+  - [ ] Copy pass in Romanian: no space metaphors ("Orbita ta", "Misiune încheiată"), no all-caps labels, sentence case; placeholder numbers removed or clearly marked
+  - [ ] The universe only behind sign-in and the "GLOW it" moment (Q23); a calm surface elsewhere
+  - [ ] Every simulated value through `SimulatedBadge`
+  - [ ] Layout at 390 px and 1440 px; 44-px touch targets; visible focus; contrast at WCAG AA; reduced motion
+  - [ ] Before/after screenshots of each screen for the team's design review
+- **Done when:** the five demo screens match the design system in real Chrome at 390 px and 1440 px, the team approved the before/after screenshots, and every existing test still passes.
+
+### FE-27 · The staff screens on the design system
+
+- **Parent:** US-28 · **Assignee:** Steze Stez · **Estimate:** 3 · **API:** none
+- **Description:** the staff screens with the same tokens and components: compact lists, tabular numbers, calm charts,
+  one "simulat" badge.
+- **Start from:** `web/src/e/screens/staff/` (`Queue.tsx`, `Insights.tsx`, `Events.tsx`, `EventForm.tsx`, `ReferenceUpload.tsx`, `Redeem.tsx`, and the CHOIR screen from FE-21), `web/src/design/` (from FE-25)
+- **Subtasks:**
+  - [ ] Replace HUD frames with Card and Table; tabular figures for numbers; compact rows
+  - [ ] Dashboard charts on the token palette, with values in text and the `SimulatedBadge`
+  - [ ] Empty, loading and error states with the shared EmptyState
+  - [ ] Layout at 1280 px and 390 px; keyboard use, focus, contrast
+  - [ ] Before/after screenshots for the team's review
+- **Done when:** every staff screen uses the design system in Chrome at 1280 px and 390 px, the team approved the screenshots, and the staff tests still pass.
+
 ---
 
 ## 6. Assignments and Planka placement
@@ -2413,21 +3027,36 @@ Each person owns one coherent area, so nobody alternates between unrelated ticke
 | BE-21 Password reset by email | 2 | | ✔ | | |
 | BE-22 CHOIR agent (montage) | 5 | ✔ | | | |
 | BE-23 LLM planning step (EDL by tool call, fallback to rules) | 5 | ✔ | | | |
+| BE-24 CHOIR runs through the API | 3 | | ✔ | | |
+| BE-25 EDL official highlight mode | 3 | ✔ | | | |
+| BE-26 DIRECTOR agent | 5 | ✔ | | | |
+| BE-27 ECHO proposals, apply and revert | 5 | | ✔ | | |
+| BE-28 Demo backups, manifest, runbook | 3 | | ✔ | | |
+| BE-29 Timings on real footage | 2 | | ✔ | | |
+| BE-30 CI for the backend | 2 | | ✔ | | |
+| BE-31 One-click deploy + smoke test + production setup | 3 | | ✔ | | |
 | FE-17 Forgot-password and reset screens | 2 | | | ✔ | |
 | FE-18 Licu, the mascot | 3 | | | ✔ | |
 | FE-19 Glow levels, quests, celebration, share card | 3 | | | | ✔ |
 | FE-20 Planning step + "De ce așa" | 2 | | | | ✔ |
-| **Total** | **127** | **41** | **31** | **26** | **29** |
+| FE-21 Staff CHOIR screen | 3 | | | | ✔ |
+| FE-22 "ECHO recomandă" on the dashboard | 3 | | | | ✔ |
+| FE-23 Backup playback on stage | 2 | | | | ✔ |
+| FE-24 CI for the web app | 1 | | | | ✔ |
+| FE-25 Design system: tokens, type, components | 3 | | | | ✔ |
+| FE-26 Fan demo screens on the design system | 5 | | | | ✔ |
+| FE-27 Staff screens on the design system | 3 | | | | ✔ |
+| **Total** | **173** | **49** | **49** | **26** | **49** |
 
-Backend 72 points, frontend 55. David and Steze differ by 3 points. Antonio has 10 more than Razvan because of CHOIR (BE-22) and the LLM planning step (BE-23): both can start now, while most of his other cards wait on BE-02. If Razvan frees up first, BE-23 can move to him.
+Backend 98 points, frontend 75. Antonio and Razvan have 49 each. Frontend cards are Steze's since 12 Dec, so Steze has 23 more than David; FE-26 (the fan's demo screens, David's area) can move to David if he is free.
 
 ### Priority and the cut line (24-hour hackathon)
 
 | Order | Stories | Points | Why |
 | --- | --- | --- | --- |
-| **1 · Must** | US-01, US-17, US-14, US-02, US-03, US-11, US-20, US-21 | 53 | The demo flow (CLAUDE.md §10: upload → live agents → before/after) on real accounts. Fans accept the terms, and a staff member uploads the event's reference first, because no fan upload works without one. Plus the ECHO panel the demo script requires. |
-| **2 · Should** | US-04, US-05 (simulated provider), US-13, US-15, US-18, US-08, US-09, US-10, US-12 | 50 | Measurable reach on stage (link + stats, GLOW vs posts without GLOW), speed at scale (cache), CREW (milestone 7), and the staff queue the festival can use right away |
-| **3 · Could** | US-06, US-07, US-19, US-16 | 24 | Need TikTok's sandbox or review (US-06), and the festival's approval of real perks (US-07, US-16). US-19 (Licu) builds on US-07, but Licu alone is a good pitch moment: worth a slot if the Must work is done early. |
+| **1 · Must** | US-01, US-17, US-14, US-02, US-03, US-11, US-20, US-21, US-25, US-26 | 66 | The demo flow (CLAUDE.md §10: upload → live agents → before/after) on real accounts. Fans accept the terms, and a staff member uploads the event's reference first, because no fan upload works without one. Plus the ECHO panel the demo script requires. |
+| **2 · Should** | US-04, US-05 (simulated provider), US-13, US-15, US-18, US-08, US-09, US-10, US-12, US-22, US-24, US-27, US-28 | 75 | Measurable reach on stage (link + stats, GLOW vs posts without GLOW), speed at scale (cache), CREW (milestone 7), and the staff queue the festival can use right away |
+| **3 · Could** | US-06, US-07, US-19, US-16, US-23 | 32 | Need TikTok's sandbox or review (US-06), and the festival's approval of real perks (US-07, US-16). US-19 (Licu) builds on US-07, but Licu alone is a good pitch moment: worth a slot if the Must work is done early. |
 
 - **Must work per person:** Antonio 16 (BE-03, BE-04, BE-05, BE-14, BE-17), Razvan 6 (BE-01, BE-02, BE-20), David 11 (FE-01, FE-02, FE-03, FE-16), Steze 8 (FE-11, FE-14).
 - Razvan and Steze then start the Should stories (BE-21, BE-06, BE-07, BE-16; FE-04, FE-05) against the mocks.
@@ -2438,9 +3067,9 @@ Backend 72 points, frontend 55. David and Steze differ by 3 points. Antonio has 
 
 | Board | Cards | List |
 | --- | --- | --- |
-| **User Stories** | US-01 … US-21 (21 cards, unassigned) | **Backlog** |
-| **Backend** | BE-01 … BE-23 (23 cards) | **Backlog** |
-| **Frontend** | FE-01 … FE-20 (20 cards) | **Backlog** |
+| **User Stories** | US-01 … US-28 (28 cards, unassigned) | **Backlog** |
+| **Backend** | BE-01 … BE-31 (31 cards) | **Backlog** |
+| **Frontend** | FE-01 … FE-27 (27 cards) | **Backlog** |
 
 - Story cards hold: the story, acceptance criteria (also as card tasks), edge cases, non-functional requirements, out of scope, assumptions and open questions, and a "Tickets" section linking the BE/FE cards.
 - Ticket cards hold: the parent story link, priority, estimate, assignee, description, contract, start-from paths, and the common and specific Definition of Done; subtasks as card tasks.
@@ -2451,7 +3080,7 @@ Backend 72 points, frontend 55. David and Steze differ by 3 points. Antonio has 
 
 Planka was synced with this plan on 2026-12-12 (all story and ticket cards checked one by one against this file).
 The team's own additions on the boards (the "In progress", "In Review" and "Done" lists, and notes) are left alone.
-US-19, FE-18 and FE-19 (Licu and the gamified perks), the new FE-07, US-20 with BE-22 (CHOIR), and US-21 with BE-23 and FE-20 (the LLM planning step) were added after that sync, the same day.
+US-19, FE-18 and FE-19 (Licu and the gamified perks), the new FE-07, US-20 with BE-22 (CHOIR), and US-21 with BE-23 and FE-20 (the LLM planning step) were added after that sync, the same day; US-22 … US-25 (milestones 7, 9 and 10) US-26 (CI/CD) and US-27 … US-28 (the UI redesign) on 2026-12-13.
 
 ---
 
@@ -2508,6 +3137,8 @@ US-19, FE-18 and FE-19 (Licu and the gamified perks), the new FE-07, US-20 with 
 | Q18 | Will references always be files uploaded during or after the night, or do we later need to ingest a live stream? Who uploads them, and how soon after a set? | US-14 |
 | Q19 | Who writes the terms' legal text, including the usage clause? | US-17 |
 | Q21 | CHOIR shows many fans' clips on the festival's accounts. Do the terms (US-17) cover using the uploaded clips, not only GLOW's edits, in a CHOIR montage? | US-20 |
+| Q22 | CI/CD: who creates the server's deploy user and SSH key and adds it as a GitHub secret? Should deploys stay a manual button during the hackathon (the plan's default), or run on every merge to `main`? | US-26 |
+| Q23 | UI redesign: keep the 3D universe behind every screen, or only behind sign-in and the "GLOW it" moment (the plan's proposal)? Who approves the before/after screenshots? | US-27 |
 | Q20 | Licu the firefly: does the team like the name and the look (US-19)? Does the festival allow its name and colours on the share cards? | US-19 |
 
 ### Risks
