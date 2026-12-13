@@ -86,6 +86,63 @@ def test_the_workflow_pins_the_host_key_and_never_prints_the_key():
     assert "rm -f ~/.ssh/deploy_key" in code
 
 
+def step_body(name: str) -> str:
+    """The `run: |` block of the workflow step with this name, dedented: the script GitHub writes to a file and runs."""
+    raw = WORKFLOW.splitlines()
+    start = next(i for i, line in enumerate(raw) if line.strip() == f"- name: {name}")
+    run_at = next(i for i in range(start + 1, len(raw)) if raw[i].strip() == "run: |")
+    key_indent = len(raw[run_at]) - len(raw[run_at].lstrip())
+    body = []
+    for line in raw[run_at + 1:]:
+        if line.strip() and len(line) - len(line.lstrip()) <= key_indent:
+            break
+        body.append(line)
+    indent = min(len(line) - len(line.lstrip()) for line in body if line.strip())
+    return "\n".join(line[indent:] for line in body) + "\n"
+
+
+def github_shell() -> list[str]:
+    """How GitHub runs the deploy job's steps: `shell: bash` (job defaults) is bash with pipefail; with no shell set,
+    GitHub runs `bash -e {0}`, without pipefail (GitHub's workflow syntax, `defaults.run.shell`)."""
+    job = WORKFLOW[WORKFLOW.index("\njobs:"):]
+    if re.search(r"^    defaults:\n      run:\n        shell: bash$", job, re.M):
+        return ["bash", "--noprofile", "--norc", "-eo", "pipefail"]
+    return ["bash", "-e"]
+
+
+DEPLOY_STEP = "Deploy on the server (scripts/deploy.sh)"
+SHELLS = {"bash -e": ["bash", "-e"], "shell: bash": ["bash", "--noprofile", "--norc", "-eo", "pipefail"]}
+
+
+def run_deploy_step(tmp_path: Path, shell: list[str], ssh_exit: int) -> subprocess.CompletedProcess:
+    """The deploy step's body exactly as written in the workflow, run the way GitHub runs it (a script file), with a
+    fake ssh first on PATH that prints a deploy log and exits with ssh_exit."""
+    fake = tmp_path / "bin"
+    fake.mkdir(exist_ok=True)
+    (fake / "ssh").write_text(f"#!/bin/sh\necho 'DEPLOY FAILED at step smoke test'\nexit {ssh_exit}\n")
+    (fake / "ssh").chmod(0o755)
+    script = tmp_path / "step.sh"
+    script.write_text(step_body(DEPLOY_STEP))
+    return subprocess.run([*shell, str(script)], capture_output=True, text=True, timeout=30, env={
+        "PATH": f"{fake}:{os.environ['PATH']}", "HOME": str(tmp_path), "RUNNER_TEMP": str(tmp_path),
+        "DEPLOY_HOST": "server.test", "DEPLOY_USER": "glow-deploy", "DEPLOY_PORT": "", "REF": "main"})
+
+
+@pytest.mark.parametrize("ssh_exit", [1, 3, 255])   # deploy failed; refused before any change; ssh could not connect
+def test_a_failed_deploy_fails_the_workflow_step(tmp_path, ssh_exit):
+    """The step pipes ssh into tee: without pipefail its exit code is tee's, 0, and a failed deploy is a green run."""
+    result = run_deploy_step(tmp_path, github_shell(), ssh_exit)     # the shell the job really gets
+    assert result.returncode == ssh_exit, (github_shell(), result.stdout, result.stderr)
+    assert "DEPLOY FAILED" in (tmp_path / "deploy.log").read_text()  # the log is still kept for the summary
+    for shell in SHELLS.values():                                     # and it fails under either shell
+        assert run_deploy_step(tmp_path, shell, ssh_exit).returncode == ssh_exit, shell
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_good_deploy_is_a_green_step(tmp_path, shell):
+    assert run_deploy_step(tmp_path, SHELLS[shell], 0).returncode == 0
+
+
 def test_the_ref_rule_is_the_same_in_the_workflow_and_both_scripts():
     rule = "^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$"
     for text in (WORKFLOW, DEPLOY.read_text(), DEPLOY_SSH.read_text()):

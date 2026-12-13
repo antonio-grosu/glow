@@ -32,6 +32,11 @@ jobs:
     name: Deploy ${{ inputs.ref }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # `shell: bash` makes GitHub run every step with `bash --noprofile --norc -eo pipefail`. Without it, a step runs
+    # under `bash -e`, with no pipefail: `ssh … | tee` would take tee's exit code, and a failed deploy would be green.
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Check the ref
         env:
@@ -67,6 +72,8 @@ jobs:
           done
           # StrictHostKeyChecking=yes: only the host keys in DEPLOY_KNOWN_HOSTS are accepted. The server's forced
           # command reads the ref from the command line and runs scripts/deploy.sh with it.
+          # pipefail (also set by the job's shell): the step fails with ssh's exit code, not tee's.
+          set -o pipefail
           ssh -T -i ~/.ssh/deploy_key -p "${DEPLOY_PORT:-22}" \
             -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o ConnectTimeout=20 -o ServerAliveInterval=30 \
