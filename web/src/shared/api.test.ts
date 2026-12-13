@@ -59,6 +59,13 @@ describe('apiFetch', () => {
     expect(location.hash).toBe('#/login');
   });
 
+  it("on 401 forgets the signed-out fan's upload", async () => {
+    setState({ upload: { clipId: 'local-1', file: new File(['a'], 'a.mp4'), festival: 'beachplease', recordedAt: null, run: null } });
+    fetchMock.mockResolvedValue(json(401, { detail: 'signed out', code: 'not_signed_in' }));
+    await expect(apiFetch('/api/clips')).rejects.toMatchObject({ status: 401 });
+    expect(getState().upload).toBeNull();
+  });
+
   it('on 401 during sign-in stays on the login screen and keeps the remembered route', async () => {
     sessionStorage.setItem('glow.returnTo', '#/upload');
     location.hash = '#/login';

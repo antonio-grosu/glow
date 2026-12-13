@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RETURN_ROUTE_KEY } from './api';
 import { canOpen, enterDemo, initialsOf, looksLikeEmail, minutesToWait, passwordRules, redirectFor, restoreSession, signOut, type User } from './auth';
+import type { ClipUpload } from './backend';
 import { parse } from './router';
 import { getState, setState } from './store';
 
 const fan: User = { id: 'u_1', role: 'fan', display_name: 'Andra Popescu', email_masked: 'a•••@gmail.com' };
 const staff: User = { id: 'u_2', role: 'staff', display_name: null, email_masked: 'm•••@glow.ro' };
+const fanUpload = (): ClipUpload => ({ clipId: 'local-1', file: new File(['a'], 'fan-a.mp4', { type: 'video/mp4' }), festival: 'beachplease', recordedAt: null, run: null });
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -117,6 +119,42 @@ describe('signOut', () => {
     await signOut(true);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(getState().user).toBeNull();
+  });
+
+  it("forgets the fan's upload, so the next fan cannot open their studio clip", async () => {
+    setState({ user: fan, upload: fanUpload() });
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+    await signOut(false);
+    expect(getState().upload).toBeNull();
+    setState({ user: { ...fan, id: 'u_3' } });
+    expect(getState().upload?.clipId).not.toBe('local-1');   // Studio plays its own file only when upload.clipId matches
+  });
+
+  it('forgets the upload even when the server cannot be reached', async () => {
+    setState({ user: fan, upload: fanUpload() });
+    fetchMock.mockRejectedValue(new TypeError('offline'));
+    await expect(signOut(false)).rejects.toThrow();
+    expect(getState()).toMatchObject({ user: null, upload: null });
+  });
+});
+
+describe('per-fan state', () => {
+  it('goes when another account signs in, without a sign-out in between', () => {
+    setState({ user: fan, upload: fanUpload() });
+    setState({ user: staff });
+    expect(getState().upload).toBeNull();
+  });
+
+  it('stays while the same user is updated (badges, terms, TikTok)', () => {
+    setState({ user: fan, upload: fanUpload() });
+    setState({ user: { ...fan, badges: [] } });
+    expect(getState().upload?.clipId).toBe('local-1');
+  });
+
+  it('an upload set together with the user is kept', () => {
+    setState({ user: null });
+    setState({ user: fan, upload: fanUpload() });
+    expect(getState().upload?.clipId).toBe('local-1');
   });
 });
 
