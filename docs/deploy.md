@@ -50,6 +50,11 @@ it every edit is planned by the rules and the run report says "plan: reguli". To
 (this prints only `True` or `False`):
 `docker compose run --rm glow python -c "import os; print(bool(os.environ.get('ANTHROPIC_API_KEY')))"`.
 
+`GLOW_PLAN_TIMEOUT_S` (optional, seconds) is how long the planning step may take per clip, every try included; empty or
+not a positive number means the default, 20 s. When it runs out, the edit is planned by the rules ("plan: reguli (no
+answer in time)"). Raise it on a machine where Claude's answer takes longer, e.g. `GLOW_PLAN_TIMEOUT_S=30` in the same
+env file. The tests ignore both variables.
+
 ## 3. Optional: the synthetic test footage
 
 The server has no footage: `/health` says `footage: 0 fan clips, 0 official cameras`. Until the test event has its
