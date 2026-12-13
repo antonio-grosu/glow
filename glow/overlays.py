@@ -110,6 +110,31 @@ def logo_png(o: LogoOverlay, w: int, h: int) -> Image.Image:
     return im
 
 
+BADGE_RED = (214, 32, 58)
+
+
+def badge_png(lines: list[str], w: int, h: int) -> Image.Image:
+    """A label that stays on screen for the whole clip, top left, clear of the caption and the festival mark: white
+    text on a red rounded box, the first line bold, the others smaller. Used for the demo's backup copies
+    ("ÎNREGISTRARE DE REZERVĂ" / "filmări simulate", scripts/make_backups.py)."""
+    k = w / 1080
+    faces = [ImageFont.truetype(str(fonts.bold() if i == 0 else fonts.semibold()), round((40 if i == 0 else 32) * k))
+             for i in range(len(lines))]
+    heights = [sum(f.getmetrics()) for f in faces]
+    pad_x, pad_y, gap = round(26 * k), round(16 * k), round(6 * k)
+    x0, y0 = round(40 * k), round(48 * k)
+    box_w = max(f.getlength(t) for f, t in zip(faces, lines, strict=True)) + 2 * pad_x
+    box_h = sum(heights) + gap * (len(lines) - 1) + 2 * pad_y
+    im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([x0, y0, x0 + box_w, y0 + box_h], radius=round(14 * k), fill=BADGE_RED + (240,))
+    y = y0 + pad_y
+    for face, text, line_h in zip(faces, lines, heights, strict=True):
+        d.text((x0 + pad_x, y), text, font=face, fill=(255, 255, 255, 255))
+        y += line_h + gap
+    return im
+
+
 def overlay_path(folder: Path, index: int, kind: str) -> Path:
     """Where the PNG of overlay number `index` (1-based) is written next to the clip."""
     return folder / f"overlay_{index:02d}_{kind}.png"
