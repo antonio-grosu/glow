@@ -59,7 +59,7 @@ export async function signOut(demo: boolean): Promise<void> {
   try {
     if (!demo) await apiFetch('/api/auth/logout', { method: 'POST' });
   } finally {
-    setState({ user: null });
+    setState({ user: null, upload: null });   // leaving on purpose: nothing of this fan stays in the tab
   }
 }
 

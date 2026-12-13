@@ -14,11 +14,13 @@ export interface AppState {
 let state: AppState = { user: null, authChecked: false, demo: false, festival: (sessionStorage.getItem('glow.festival') as FestivalId) || 'beachplease', upload: null };
 const subs = new Set<() => void>();
 export const getState = () => state;
-/** What belongs to the signed-in fan: forgotten whenever the user changes (sign-out, a 401, another account). */
-const PER_FAN: Pick<AppState, 'upload'> = { upload: null };
-const userChanged = (p: Partial<AppState>) => 'user' in p && (p.user?.id ?? null) !== (state.user?.id ?? null);
+/** Who the upload belongs to. A signed-out screen never shows it (every route with an upload needs a user), so after
+ * a 401 the same fan signs back in to their run; any other account that signs in finds it gone. */
+let uploadOwner: string | null = null;
 export function setState(p: Partial<AppState>) {
-  state = { ...state, ...(userChanged(p) && PER_FAN), ...p };
+  state = { ...state, ...p };
+  if ('upload' in p) uploadOwner = state.user?.id ?? null;
+  else if (state.upload && state.user && state.user.id !== uploadOwner) state = { ...state, upload: null };
   sessionStorage.setItem('glow.festival', state.festival);
   subs.forEach((f) => f());
 }

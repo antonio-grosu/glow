@@ -59,10 +59,26 @@ describe('apiFetch', () => {
     expect(location.hash).toBe('#/login');
   });
 
-  it("on 401 forgets the signed-out fan's upload", async () => {
-    setState({ upload: { clipId: 'local-1', file: new File(['a'], 'a.mp4'), festival: 'beachplease', recordedAt: null, run: null } });
+  const fanUpload = () => ({ clipId: 'local-1', file: new File(['a'], 'a.mp4'), festival: 'beachplease' as const, recordedAt: null, run: null });
+  const signedOut401 = async () => {
+    location.hash = '#/studio/local-1';
     fetchMock.mockResolvedValue(json(401, { detail: 'signed out', code: 'not_signed_in' }));
-    await expect(apiFetch('/api/clips')).rejects.toMatchObject({ status: 401 });
+    await expect(apiFetch('/api/runs/r_1')).rejects.toMatchObject({ status: 401 });
+  };
+
+  it('on 401 the same fan, signed back in, still reaches their upload', async () => {
+    const fan = getState().user!;
+    setState({ upload: fanUpload() });
+    await signedOut401();
+    expect(sessionStorage.getItem('glow.returnTo')).toBe('#/studio/local-1');
+    setState({ user: fan });
+    expect(getState().upload?.clipId).toBe('local-1');
+  });
+
+  it('on 401 another account that signs in never gets the upload', async () => {
+    setState({ upload: fanUpload() });
+    await signedOut401();
+    setState({ user: { id: 'u_9', role: 'fan', display_name: null, email_masked: 'b•••@gmail.com' } });
     expect(getState().upload).toBeNull();
   });
 

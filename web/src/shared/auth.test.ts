@@ -126,8 +126,6 @@ describe('signOut', () => {
     fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
     await signOut(false);
     expect(getState().upload).toBeNull();
-    setState({ user: { ...fan, id: 'u_3' } });
-    expect(getState().upload?.clipId).not.toBe('local-1');   // Studio plays its own file only when upload.clipId matches
   });
 
   it('forgets the upload even when the server cannot be reached', async () => {
