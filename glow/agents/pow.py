@@ -131,6 +131,8 @@ def choose_window(value: np.ndarray, beats: list[int], peaks: list[dict], beat_l
         if best:
             _, a, b = best
             why = "the fan's strongest moments, with a bar of build-up before them; dull or talky edges left out"
+            if target_s is not None:      # the target may bring dull or talky edges back in (turned down, never removed)
+                why = f"the fan's strongest moments, with a bar of build-up before them; aimed at {target_s:g} s (ECHO's setting)"
             return a, b, why
     return 0, n, "the whole clip (no beat-aligned window fits)"
 
@@ -391,8 +393,6 @@ def plan(clip: str | Path, sync: dict, sent: dict, music: dict, look: dict, meta
 
     value = value_per_frame(sent, n)
     A, B, why = choose_window(value, beats, sent.get("peaks", []), beat_len, target_s=params["target_duration_s"])
-    if params["target_duration_s"] is not None:
-        why += f"; aimed at {params['target_duration_s']:g} s (ECHO's setting)"
     for sp in sent.get("speed_plan", [])[:1]:       # a slow motion on the top scream lasts longer: make room if the clip has it
         s0 = _beat_at_or_before(beats, _f(sp["start"]) + 1, A)
         end = s0 + int(round(_f(sp["end"] - sp["start"]) / sp["speed"]))
