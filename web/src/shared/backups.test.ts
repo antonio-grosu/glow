@@ -6,7 +6,7 @@ const sent = { duration: 10, step: 0.5, bins: [], peaks: [], mix_plan: [{ start:
 const hook = { hook: {}, moment: { t: 3, kind: 'singing', strength: 0.7 }, caption: { text: 'Refrenul' } };
 const edl = { output: { width: 1080, height: 1920, fps: 30 }, sources: { fan: { master_offset_s: 2 } }, segments: [{ source: 'fan', in_s: 1, out_s: 5, speed: 1, reason: 'peak', audio: {} }], overlays: [], metrics: { fan_pov_ratio: 1, duration_s: 4, cuts: 0 } };
 const files = ['sync.json', 'sent.json', 'hook.json', 'edit.edl.json'];
-const entry = (step: string) => ({ file: `demo/backup_${step}.mp4`, simulated: true, verify: { ok: true, checks: [{ ok: true }] }, replay: { dir: `demo/replay/${step}`, files } });
+const entry = (step: string) => ({ file: `demo/backup_${step}.mp4`, labelled: { file: `demo/backup_${step}.labelled.mp4` } as { file: string } | undefined, simulated: true, verify: { ok: true, checks: [{ ok: true }] }, replay: { dir: `demo/replay/${step}`, files } });
 const manifest = () => ({ backups: { solo: entry('solo'), crew: entry('crew'), choir: entry('choir') } });
 
 function serve(value: unknown = manifest()) {
@@ -25,7 +25,7 @@ describe('checked demo backups', () => {
   it.each(['solo', 'crew', 'choir'] as const)('loads the %s backup and its measured agent results', async (step) => {
     serve();
     const backup = await loadBackup(step);
-    expect(backup?.video).toBe(`/demo/backup_${step}.mp4`);
+    expect(backup?.video).toBe(`/demo/backup_${step}.labelled.mp4`);   // the copy with the burned-in backup badge
     expect(backup?.simulated).toBe(true);
     expect(backup?.input.sync).toMatchObject({ confidence: 0.81, section: 'refren' });
     expect(backup?.input.sent?.mix_plan[0]).toMatchObject({ ambient_gain_db: -8 });
@@ -36,12 +36,13 @@ describe('checked demo backups', () => {
     serve({ backups: { solo: entry('solo') } });
     expect(await loadBackup('crew')).toBeNull();
   });
-  it.each(['unchecked', 'failed', 'missing-json', 'outside-demo'])('refuses %s assets', async (kind) => {
+  it.each(['unchecked', 'failed', 'missing-json', 'outside-demo', 'no-labelled-copy'])('refuses %s assets', async (kind) => {
     const value = manifest();
     if (kind === 'unchecked') value.backups.solo.verify.checks = [];
     if (kind === 'failed') value.backups.solo.verify.checks[0].ok = false;
     if (kind === 'missing-json') value.backups.solo.replay.files = [];
-    if (kind === 'outside-demo') value.backups.solo.file = 'demo/../private.mp4';
+    if (kind === 'outside-demo') value.backups.solo.labelled = { file: 'demo/../private.mp4' };
+    if (kind === 'no-labelled-copy') value.backups.solo.labelled = undefined;   // never play the unlabelled checked file
     serve(value);
     expect(await loadBackup('solo')).toBeNull();
   });
