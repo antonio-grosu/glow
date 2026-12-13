@@ -1,6 +1,6 @@
 """BE-31: the production compose file, the deploy workflow and the deploy scripts, checked as files and by running the
 scripts' refusals (no git, docker or SSH needed). The deploy itself (lock, checkout, build, /health, smoke test, the
-way back) was run end to end against a local clone acting as the server: docs/deploy.md §6."""
+way back) was run end to end against a local clone acting as the server: docs/deploy.md §8."""
 import os
 import re
 import subprocess
