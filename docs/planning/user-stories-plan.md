@@ -2498,15 +2498,26 @@ work (lists, numbers) and plain everywhere, so that I can review clips and read 
     1. SSH with the deploy key from GitHub secrets;
     2. note the current commit;
     3. `git fetch` and check out the ref;
-    4. `docker compose -f docker-compose.yml -f docker-compose.prod.yml build` only when the Dockerfile or `requirements.txt` changed, then `up -d`;
+    4. `docker compose -f docker-compose.yml -f docker-compose.prod.yml build` on every deploy, then `up -d`.
+       *(Changed 2026-12-13, while building it: the first version said "build only when the Dockerfile or
+       `requirements.txt` changed". With the code baked into the image (no source mount, below), a deploy that changes
+       only `glow/` would then keep running the old code. Docker's layer cache keeps the build cheap: only the
+       `COPY glow/ …` layers are rebuilt, unless `requirements.txt` changed.)*
     5. wait for `/health`;
     6. run `scripts/smoke_test.sh https://glow.grosu-development.com`.
   - On failure, the log ends with the previous commit and the exact command to go back to it.
+  - *(Added 2026-12-13, after PR #84's review.)* Only reviewed code: the ref must be a commit merged into `main`
+    (`main`, a commit or a tag on it; any other branch is refused, exit 3, before any change), because a key that
+    deploys any branch equals push access plus root on the server through the docker group; the team can widen it
+    later knowingly. The forced command and the deploy logic are installed once outside the repo, owned by root
+    (`/usr/local/lib/glow/`), and re-installed by hand when a reviewed PR changes them. The job runs only from `main`
+    (`if: github.ref == 'refs/heads/main'`), in the `production` Environment, which holds the secrets and allows only
+    `main`. A target older than the production setup is refused; going back to one is a hand procedure.
   - `docker-compose.prod.yml`: uvicorn without `--reload`, the code from the image (no source mount), only `runs/` and `footage/` mounted, and the server's own override for environment switches (`docs/deploy.md` §2).
   - Smoke data: the smoke test's account is marked as a test account (an email pattern, or a flag set by the CLI). Its clips are never assigned to staff and never count for perks or ECHO.
 - **Subtasks:**
   - [ ] `docker-compose.prod.yml` (no reload, no source mount) and its section in `docs/deploy.md`
-  - [ ] Deploy workflow: SSH secret, previous commit noted, conditional build, `up -d`, wait for `/health`, smoke test
+  - [ ] Deploy workflow: SSH secret, previous commit noted, build (layer cache), `up -d`, wait for `/health`, smoke test
   - [ ] One deploy at a time; a clear failure message with the commit to go back to
   - [ ] Smoke test data kept out of the staff queue, perks and ECHO
   - [ ] `docs/deploy.md`: how to deploy from GitHub, how to go back, how to set up the deploy key (Q22)

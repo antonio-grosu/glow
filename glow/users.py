@@ -9,6 +9,12 @@
 Staff accounts cannot be made by signing up: the team makes them here. The password is asked for twice (getpass, never
 shown); with --random-password, or when no one is typing (stdin is not a terminal), GLOW makes one and prints it once,
 to hand over. The password rules of sign-up apply here too. Emails are shown masked only ("a•••@gmail.com").
+
+Test accounts (BE-31): the smoke test (scripts/smoke_test.sh) signs up smoke+<time>@smoke.glow.test after every deploy.
+`.test` is reserved for tests (RFC 2606), so no real fan has such an address; earlier smoke runs used
+smoke+<time>@example.com, also reserved. A test account's clips never go to staff (assign.consent), never unlock perks
+(perks.evaluate), never become ECHO data (clips.finish, echo.backfill) and never count in the staff comparison
+(origin_insights_api). In SQL: real_account("c.user_id").
 """
 from __future__ import annotations
 
@@ -21,6 +27,8 @@ import sys
 from glow import auth, db, terms
 
 ID_TRIES = 5   # a new user id that is already taken (1 in 2 billion) is drawn again, at most this many times
+TEST_DOMAIN = "smoke.glow.test"                  # the smoke test's accounts: smoke+<time>@smoke.glow.test
+LEGACY_TEST = ("smoke+", "@example.com")         # the smoke test's accounts before BE-31: smoke+<time>@example.com
 
 
 class EmailTaken(Exception):
@@ -59,6 +67,25 @@ def create_user(email: str, password: str, *, role: str = "fan", display_name: o
             if "users.id" not in str(error):
                 raise
     raise RuntimeError(f"no free user id after {ID_TRIES} tries")
+
+
+def is_test_email(email: str) -> bool:
+    """True for the smoke test's addresses (module docstring); the same answer as real_account() in SQL."""
+    email = str(email).strip().lower()
+    return email.endswith("@" + TEST_DOMAIN) or (email.startswith(LEGACY_TEST[0]) and email.endswith(LEGACY_TEST[1]))
+
+
+def real_account(user_column: str) -> str:
+    """SQL that is true when the user in this column (e.g. "c.user_id") is not a test account. Emails are stored
+    lower-case (auth.normalize_email), and neither pattern has a LIKE wildcard (_ or %) in its fixed part."""
+    prefix, suffix = LEGACY_TEST
+    return (f"NOT EXISTS (SELECT 1 FROM users test_user WHERE test_user.id = {user_column}"
+            f" AND (test_user.email LIKE '%@{TEST_DOMAIN}' OR test_user.email LIKE '{prefix}%{suffix}'))")
+
+
+def is_test_account(user_id: str) -> bool:
+    """True when this user id is a test account (see is_test_email)."""
+    return db.connect().execute(f"SELECT NOT {real_account('?')} AS test", (user_id,)).fetchone()["test"] == 1
 
 
 def find_user(email: str) -> dict | None:
