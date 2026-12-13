@@ -1,5 +1,7 @@
 # GLOW
 
+[![backend](https://github.com/antonio-grosu/glow/actions/workflows/backend.yml/badge.svg?branch=main)](https://github.com/antonio-grosu/glow/actions/workflows/backend.yml)
+
 Turns every fan video from Beach, Please! and NIBIRU into a clip that looks edited by the festival, keeping the fan's
 real emotion. Project context: [CLAUDE.md](CLAUDE.md). Web app: [web/README.md](web/README.md).
 
@@ -33,7 +35,7 @@ You only install Docker.
      ```
    - Mac: ask a teammate for the `footage/` videos and copy them into `footage/fans/` and `footage/official/`.
      `footage/metadata.json` and `footage/ground_truth.json` are already in git.
-5. **Run the tests** (about 4 minutes; the first run also builds the test cases):
+5. **Run the tests** (about 16 minutes with the footage; the first run also builds the test cases):
    ```bash
    docker compose run --rm glow pytest            # everything except the slow tests
    docker compose run --rm glow pytest -m slow    # SYNC on a 1-hour reference, every phone end to end, a 2-minute clip (~2.5 min)
@@ -71,6 +73,26 @@ You only install Docker.
 10. **Start the API:** `docker compose up`, then open http://127.0.0.1:8000/health. Stop it with Ctrl+C.
     At startup it creates the database `runs/glow.sqlite3` and applies the migrations in `glow/migrations/` that are
     missing. By hand: `docker compose run --rm glow python -m glow.db migrate`.
+
+### CI
+
+Every pull request and every push to `main` runs [`.github/workflows/backend.yml`](.github/workflows/backend.yml), the
+`backend` check (the badge above shows it on `main`). It builds the Docker image with the GitHub Actions layer cache,
+then runs in the container, as the runner's user:
+
+1. `pytest -q`: the whole suite except the slow tests, as on your laptop;
+2. `python -m glow.db migrate`, then `python -m glow.doctor`: only its `footage` WARN is allowed; any other WARN or
+   ERROR fails the job.
+
+The run's summary page lists how many tests passed, were skipped (and why) and failed, and which ones failed.
+Once branch protection on `main` requires `backend` (a repo admin sets it), a red check blocks the merge. It needs
+no secrets. It takes about 7 minutes (9 when the image's layers change), most of it the tests.
+
+**Not covered by CI, run it yourself before merging changes to the agents, the renderer or `glow.verify`:** the test
+footage is not in git, so every `needs_footage` test is skipped in CI (about 190: SYNC, SENT, POW, HOOK, the renders and
+their checks), and so are the slow tests. Get the footage (step 4 above, or the archive in `docs/onboarding.md`), then
+`docker compose run --rm glow pytest` (about 16 minutes on a 16-core laptop) and
+`docker compose run --rm glow pytest -m slow`.
 
 ### Accounts
 
