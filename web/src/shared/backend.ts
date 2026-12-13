@@ -68,8 +68,8 @@ export function startRun({ file, festival, recordedAt }: Pick<ClipUpload, 'file'
   return uploadFile<RunStart>(`/api/runs?${query}`, file, onProgress, signal);
 }
 
-export async function readClip(src: string, name: string): Promise<File> {
-  const r = await fetch(src);
+export async function readClip(src: string, name: string, signal?: AbortSignal): Promise<File> {
+  const r = await fetch(src, { signal });
   if (!r.ok) throw await failure(r, src);
   const blob = await r.blob();
   return new File([blob], name, { type: blob.type || 'video/mp4' });

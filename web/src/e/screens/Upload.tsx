@@ -86,11 +86,14 @@ export function Upload() {
     const signal = abort.current.signal;
     setPhase({ kind: 'sending', sent: 0, total: picked.file?.size ?? 0 });
     try {
-      if (demo || !(await isBackendReady())) {
+      const ready = demo ? false : await isBackendReady();
+      if (signal.aborted) return;   // the fan left the screen: nothing is uploaded
+      if (!ready) {
         setState({ upload: picked.file && { clipId: picked.clipId, file: picked.file, festival, recordedAt: fanIso, run: null } });
         return go(`/studio/${picked.clipId}`);
       }
-      const file = picked.file ?? await readClip(picked.previewUrl, picked.name);
+      const file = picked.file ?? await readClip(picked.previewUrl, picked.name, signal);
+      if (signal.aborted) return;
       const upload: ClipUpload = { clipId: picked.clipId, file, festival, recordedAt: fanIso, run: null };
       const run = await startRun(upload, (sent, total) => setPhase({ kind: 'sending', sent, total }), signal);
       if (signal.aborted) return;
