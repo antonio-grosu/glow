@@ -63,6 +63,7 @@ MIN_SHOT_FRAMES = round(E.MIN_SEGMENT_S * FPS)
 # ECHO's target length (glow/style_params.py, BE-27; version 0 has none): every second a window is away from it costs
 # this much. More than a second of the strongest moment brings (1.0 + 0.3 energy - TIME_COST = 0.95), so a window
 # never grows past the target for its content, only where a rule needs it (the top moment whole, peaks not cut).
+# Towards the target it grows only through music or emotion, never through talking (choose_window).
 TARGET_COST = 1.0
 SCALE_ROLES = ("wide", "crowd")
 LAYOUT = {"close": "fill", "wide": "letterbox", "crowd": "letterbox"}
@@ -87,12 +88,33 @@ def value_per_frame(sent: dict, n: int) -> np.ndarray:
     return v
 
 
+def talking_frames(sent: dict, n: int) -> np.ndarray:
+    """Per frame: is it inside one of SENT's talking events (bins whose top label is speech, >= 0.5)? The same talking
+    SENT's mix plan turns down and POW's reasons call "talking nearby"."""
+    talky = np.zeros(n, dtype=bool)
+    for e in sent.get("events", []):
+        if e["type"] == "speech":
+            talky[max(0, _f(e["start"])):min(n, _f(e["end"]))] = True
+    return talky
+
+
 def choose_window(value: np.ndarray, beats: list[int], peaks: list[dict], beat_len: int,
-                  target_s: float | None = None) -> tuple[int, int, str]:
+                  target_s: float | None = None, talky: np.ndarray | None = None) -> tuple[int, int, str]:
     """Best [start, end) in frames: highest total value, edges on beats, constraints in the module docstring.
-    target_s (ECHO's target_duration_s, None in version 0): each second away from it costs TARGET_COST."""
+    target_s (ECHO's target_duration_s, None in version 0): each second away from it costs TARGET_COST. talky
+    (talking_frames): the target may move today's window only over music or emotion, so a window that takes in talking
+    today's window leaves out is not considered (emotion first: the target must not bring nearby talking back)."""
     n = len(value)
     total = np.concatenate([[0.0], np.cumsum(value)])
+    adds_talk = None
+    if target_s is not None:
+        a0, b0, _ = choose_window(value, beats, peaks, beat_len)      # today's window
+        talk = np.concatenate([[0], np.cumsum(talky if talky is not None else np.zeros(n, dtype=bool))])
+
+        def adds_talk(a: int, b: int) -> bool:
+            before = talk[min(b, a0)] - talk[a] if a < a0 else 0
+            after = talk[b] - talk[max(a, b0)] if b > b0 else 0
+            return before + after > 0
     top = peaks[0] if peaks else None
     spans = [(_f(p["t"]), _f(p["end"])) for p in peaks]
     tol = _f(PEAK_TOLERANCE_S)
@@ -123,6 +145,8 @@ def choose_window(value: np.ndarray, beats: list[int], peaks: list[dict], beat_l
                     continue
                 if top and b < _f(top["end"]) - tol:
                     continue
+                if adds_talk is not None and adds_talk(a, b):
+                    continue
                 score = total[b] - total[a]
                 if target_s is not None:
                     score -= TARGET_COST * abs(length - target_s)
@@ -131,8 +155,9 @@ def choose_window(value: np.ndarray, beats: list[int], peaks: list[dict], beat_l
         if best:
             _, a, b = best
             why = "the fan's strongest moments, with a bar of build-up before them; dull or talky edges left out"
-            if target_s is not None:      # the target may bring dull or talky edges back in (turned down, never removed)
-                why = f"the fan's strongest moments, with a bar of build-up before them; aimed at {target_s:g} s (ECHO's setting)"
+            if target_s is not None:      # the target may bring dull edges back in, never talking
+                why = (f"the fan's strongest moments, with a bar of build-up before them; aimed at {target_s:g} s "
+                       "(ECHO's setting) over music or emotion, talking left out")
             return a, b, why
     return 0, n, "the whole clip (no beat-aligned window fits)"
 
@@ -372,8 +397,34 @@ def _keep_fan_share(edl_shots: list[dict], window: tuple[int, int], cut_out: lis
             break
         weakest = min(scale, key=lambda s: s["rise"])
         shots.remove(weakest)
-        notes.append(f"scale shot at the drop {weakest['drop']:.1f} s dropped to keep the fan >= {min_fan:.0%}")
+        limit = ("to keep the fan >= 60%" if min_fan <= E.MIN_FAN_POV
+                 else f"to keep official footage <= {1 - min_fan:.0%} (ECHO's setting)")
+        notes.append(f"scale shot at the drop {weakest['drop']:.1f} s dropped {limit}")
     return shots
+
+
+def fan_limit(params: dict) -> float:
+    """The least share of the clip the fan's own view keeps: 60%, or more when ECHO's official_share_at_drop is lower
+    than 40% (version 0: exactly glow.edl.MIN_FAN_POV)."""
+    return max(E.MIN_FAN_POV, 1 - params["official_share_at_drop"])
+
+
+def _end_on_the_fan_within_share(A: int, B: int, n: int, beats: list[int], beat_len: int, shots: list[dict],
+                                 cut_out: list[tuple[int, int]], notes: list[str],
+                                 min_fan: float) -> tuple[int, int, list[dict]]:
+    """_end_on_the_fan, then _keep_fan_share. If the share drops a scale shot, the ending is decided again without it,
+    so no window extension or note stays for a shot that is gone (a low official share, BE-27, makes that routine).
+    Nothing dropped: exactly _end_on_the_fan then _keep_fan_share, as before."""
+    while True:
+        mark = len(notes)
+        A1, B1, ended = _end_on_the_fan(A, B, n, beats, beat_len, shots, notes)
+        ending = len(notes)
+        kept = _keep_fan_share(ended, (A1, B1), cut_out, notes, min_fan=min_fan)
+        dropped = [s for s in ended if not any(s is k for k in kept)]
+        if not dropped:
+            return A1, B1, kept
+        del notes[mark:ending]                       # the old ending's note; the drops' notes stay
+        shots = [s for s in shots if not any(s is d for d in dropped)]
 
 
 # ------------------------------------------------------------------ all together
@@ -392,7 +443,9 @@ def plan(clip: str | Path, sync: dict, sent: dict, music: dict, look: dict, meta
     cameras = {c["role"]: c for c in metadata.get("cameras", []) if c.get("role")}
 
     value = value_per_frame(sent, n)
-    A, B, why = choose_window(value, beats, sent.get("peaks", []), beat_len, target_s=params["target_duration_s"])
+    target = params["target_duration_s"]
+    A, B, why = choose_window(value, beats, sent.get("peaks", []), beat_len, target_s=target,
+                              talky=talking_frames(sent, n) if target is not None else None)
     for sp in sent.get("speed_plan", [])[:1]:       # a slow motion on the top scream lasts longer: make room if the clip has it
         s0 = _beat_at_or_before(beats, _f(sp["start"]) + 1, A)
         end = s0 + int(round(_f(sp["end"] - sp["start"]) / sp["speed"]))
@@ -408,9 +461,7 @@ def plan(clip: str | Path, sync: dict, sent: dict, music: dict, look: dict, meta
                 cut_out.append((max(a, A), min(b, B)))
     shots, notes = plan_shots((A, B), beats, beat_len, look["unusable"], drops, sent.get("speed_plan", []), cameras, official_ok,
                               shot_beats=params["shot_beats"])
-    A, B, shots = _end_on_the_fan(A, B, n, beats, beat_len, shots, notes)
-    shots = _keep_fan_share(shots, (A, B), cut_out, notes,
-                            min_fan=max(E.MIN_FAN_POV, 1 - params["official_share_at_drop"]))
+    A, B, shots = _end_on_the_fan_within_share(A, B, n, beats, beat_len, shots, cut_out, notes, fan_limit(params))
     if not official_ok:
         notes.append(f"SYNC is {sync.get('status')}: no official camera; unusable stretches are cut out instead")
     pieces = fan_pieces(A, B, shots, cut_out)
