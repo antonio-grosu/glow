@@ -11,13 +11,16 @@ import { go } from '../../shared/router';
 
 type Load = { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; timeline: CrewTimeline; stale: boolean };
 /**
- * queued: waits for one of the fan's 5 SYNC places (BE-11). Queued videos start when a fresh timeline arrives, which
- * already counts the videos just sent; heldBy is the timeline on which the server still said the places were full, so
- * the video waits for a newer one. failed: can be tried again; refused: cannot.
+ * pending: just added (or retried), waiting for the fresh timeline that says whether one of the fan's 5 SYNC places
+ * (BE-11) is free; nothing is shown yet, so a video that starts at once never flashes "În coadă". queued: that timeline
+ * had no free place, so it waits for one. Both start when a fresh timeline arrives, which already counts the videos just
+ * sent; heldBy is the timeline on which the server still said the places were full, so the video waits for a newer one.
+ * failed: can be tried again; refused: cannot.
  */
 type Upload = {
-  key: number; file: File; percent: number; state: 'queued' | 'sending' | 'failed' | 'refused'; message: string; heldBy: CrewTimeline | null;
+  key: number; file: File; percent: number; state: 'pending' | 'queued' | 'sending' | 'failed' | 'refused'; message: string; heldBy: CrewTimeline | null;
 };
+const isWaiting = (upload: Upload) => upload.state === 'pending' || upload.state === 'queued';
 
 /** The crew's videos (US-09): drop several at once, watch SYNC place them on the concert, see where friends overlap. */
 export function CrewVideos({ crewId }: { crewId: string }) {
@@ -39,7 +42,7 @@ export function CrewVideos({ crewId }: { crewId: string }) {
     }
   }, [crewId]);
   useEffect(() => { void refresh(); }, [refresh]);
-  const waiting = uploads.some((u) => u.state === 'queued');
+  const waiting = uploads.some(isWaiting);
   useEffect(() => {
     if (load.kind !== 'ready') return;
     const busy = load.stale || waiting || needsPolling(load.timeline);
@@ -77,10 +80,11 @@ export function CrewVideos({ crewId }: { crewId: string }) {
   useEffect(() => {
     if (load.kind !== 'ready') return;
     const free = freeSlots(load.timeline, aborts.current.size);
-    uploads
-      .filter((u) => u.state === 'queued' && u.heldBy !== load.timeline && !aborts.current.has(u.key))
-      .slice(0, free)
-      .forEach((u) => void send(u, load.timeline));
+    const ready = uploads.filter((u) => isWaiting(u) && u.heldBy !== load.timeline && !aborts.current.has(u.key));
+    ready.slice(0, free).forEach((u) => void send(u, load.timeline));
+    // the rest found no free place on this timeline: now they really wait ("În coadă")
+    const held = new Set(ready.slice(free).filter((u) => u.state === 'pending').map((u) => u.key));
+    if (held.size) setUploads((list) => list.map((u) => (held.has(u.key) && u.state === 'pending' ? { ...u, state: 'queued' } : u)));
   }, [load]);
 
   const clipCount = load.kind === 'ready' ? load.timeline.clips.length : 0;
@@ -90,7 +94,7 @@ export function CrewVideos({ crewId }: { crewId: string }) {
     const added = [...files].map((file): Upload => {
       const problem = checkClipFile(file) ?? (room <= 0 ? `Crew-ul are deja ${CREW_CLIP_LIMIT} de clipuri.` : null);
       if (!problem) room -= 1;
-      return { key: nextKey.current++, file, percent: 0, state: problem ? 'refused' : 'queued', message: problem ?? '', heldBy: null };
+      return { key: nextKey.current++, file, percent: 0, state: problem ? 'refused' : 'pending', message: problem ?? '', heldBy: null };
     });
     setUploads((list) => [...list, ...added]);
     void refresh();
@@ -112,7 +116,7 @@ export function CrewVideos({ crewId }: { crewId: string }) {
       </div>
       {uploads.length > 0 && (
         <ul className="crew-uploads" aria-label="Încărcări">
-          {uploads.map((u) => <UploadRow key={u.key} upload={u} onRetry={() => { patch(u.key, { state: 'queued', message: '', heldBy: null }); void refresh(); }} onDismiss={() => dismiss(u.key)} />)}
+          {uploads.map((u) => <UploadRow key={u.key} upload={u} onRetry={() => { patch(u.key, { state: 'pending', message: '', heldBy: null }); void refresh(); }} onDismiss={() => dismiss(u.key)} />)}
         </ul>
       )}
       {load.kind === 'loading' && <p className="clips-state" role="status">Se încarcă videoclipurile…</p>}
