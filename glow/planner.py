@@ -12,7 +12,7 @@ rules, and GLOW keeps the rule-based plan whenever anything goes wrong. The demo
    fan picture where LOOK found it unusable) and the fan-facing text (caption and reasons: HOOK's limits, no name,
    number or claim the facts do not give). The problems go back to Claude: 3 tries in total.
 4. The rule-based EDL is used instead when there is no API key (no call is made), Claude refuses or runs out of
-   tokens, there is no answer within timeout_s (GLOW_PLAN_TIMEOUT_S, default 20 s), the API fails, the 3rd answer is
+   tokens, there is no answer within timeout_s (GLOW_PLAN_TIMEOUT_S, default 30 s), the API fails, the 3rd answer is
    still not valid, or anything in this step fails. why_rules says which. The orchestrator also falls back when
    Claude's edit does not render or fails glow.verify (keep_rules(), "verify_failed").
 
@@ -48,7 +48,7 @@ MODEL = "claude-opus-5-5"
 EFFORT = "medium"            # Claude Opus 5.5's default, set explicitly; measure "high" before raising it
 MAX_TOKENS = 16000           # a non-streaming request stays well under the SDK's HTTP time limits
 MAX_TRIES = 3                # the first answer and at most 2 fixes
-TIMEOUT_S = 20.0             # the whole step, every try included (US-21: at most 20 s per clip); GLOW_PLAN_TIMEOUT_S overrides it
+TIMEOUT_S = 30.0             # the whole step, every try included (US-21; 30 s since the real-API runs); GLOW_PLAN_TIMEOUT_S overrides it
 FALLBACK_BETA = "server-side-fallback-2026-07-01"   # a refused request is retried server-side on the recommended model
 TOOL = "submit_edl"
 STRICT = True                # the tool's input is checked against its schema by the API, and again here
@@ -269,8 +269,9 @@ plays at most twice (the hook first, then again in its place).
 except inside SENT's slow_motion (from at most a beat before its start), at SENT's speed.
 - An official camera only (a) over picture.unusable, rounded out to whole beats, or (b) as a scale shot of at most \
 {POW.SCALE_SHOT_BEATS} beats starting between {_DROP_BEATS[0]} beats before and {_DROP_BEATS[1]} beats after a drop.
-- A friend's phone (a fan source that is not fan:1) only inside its shown_by_rules: GLOW has not checked its picture \
+- Another phone (a fan source that is not fan:1) only inside its shown_by_rules: GLOW has not checked its picture \
 anywhere else. fan:1's picture never inside its unusable stretches.
+- CHOIR is one clip from many phones: show at least as many different phones as the rule-based montage.
 - audio.gain_db ({E.GAIN_RANGE_DB[0]:g} to +{E.GAIN_RANGE_DB[1]:g} dB) changes the whole fan recording under a \
 segment; audio.near_gain_db ({E.NEAR_GAIN_RANGE_DB[0]:g} to +{E.NEAR_GAIN_RANGE_DB[1]:g} dB) only the sound near the \
 phone (the fan's voice up, nearby talking down). Follow SENT's near_sound_plan unless you have a reason; where it \
@@ -337,6 +338,7 @@ def check(answer: dict, rule_edl: dict, facts: dict) -> tuple[dict, list[str], l
     checks = [lambda: caption_problems(edl, facts)]
     if duration is not None:
         checks += [lambda: picture_problems(edl, facts), lambda: edit_problems(edl, facts)]
+        checks += [lambda: choir_problems(edl, rule_edl, facts)]
     checks += [lambda: [p for k, r in enumerate(reasons, 1) for p in text_problems(f"reason {k}", r, facts, edl)]]
     for more in checks:
         try:
@@ -351,6 +353,18 @@ def check(answer: dict, rule_edl: dict, facts: dict) -> tuple[dict, list[str], l
         for i, seg in enumerate(segments):
             seg["reason"] = _label(i, seg, edl, sources)
     return edl, reasons, problems
+
+
+def choir_problems(edl: dict, rule_edl: dict, facts: dict) -> list[str]:
+    """CHOIR is one clip from many phones (its demo moment): at least as many different phones as the rule montage."""
+    if facts.get("flow") != FLOW["CHOIR"]:
+        return []
+
+    def phones(e: dict) -> set:
+        return {s["source"] for s in e["segments"] if (e["sources"].get(s["source"]) or {}).get("kind") == "fan"}
+    need, got = len(phones(rule_edl)), len(phones(edl))
+    return [] if got >= need else [f"CHOIR is one clip from many phones: show at least {need} different phones, as the "
+                                   f"rule-based montage does (you show {got})"]
 
 
 def _duration(edl: dict) -> float | None:
@@ -678,7 +692,7 @@ def _client():
 
 
 def _timeout(seconds: float | None) -> float:
-    """The step's time limit: `seconds` if given, else GLOW_PLAN_TIMEOUT_S if it is a positive number, else 20 s."""
+    """The step's time limit: `seconds` if given, else GLOW_PLAN_TIMEOUT_S if it is a positive number, else 30 s."""
     if seconds is not None:
         return float(seconds)
     try:

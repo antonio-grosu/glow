@@ -24,7 +24,7 @@ services:
       # GLOW's LLM planning step (glow/planner.py). From the git-ignored env file next to this one, or the shell; never
       # in the repo. Empty: GLOW plans by its rules alone, as before.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      # The planning step's time limit per clip, every try included (seconds). Empty: 20.
+      # The planning step's time limit per clip, every try included (seconds). Empty: 30.
       GLOW_PLAN_TIMEOUT_S: ${GLOW_PLAN_TIMEOUT_S:-}
     # Files the container writes (runs/, renders) belong to you, not to root. UID/GID default to 1000.
     user: "${UID:-1000}:${GID:-1000}"

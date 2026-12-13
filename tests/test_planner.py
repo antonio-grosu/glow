@@ -384,6 +384,19 @@ def test_choir_text_never_calls_the_crowd_friends():
     assert any("friends" in p for p in P.text_problems("reason 2", text, {"flow": P.FLOW["CHOIR"]}))
     assert P.text_problems("reason 2", text, {"flow": P.FLOW["CREW"]}) == []
 
+
+def test_choir_shows_at_least_as_many_phones_as_the_rule_montage():
+    """The team's decision (13 Dec 2026): in CHOIR Claude may re-cut the montage, but with at least as many different
+    phones as the rules' (the real API had cut 15 shots to 4-7, mostly the fan's own phone). CREW is not limited."""
+    src = {"fan:a.mp4": {"kind": "fan"}, "fan:b.mp4": {"kind": "fan"}, "fan:c.mp4": {"kind": "fan"},
+           "official:stage.mp4": {"kind": "official"}}
+    edl = lambda *keys: {"sources": src, "segments": [{"source": k} for k in keys]}   # noqa: E731
+    rules, choir = edl("fan:a.mp4", "fan:b.mp4", "fan:c.mp4", "fan:a.mp4"), {"flow": P.FLOW["CHOIR"]}
+    assert P.choir_problems(edl("fan:c.mp4", "fan:a.mp4", "fan:b.mp4"), rules, choir) == []
+    [problem] = P.choir_problems(edl("fan:a.mp4", "fan:b.mp4", "official:stage.mp4"), rules, choir)
+    assert "at least 3 different phones" in problem and "you show 2" in problem
+    assert P.choir_problems(edl("fan:a.mp4"), rules, {"flow": P.FLOW["CREW"]}) == []
+
 # ------------------------------------------------------------------ the request
 def test_the_request_follows_the_api_contract(fan, tmp_path):
     claude = FakeClaude(reply(better(fan)))
@@ -764,7 +777,7 @@ def test_finding_10_the_rules_reasons_are_true_of_the_edit(fan):
     assert P.rule_reasons(friend, {**facts, "flow": P.FLOW["CHOIR"]})[1] == "Clipul e făcut din 2 telefoane din public."
 
 
-@pytest.mark.parametrize("value,expected", [("7.5", 7.5), ("abc", 20.0), ("-1", 20.0), (None, 20.0)])
+@pytest.mark.parametrize("value,expected", [("7.5", 7.5), ("abc", 30.0), ("-1", 30.0), (None, 30.0)])
 def test_finding_11_glow_plan_timeout_s_sets_the_steps_time(fan, tmp_path, monkeypatch, value, expected):
     if value is not None:
         monkeypatch.setenv("GLOW_PLAN_TIMEOUT_S", value)

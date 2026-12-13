@@ -115,7 +115,7 @@ glow/
   look.py           # is the fan's picture usable: shake, blocked, dark (POW)
   orchestrator.py   # GLOW: runs the agents, validates, renders, verifies
   planner.py        # GLOW's LLM planning step: facts -> Claude (submit_edl tool, aliased sources) -> checked EDL, else the
-                    # rules' (planner.json; GLOW_PLAN_TIMEOUT_S, default 20 s); keep_rules() when the render fails verify
+                    # rules' (planner.json; GLOW_PLAN_TIMEOUT_S, default 30 s); keep_rules() when the render fails verify
   run.py            # CLI: python -m glow.run <fan clip>
   edl.py            # schema + validation (+ CLI: check, schema)
   render.py         # EDL -> mp4
