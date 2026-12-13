@@ -3,6 +3,7 @@ import { ApiError } from './api';
 
 const COPY: Record<string, string> = {
   bad_part: 'Alege o parte din concert sau un interval valid din înregistrare.',
+  invalid_request: 'Cererea nu e validă: verifică partea din concert sau intervalul ales.',
   not_enough_phones: 'Mai puțin de două telefoane pot fi folosite pentru această parte.',
   choir_run_in_progress: 'Un clip CHOIR este deja în lucru pentru acest eveniment.',
   forbidden: 'Doar echipa festivalului are acces aici.',
@@ -57,6 +58,7 @@ const COPY: Record<string, string> = {
   bad_name: 'Numele crew-ului are între 1 și 40 de caractere.',
   not_enough_data: 'ECHO nu are încă destule date pentru o propunere: fiecare grup comparat are nevoie de cel puțin 5 clipuri.',
   nothing_to_revert: 'Sunt active regulile de azi: nu există o versiune anterioară la care să revii.',
+  version_not_active: 'Altcineva din echipă a schimbat deja setările: reîncarcă pagina și verifică versiunea activă.',
 };
 const FALLBACK = 'Ceva n-a mers. Încearcă din nou.';
 

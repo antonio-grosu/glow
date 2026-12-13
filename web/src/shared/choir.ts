@@ -15,7 +15,7 @@ export const POLL_MS = 5000;
 export type ChoirPart = { section: string } | { from_s: number; to_s: number };
 /** The part as CHOIR found it on the recording. */
 export interface FoundPart { section: string | null; from_s: number; to_s: number; artist: string | null; song: string | null }
-export interface Coverage { part: FoundPart; phones: number; usable: number; why_not: string | null }
+export interface Coverage { part: FoundPart; phones: number; usable: number; why_not: string | null; why_not_code?: 'no_phones' | 'one_phone' | 'too_few_usable' | null }
 export interface Credit { fan_label: string; tiktok: string | null; seconds_on_screen: number }
 export interface ChoirRun extends ClipSummary { part: FoundPart; credits: Credit[] }
 
@@ -90,8 +90,13 @@ export function coverageText(coverage: Coverage): string {
 /** Why "Fă clipul CHOIR" is disabled; null when it is not. A refusal CHOIR explains in its own words is shown as sent. */
 export function whyNotText(coverage: Coverage): string | null {
   const name = partName(coverage.part);
-  if (coverage.usable === 0) return `Niciun telefon nu a filmat ${name}.`;
-  if (coverage.usable < MIN_PHONES) return `Doar un telefon a filmat ${name}.`;
+  // BE-24's why_not_code: "no phone filmed it" and "only one filmed it" are about the phones that filmed the part;
+  // with several phones of which fewer than 2 are usable, say that instead (and CHOIR's own reasons follow).
+  if (coverage.why_not_code === 'too_few_usable' || (coverage.why_not_code == null && coverage.phones > 1 && coverage.usable < MIN_PHONES)) {
+    return `Doar ${count(coverage.usable, 'telefon din', 'telefoane din')} ${coverage.phones} care au filmat ${name} pot fi folosite.`;
+  }
+  if (coverage.why_not_code === 'no_phones' || coverage.usable === 0) return `Niciun telefon nu a filmat ${name}.`;
+  if (coverage.why_not_code === 'one_phone' || coverage.usable < MIN_PHONES) return `Doar un telefon a filmat ${name}.`;
   return coverage.why_not;
 }
 

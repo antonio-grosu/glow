@@ -33,7 +33,7 @@ describe('CHOIR coverage and runs', () => {
     const [run] = await fetchChoirRuns('ev_1');
     expect(run.status).toBe('finished');
     expect(run.credits).toHaveLength(5);
-    expect(run.credits.every((credit) => credit.fan_label.startsWith('Fan #') && !JSON.stringify(credit).includes('@glow.ro'))).toBe(true);
+    expect(run.credits.every((credit) => /^Fan \d+$/.test(credit.fan_label) && credit.tiktok === null && !JSON.stringify(credit).includes('@glow.ro'))).toBe(true);
     expect(run.download_url).toBe('/media/choir.mp4');
     expect(choirOpenPath('ev_1', run)).toBe('/result/choir_ev1_seed?choir=ev_1');
     expect(choirOpenPath('ev_1', { ...run, status: 'queued' })).toBe('/studio/choir_ev1_seed?choir=ev_1');

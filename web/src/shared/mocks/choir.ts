@@ -19,14 +19,16 @@ const SECTIONS: Record<string, [number, number]> = {
   'build-up': [0, 10], drop: [10, 14], chorus: [14, 19.6], break: [19.6, 20.4], 'drop 2': [20.4, 24], outro: [24, 26],
 };
 
+// BE-24: credit labels are the run's own (Fan 1…N), never the review queue's Fan #<hash>; tiktok is null until an
+// account is verified (BE-08).
 interface Phone { fan_label: string; tiktok: string | null; from_s: number; to_s: number; usageClause: boolean }
 const PHONES: Phone[] = [
-  { fan_label: 'Fan #3f9a', tiktok: '@andra.cst', from_s: 1, to_s: 25, usageClause: true },
-  { fan_label: 'Fan #b21c', tiktok: null, from_s: 3, to_s: 23, usageClause: true },
-  { fan_label: 'Fan #77e0', tiktok: '@mihai.vibe', from_s: 12, to_s: 22.4, usageClause: true },
-  { fan_label: 'Fan #x7k2', tiktok: null, from_s: 12, to_s: 22.4, usageClause: true },
-  { fan_label: 'Fan #c04d', tiktok: '@ioana.bp', from_s: 12, to_s: 22.4, usageClause: true },
-  { fan_label: 'Fan #e5f1', tiktok: null, from_s: 12, to_s: 22.4, usageClause: false },
+  { fan_label: 'Fan 1', tiktok: null, from_s: 1, to_s: 25, usageClause: true },
+  { fan_label: 'Fan 2', tiktok: null, from_s: 3, to_s: 23, usageClause: true },
+  { fan_label: 'Fan 3', tiktok: null, from_s: 12, to_s: 22.4, usageClause: true },
+  { fan_label: 'Fan 4', tiktok: null, from_s: 12, to_s: 22.4, usageClause: true },
+  { fan_label: 'Fan 5', tiktok: null, from_s: 12, to_s: 22.4, usageClause: true },
+  { fan_label: 'Fan 6', tiktok: null, from_s: 12, to_s: 22.4, usageClause: false },
 ];
 
 interface StoredRun { id: string; part: FoundPart; startedMs: number }

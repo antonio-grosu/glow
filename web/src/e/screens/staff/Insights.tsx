@@ -8,7 +8,7 @@ import { EmptyState } from '../../../design/EmptyState';
 import { Badge } from '../../../design/Badge';
 import './staff.css';
 import { FESTIVAL, FESTIVALS, type FestivalId } from '../../../shared/data';
-import { appliedText, applyProposal, fetchEchoState, proposeSettings, revertSettings, settingText, SETTING_LABEL, SETTINGS, versionName, type EchoEvidence, type EchoProposal, type EchoState, type EchoVersion } from '../../../shared/echo';
+import { appliedText, applyProposal, fetchEchoState, groupsText, historyText, proposeSettings, revertSettings, settingText, SETTING_LABEL, SETTINGS, versionName, type EchoEvidence, type EchoHistoryItem, type EchoProposal, type EchoState, type EchoVersion } from '../../../shared/echo';
 import { errorCopy } from '../../../shared/errors';
 import { count, fmtViews } from '../../../shared/format';
 import { fetchEditInsights, fetchOriginInsights, headlineText, ratioText, medianOf, originText, ORIGIN_LABEL, type EditInsights, type InsightsDimension, type InsightsMetric, type InsightsSource, type OriginInsights } from '../../../shared/insights';
@@ -211,7 +211,7 @@ function EchoRecommends({ source, festival }: { source: InsightsSource; festival
     }
   };
   const apply = (version: number) => change(() => applyProposal(version), `${versionName(version)} e activă: fiecare montaj nou o folosește.`);
-  const revert = () => change(revertSettings, 'Versiunea anterioară e activă din nou.');
+  const revert = () => change(() => revertSettings(load.state === 'ready' ? load.echo.active.version : undefined), 'Versiunea anterioară e activă din nou.');
 
   return (
     <section className="rec" aria-labelledby="rec-title">
@@ -287,7 +287,7 @@ function EvidenceCard({ evidence, proposal }: { evidence: EchoEvidence; proposal
       <p className="rec-value">{settingText(evidence.setting, proposal.params)}</p>
       <p className="rec-sentence">{evidence.sentence}</p>
       <p className="rec-evidence">
-        Grupuri comparate: {evidence.groups.join(' · ')} · {count(evidence.n, 'clip', 'clipuri')} · {ratioText(evidence.vs_overall)} față de toate clipurile
+        Grupuri comparate: {groupsText(evidence)}{evidence.n != null && <> · {count(evidence.n, 'clip', 'clipuri')} · {ratioText(evidence.vs_overall)} față de toate clipurile</>}
       </p>
     </Card>
   );
@@ -309,16 +309,18 @@ function ActiveSettings({ active, busy, onRevert }: { active: EchoVersion; busy:
   );
 }
 
-function History({ history, activeVersion }: { history: EchoVersion[]; activeVersion: number }) {
+function History({ history, activeVersion }: { history: EchoHistoryItem[]; activeVersion: number }) {
+  // the newest apply of the active version is the one in force (history is newest first)
+  const current = activeVersion === 0 ? -1 : history.findIndex((v) => v.action === 'apply' && v.version === activeVersion);
   return (
     <Card role="figure" className="ins-chart rec-history" aria-label="Istoric">
       <div className="ins-chart-heading"><b>Istoric</b></div>
       {history.length === 0 ? <EmptyState title="Încă nu s-a aplicat nicio propunere." /> : (
         <ol>
-          {history.map((v) => (
-            <li key={v.version}>
-              <span className="rec-row"><b>{versionName(v.version)}</b>{v.version === activeVersion && <Badge tone="success">ACTIVĂ</Badge>}{v.simulated && <SimulatedBadge />}</span>
-              <span className="rec-evidence">{appliedText(v)}</span>
+          {history.map((v, i) => (
+            <li key={`${i}:${v.action}:${v.version}`}>
+              <span className="rec-row"><b>{versionName(v.version)}</b>{i === current && <Badge tone="success">ACTIVĂ</Badge>}{v.simulated && <SimulatedBadge />}</span>
+              <span className="rec-evidence">{historyText(v)}</span>
               <span className="rec-evidence">{SETTINGS.map((setting) => `${SETTING_LABEL[setting]}: ${settingText(setting, v.params)}`).join(' · ')}</span>
             </li>
           ))}

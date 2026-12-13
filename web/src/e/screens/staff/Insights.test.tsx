@@ -33,8 +33,11 @@ describe('ECHO recomandă', () => {
     const cards = document.querySelectorAll('.rec-card');
     expect(cards).toHaveLength(4);
     for (const card of cards) expect(card.textContent).toContain('Simulat');
-    expect(cards[1].textContent).toContain('3 bătăi');
-    expect(cards[1].textContent).toContain('Grupuri comparate: sub 1 s · 1–2 s · 2–4 s · peste 4 s · 254 de clipuri · 1,2× față de toate clipurile');
+    expect(cards[1].textContent).toContain('2 bătăi');   // shot_beats is never proposed (BE-27): today's value, no n
+    expect(cards[1].textContent).toContain('Grupuri comparate: sub 1 s · 1–2 s · 2–4 s · peste 4 s');
+    expect(cards[1].textContent).not.toContain('clipuri ·');
+    expect(cards[2].textContent).toContain('15 s');
+    expect(cards[2].textContent).toContain('Grupuri comparate: până la 15 s · 15–30 s · 30–60 s · peste 60 s · 188 de clipuri · 1,1× față de toate clipurile');
 
     fireEvent.click(screen.getByRole('button', { name: 'Aplică' }));
     fireEvent.click(screen.getByRole('button', { name: 'Renunță' }));
@@ -52,7 +55,7 @@ describe('ECHO recomandă', () => {
     await click('Revino');
     await within(active()).findByText(/Versiunea 0 · regulile de azi/, {}, wait);
     expect(within(history()).queryByText('ACTIVĂ')).toBeNull();
-    expect(within(history()).getByText(/anulată la/)).toBeTruthy();
+    expect(within(history()).getByText(/Anulată de/)).toBeTruthy();
     expect(screen.getByRole('status').textContent).toBe('Versiunea anterioară e activă din nou.');
 
     await click('Generează propunerea');
