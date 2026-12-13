@@ -81,11 +81,11 @@ jobs:
             exit 1
           fi
 
-      # Written even when pytest failed (the job still fails at the pytest step).
+      # Written even when pytest failed (the job still fails at the pytest step); also printed in this step's log.
       - name: Test counts in the job summary
         if: ${{ !cancelled() }}
         run: |
-          python3 - runs/ci/pytest.xml "$RUNNER_TEMP/pytest.txt" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          python3 - runs/ci/pytest.xml "$RUNNER_TEMP/pytest.txt" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
           """Passed / skipped / failed / errors from pytest's JUnit file, as Markdown for the job summary."""
           import collections
           import re
