@@ -291,7 +291,10 @@ def publish(step: str, report: dict, events: list[dict], run_dir: Path, *, kind:
         }
     except BaseException:
         for tmp in staged:
-            tmp.unlink() if tmp.is_file() else shutil.rmtree(tmp, ignore_errors=True)
+            if tmp.is_file():
+                tmp.unlink()
+            else:
+                shutil.rmtree(tmp, ignore_errors=True)
         raise
     swap_in(staged[1], video)
     swap_in(staged[0], replay_dir)
