@@ -33,9 +33,13 @@ threads, never in async code. It works like crew edits (glow/crew_runs.py):
 - The job (process()): orchestrator.run_choir on the phones still there. CHOIR's refusal (ChoirError: e.g. no beat
   heard in the part, or fewer than 2 usable pictures) fails the run with CHOIR's reason and error_code
   'choir_not_possible', so the app offers another part instead of a retry that would fail the same way.
-- The event's CHOIR list (runs()): ClipSummary + part + credits, from the finished run's choir.json, one per fan:
-  fan_label ("Fan #…", staff_api.fan_label: never the email nor the name), the @handle of a TikTok post the fan linked
-  to a GLOW clip and GLOW checked (null otherwise), and seconds on screen.
+- The event's CHOIR list (runs()): ClipSummary + part + credits, from the finished run's choir.json, one per fan who
+  still consents: fan_label ("Fan 1", "Fan 2", … of this run only: never the email, the name nor BE-15's Fan #<hash>,
+  so staff cannot tie a credit to the fan's clips in their review queue), tiktok (the @handle of an account proven to
+  be the fan's; null until BE-08, as BE-15's fan_tiktok), and seconds on screen.
+- A fan who takes the usage clause back after the run: staff no longer get their raw video (original() is None, so
+  /api/clips/{id}/original is 404 and before_url null when theirs is the "before"), and the credits drop them. The
+  rendered clip stays as it is: whether it must be re-made or withdrawn is the team's open question Q21.
 """
 from __future__ import annotations
 
@@ -479,21 +483,29 @@ def handle(url: str) -> str | None:
 
 
 def tiktok_of(user_id: str, clip_ids: list[str]) -> str | None:
-    """The fan's TikTok @handle: from a post they linked to one of their GLOW clips that GLOW checked or verified, the
-    one of a clip in this CHOIR run first, then a verified one, then the newest. None if they linked none."""
+    """The fan's TikTok @handle, only from a post they linked to a GLOW clip on an account proven to be theirs
+    (`verified`, BE-08; a checked post only proves the video exists): the post of a clip in this run first, then the
+    newest. None otherwise, which is every fan until BE-08's real connect exists (as BE-15's fan_tiktok)."""
     row = db.connect().execute(
-        "SELECT url FROM clip_posts WHERE user_id = ? AND origin = 'glow' AND status = 'active'"
-        " AND (checked = 1 OR verified = 1)"
-        " ORDER BY clip_id IN (SELECT value FROM json_each(?)) DESC, verified DESC, linked_at DESC, id LIMIT 1",
+        "SELECT url FROM clip_posts WHERE user_id = ? AND origin = 'glow' AND status = 'active' AND verified = 1"
+        " ORDER BY clip_id IN (SELECT value FROM json_each(?)) DESC, linked_at DESC, id LIMIT 1",
         (user_id, json.dumps(clip_ids))).fetchone()
     return handle(row["url"]) if row else None
 
 
-def credits(clip: dict) -> list[dict]:
-    """A finished run's credits, from its choir.json (counted on the final clip, HOOK included): one per fan whose
-    phone's picture or sound is in it, most seconds on screen first. [] before it finishes."""
-    from glow.staff_api import fan_label
+def _consenting(user_ids: list[str]) -> set[str]:
+    """Of these fans, those whose newest accepted terms have the usage clause (assign.consent, as BE-15 decides)."""
+    if not user_ids:
+        return set()
+    return {row["id"] for row in db.connect().execute(
+        "SELECT u.id FROM users u WHERE u.id IN (SELECT value FROM json_each(:ids))"
+        f" AND {assign.consent('u.id')}", {"ids": json.dumps(user_ids), **assign.consent_params()})}
 
+
+def credited(clip: dict) -> list[tuple[str, float]]:
+    """(fan's user id, seconds on screen) of a finished run, from its choir.json (counted on the final clip, HOOK
+    included): every fan whose phone's picture or sound is in it and who still lets the festival use their clips,
+    most seconds first, ties in an order of this run's own. [] before it finishes. Never served: credits() is."""
     choir = _read(Path(clip["run_dir"]) / "choir.json") if clip["status"] == "finished" else None
     if not choir or choir.get("error"):
         return []
@@ -503,10 +515,33 @@ def credits(clip: dict) -> list[dict]:
         video = videos.get(Path(row["clip"]).name)      # the file CHOIR got (a constant frame rate copy keeps it)
         if row.get("used") and video:
             seconds[video["user_id"]] = seconds.get(video["user_id"], 0.0) + float(row.get("seconds_on_screen") or 0)
-    order = sorted(seconds, key=lambda user_id: (-seconds[user_id], fan_label(user_id)))
-    return [{"fan_label": fan_label(user_id),
-             "tiktok": tiktok_of(user_id, [v["clip_id"] for v in videos.values() if v["user_id"] == user_id]),
-             "seconds_on_screen": round(seconds[user_id], 2)} for user_id in order]
+    still = _consenting(list(seconds))                  # a fan who took the usage clause back is no longer credited
+
+    def tie(user_id: str) -> str:
+        return hashlib.sha256(f"{clip['id']}/{user_id}".encode()).hexdigest()
+    return [(user_id, round(seconds[user_id], 2))
+            for user_id in sorted(still, key=lambda user_id: (-seconds[user_id], tie(user_id)))]
+
+
+def credits(clip: dict) -> list[dict]:
+    """The run's credits: per fan a label of this run's own ("Fan 1", "Fan 2", … in the order of credited(): never
+    BE-15's Fan #<hash>, so a credit cannot be tied to the fan's clips in the review queue), the @handle of an account
+    proven to be theirs (tiktok_of: null until BE-08) and the seconds on screen."""
+    clip_ids: dict[str, list[str]] = {}
+    for v in clip["context"]["choir"]["videos"]:
+        clip_ids.setdefault(v["user_id"], []).append(v["clip_id"])
+    return [{"fan_label": f"Fan {n}", "tiktok": tiktok_of(user_id, clip_ids.get(user_id, [])),
+             "seconds_on_screen": seconds} for n, (user_id, seconds) in enumerate(credited(clip), start=1)]
+
+
+def original(clip: dict) -> Path | None:
+    """What GET /api/clips/{id}/original plays for a CHOIR run (crew_runs.original): its "before", the soundtrack
+    phone's video once CHOIR picked it (else the first phone still linked), while that file is there and its fan still
+    lets the festival use their clips; else None (404), as BE-15 hides a withdrawn fan's own clips. The rendered clip
+    is not touched (Q21)."""
+    path = Path(clip["run_dir"]) / UPLOAD / clip["original_name"]
+    owner = next((v["user_id"] for v in clip["context"]["choir"]["videos"] if v["file"] == clip["original_name"]), None)
+    return path if path.is_file() and owner in _consenting([owner] if owner else []) else None
 
 
 def run_summary(clip: dict, viewer_id: str) -> dict:

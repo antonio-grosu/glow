@@ -616,7 +616,8 @@ def test_a_clip_removed_or_consent_taken_back_while_waiting_is_left_out(env, mon
     clip = clips.get(run_id)
     assert clip["context"]["choir"]["left_out"][-1] == ("2 phone(s) whose clip was removed, or whose fan took the "
                                                         "usage clause back, before the run started")
-    assert {c["fan_label"] for c in choir_runs.credits(clip)} == {staff_api.fan_label(f["id"]) for f in fans[2:]}
+    assert {user for user, _ in choir_runs.credited(clip)} == {f["id"] for f in fans[2:]}
+    assert [c["fan_label"] for c in choir_runs.credits(clip)] == ["Fan 1", "Fan 2", "Fan 3", "Fan 4"]
 
 
 def test_fewer_than_2_phones_left_when_the_job_starts_fails_it(env, monkeypatch):
@@ -677,14 +678,15 @@ def test_the_events_list_has_the_runs_with_part_and_credits(env, monkeypatch):
         (run_id, "choir", "finished", CHORUS, None)
     assert run["left_out"] == ["1 phone(s) that filmed the part: the fan has not accepted the terms' usage clause (1)"]
     assert run["download_url"] == f"/api/clips/{run_id}/download" and run["posts"] == []
-    label = staff_api.fan_label
-    assert run["credits"] == [
-        {"fan_label": label(fans[1]["id"]), "tiktok": "@ana.costinesti", "seconds_on_screen": 3.4},
-        *sorted([{"fan_label": label(fans[2]["id"]), "tiktok": None, "seconds_on_screen": 2.0},
-                 {"fan_label": label(fans[4]["id"]), "tiktok": None, "seconds_on_screen": 2.0}],
-                key=lambda c: c["fan_label"]),
-        {"fan_label": label(fans[0]["id"]), "tiktok": None, "seconds_on_screen": 1.2}]   # fan 3: not used
-    assert "example.com" not in r.text and "IMG_0001" not in r.text
+    assert run["credits"] == [         # per run labels; no handle: neither post is on a verified account (BE-08)
+        {"fan_label": "Fan 1", "tiktok": None, "seconds_on_screen": 3.4},
+        {"fan_label": "Fan 2", "tiktok": None, "seconds_on_screen": 2.0},
+        {"fan_label": "Fan 3", "tiktok": None, "seconds_on_screen": 2.0},
+        {"fan_label": "Fan 4", "tiktok": None, "seconds_on_screen": 1.2}]          # fan 3: not used
+    credited = choir_runs.credited(clips.get(run_id))
+    assert [user for user, _ in credited][0::3] == [fans[1]["id"], fans[0]["id"]]
+    assert {user for user, _ in credited[1:3]} == {fans[2]["id"], fans[4]["id"]}
+    assert "example.com" not in r.text and "IMG_0001" not in r.text and "costinesti" not in r.text
 
 
 def test_the_list_is_the_events_own_newest_first(env, monkeypatch):
@@ -700,6 +702,68 @@ def test_the_list_is_the_events_own_newest_first(env, monkeypatch):
 def test_handle_comes_from_the_canonical_link():
     assert choir_runs.handle("https://www.tiktok.com/@ana_b.2/video/7311") == "@ana_b.2"
     assert choir_runs.handle("https://www.tiktok.com/v/7311.html") is None
+
+
+# --- privacy of the credits, a withdrawn fan, the "before" video, left_out ------------------------------------------
+
+def _link_post(clip_id: str, user_id: str, handle: str, *, verified: int = 0, checked: int = 1) -> None:
+    db.connect().execute(
+        "INSERT INTO clip_posts (id, clip_id, user_id, origin, festival, url, video_id, author_name, title, checked,"
+        " verified, linked_at) VALUES (?, ?, ?, 'glow', 'beachplease', ?, ?, 'X', '', ?, ?, ?)",
+        (f"p_{handle}", clip_id, user_id, f"https://www.tiktok.com/@{handle}/video/7311", f"7311{len(handle)}",
+         checked, verified, auth.iso(auth.utc_now())))
+
+
+def _solo_of(user: dict) -> str:
+    return db.connect().execute("SELECT id FROM clips WHERE user_id = ? AND kind = 'solo'", (user["id"],)).fetchone()["id"]
+
+
+def test_credit_labels_are_the_runs_own_and_a_handle_needs_a_verified_account(env, monkeypatch):
+    """The credits never repeat BE-15's Fan #<hash> of the review queue (which would let staff tie a fan's clips to a
+    name), and show a TikTok handle only for an account proven to be the fan's (BE-08): a checked post only proves the
+    video exists."""
+    fans = six_phones(env, consenting=6)
+    _link_post(_solo_of(fans[1]), fans[1]["id"], "ana.real.name")              # checked, not verified
+    ioana = env.staff("ioana")
+    assert assign.assign_waiting()[0]                                         # the fans' clips reach review queues
+    queue_labels = {staff_api.fan_label(f["id"]) for f in fans}
+    run_id = start(ioana).json()["id"]
+    monkeypatch.setattr(orchestrator, "run_choir", fake_run_choir(seconds={0: 1.0, 1: 3.0, 2: 2.0, 3: 2.0, 4: 0.5,
+                                                                           5: 1.5}))
+    api.process(run_id)
+    credits = ioana.get(f"/api/staff/events/{EVENT_ID}/choir").json()["runs"][0]["credits"]
+    assert [(c["fan_label"], c["tiktok"], c["seconds_on_screen"]) for c in credits] == [
+        ("Fan 1", None, 3.0), ("Fan 2", None, 2.0), ("Fan 3", None, 2.0), ("Fan 4", None, 1.5), ("Fan 5", None, 1.0),
+        ("Fan 6", None, 0.5)]
+    assert not queue_labels & {c["fan_label"] for c in credits}
+    assert "ana.real.name" not in ioana.get(f"/api/staff/events/{EVENT_ID}/choir").text
+    db.connect().execute("UPDATE clip_posts SET verified = 1 WHERE id = 'p_ana.real.name'")   # once BE-08 proves it
+    credits = ioana.get(f"/api/staff/events/{EVENT_ID}/choir").json()["runs"][0]["credits"]
+    assert credits[0] == {"fan_label": "Fan 1", "tiktok": "@ana.real.name", "seconds_on_screen": 3.0}
+    assert [user for user, _ in choir_runs.credited(clips.get(run_id))][0] == fans[1]["id"]
+
+
+def test_a_fan_who_takes_the_clause_back_after_the_run_is_no_longer_served(env, monkeypatch):
+    """After the run, the soundtrack fan takes the usage clause back: no staff member gets their raw video any more
+    (as BE-15 hides a withdrawn fan's own clips), and the credits drop them. The rendered clip stays (Q21 is open)."""
+    fans = six_phones(env, consenting=6)
+    ioana, mara = env.staff("ioana"), env.staff("mara")
+    run_id = start(ioana).json()["id"]
+    monkeypatch.setattr(orchestrator, "run_choir", fake_run_choir(soundtrack=0))
+    api.process(run_id)
+    assert clips.get(run_id)["original_name"] == clips.get(run_id)["context"]["choir"]["videos"][0]["file"]
+    assert mara.get(f"/api/clips/{run_id}/original").status_code == 200
+    db.connect().execute("DELETE FROM terms_acceptances WHERE user_id = ?", (fans[0]["id"],))
+    for browser in (ioana, mara):
+        assert code(browser.get(f"/api/clips/{run_id}/original")) == (404, "not_found")
+        run = browser.get(f"/api/staff/events/{EVENT_ID}/choir").json()["runs"][0]
+        assert run["before_url"] is None and browser.get(f"/api/clips/{run_id}").json()["before_url"] is None
+        assert [c["fan_label"] for c in run["credits"]] == ["Fan 1", "Fan 2", "Fan 3", "Fan 4", "Fan 5"]
+        assert browser.get(f"/api/runs/{run_id}/files/final.mp4").status_code == 200     # the clip itself stays
+        assert browser.get(f"/api/clips/{run_id}/download").status_code == 200
+    assert fans[0]["id"] not in [user for user, _ in choir_runs.credited(clips.get(run_id))]
+    terms.accept(fans[0]["id"], terms.current().version)                     # accepted again: served again
+    assert mara.get(f"/api/clips/{run_id}/original").status_code == 200
 
 
 # --- retry and restart ----------------------------------------------------------------------------------------------
@@ -819,5 +883,5 @@ def test_the_real_choir_of_the_synthetic_chorus(env, monkeypatch):
     clip = clips.get(run_id)
     assert (clip["status"], clip["ok"], clip["failed_checks"]) == ("finished", True, []), clip["error"]
     credits = browser.get(f"/api/staff/events/{EVENT_ID}/choir").json()["runs"][0]["credits"]
-    assert {c["fan_label"] for c in credits} <= {staff_api.fan_label(f["id"]) for f in fans[:5]}
+    assert {user for user, _ in choir_runs.credited(clips.get(run_id))} <= {f["id"] for f in fans[:5]}
     assert len(credits) >= 2 and sum(c["seconds_on_screen"] for c in credits) > 5
