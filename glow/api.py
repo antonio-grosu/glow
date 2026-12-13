@@ -193,8 +193,9 @@ def process(clip_id: str) -> None:
     if clip["context"]["candidates"] > 1:
         logger.info("run %s: %s", clip_id, clip["events"][0]["line"])
     try:
+        context = choose_event(clip, run_dir)
         report = orchestrator.run(run_dir / "upload" / clip["original_name"], run_dir=run_dir, log=logger.info,
-                                  on_step=lambda event: clips.append_event(clip_id, event), context=clip["context"],
+                                  on_step=lambda event: clips.append_event(clip_id, event), context=context,
                                   metadata_path=festivals.clip_metadata(run_dir))
     except Exception as e:
         logger.exception("run %s failed", clip_id)
@@ -203,6 +204,21 @@ def process(clip_id: str) -> None:
     write_poster(run_dir, run_dir / "upload" / clip["original_name"])
     clips.finish(clip_id, run_dir, report)
     assign.assign_finished(clip_id)  # BE-15: to the next staff member, if ok and the fan accepted the usage clause
+
+
+def choose_event(clip: dict, run_dir: Path) -> dict:
+    """BE-03 rule 3: a clip with no time and several candidate events goes to the first one SYNC places it in
+    (festivals.place_by_sync), recorded in the clip and named in a new event step. Returns the context for the
+    orchestrator (glow.json). A clip with one candidate, or with a time, keeps the event it got at upload."""
+    context = clip["context"]
+    if context["candidates"] <= 1 or context["recorded_at"] is not None:
+        return context
+    placed = festivals.place_by_sync(context["festival"], run_dir / "upload" / clip["original_name"], run_dir)
+    if placed.step is None:
+        return context
+    context = {**context, "event": placed.event.public() if placed.event else None}
+    clips.set_event(clip["id"], placed.event.id if placed.event else None, context, placed.step)
+    return context
 
 
 def write_poster(run_dir: Path, upload: Path) -> None:
