@@ -147,7 +147,9 @@ glow/
   perk_codes.py     # perk code rules, no database: normalise a typed code, valid/used/demo, redeem once, 30 checks a minute
   perk_codes_api.py # staff only: GET /api/staff/perks/{code}, POST .../redeem (BEGIN IMMEDIATE, 409 already_used) (BE-19)
   worker.py         # the editing worker: one clip at a time, priority lane first, every second start a normal clip
-  echo_api.py       # GET /api/staff/insights/edits (staff only): ECHO's median views and shares per kind of edit
+  echo_api.py       # GET /api/staff/insights/edits (staff only): ECHO's median views and shares per kind of edit;
+                    # /api/staff/echo/proposals, .../{version}/apply, /revert, /params: ECHO's edit settings (BE-27)
+  style_params.py   # ECHO's edit settings POW and HOOK read (version 0 = today's rules, bounds); apply/revert log (BE-27)
   posts.py          # TikTok link checks, no database: first URL, TikTok's hosts only, short links (3 redirects, 5 s), oEmbed, the video's page (checked)
   posts_api.py      # /api/clips/{id}/posts: link (201 Post) and unlink a TikTok post; posts in the clip responses (BE-06);
                     # /api/posts: follow, list, stop following TikToks made without GLOW, at most 50 per fan (BE-16)
@@ -160,12 +162,15 @@ tests/              # pytest, run in Docker; sync_cases.py / look_cases.py build
 docs/               # onboarding.md (start here), sent-yamnet.md (adding a model to SENT), tiktok-app-setup.md,
                     # planning/user-stories-plan.md (stories + tickets of the platform, section 12)
                     # demo-runbook.md (the stage demo step by step: what to click, the backup for each step)
+                    # timings.md (the chain against the 2-minute target, per machine; BE-29)
 scripts/
   use_synthetic_footage.py  # copies the synthetic concert into footage/ until we film our own
   make_echo_mock.py         # writes the SIMULATED data/echo_mock.csv (invented effects, documented at its top)
   deploy.sh                 # on the server: lock, note the commit, fetch + check out, build, up -d, /health, smoke test
   deploy_ssh.sh             # the deploy key's SSH forced command: runs deploy.sh with the ref the workflow sends
   make_backups.py           # renders + checks a backup of every demo step into demo/, with backups.json (BE-28)
+  timings.py                # every clip through the whole chain, step by step, cold and warm reference cache, with the
+                            # machine and its load; table vs 120 s (docs/timings.md; tests/test_timings.py)
 web/                # upload page + live agent view
 footage/
   official/         # stage_cam.mp4, high_cam.mp4 (drone stand-in), reference audio
