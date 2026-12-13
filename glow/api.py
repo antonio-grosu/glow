@@ -209,16 +209,25 @@ def process(clip_id: str) -> None:
 def choose_event(clip: dict, run_dir: Path) -> dict:
     """BE-03 rule 3: a clip with no time and several candidate events goes to the first one SYNC places it in
     (festivals.place_by_sync), recorded in the clip and named in a new event step. Returns the context for the
-    orchestrator (glow.json). A clip with one candidate, or with a time, keeps the event it got at upload."""
+    orchestrator (glow.json). A clip with one candidate, or with a time, keeps the event it got at upload; so does a
+    clip whose choice fails (logged): choosing must never fail the clip."""
     context = clip["context"]
     if context["candidates"] <= 1 or context["recorded_at"] is not None:
         return context
-    placed = festivals.place_by_sync(context["festival"], run_dir / "upload" / clip["original_name"], run_dir)
-    if placed.step is None:
+
+    def placed_context(placed: festivals.Placement) -> dict:
+        return {**context, "event": placed.event.public() if placed.event else None}
+
+    def record(placed: festivals.Placement) -> None:
+        clips.set_event(clip["id"], placed.event.id if placed.event else None, placed_context(placed), placed.step)
+    try:
+        placed = festivals.place_by_sync(context["festival"], run_dir / "upload" / clip["original_name"], run_dir,
+                                         record)
+    except Exception:
+        logger.exception("run %s: choosing among the candidate events failed: the event of the upload is kept",
+                         clip["id"])
         return context
-    context = {**context, "event": placed.event.public() if placed.event else None}
-    clips.set_event(clip["id"], placed.event.id if placed.event else None, context, placed.step)
-    return context
+    return context if placed.step is None else placed_context(placed)
 
 
 def write_poster(run_dir: Path, upload: Path) -> None:

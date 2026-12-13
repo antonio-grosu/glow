@@ -111,12 +111,13 @@ def append_event(clip_id: str, event: dict) -> None:
 
 def set_event(clip_id: str, event_id: str | None, context: dict, event_step: dict) -> None:
     """After the upload, SYNC chose among several candidate events (glow/festivals.py, place_by_sync): store the event
-    (event_id and context, as create() does) and add its event step, in one statement. A step already there is not
-    added again: a clip queued again keeps its event steps and chooses again."""
+    (event_id and context, as create() does) and add its event step, in one statement. The step is not added when the
+    last event step already says the same: a clip queued again keeps its event steps and chooses again, and the web app
+    shows the last event step, so A, then B, then A again adds A's step again."""
     db.connect().execute(
-        "UPDATE clips SET event_id = :event_id, context = :context, events = CASE WHEN EXISTS (SELECT 1 FROM"
-        " json_each(events) WHERE json_extract(value, '$.step') = 'event' AND json_extract(value, '$.line') = :line)"
-        " THEN events ELSE json_insert(events, '$[#]', json(:event)) END WHERE id = :id",
+        "UPDATE clips SET event_id = :event_id, context = :context, events = CASE WHEN (SELECT json_extract(value,"
+        " '$.line') FROM json_each(events) WHERE json_extract(value, '$.step') = 'event' ORDER BY key DESC LIMIT 1)"
+        " IS :line THEN events ELSE json_insert(events, '$[#]', json(:event)) END WHERE id = :id",
         {"event_id": event_id, "context": json.dumps(context, ensure_ascii=False), "line": event_step["line"],
          "event": json.dumps(event_step, ensure_ascii=False), "id": clip_id})
 
