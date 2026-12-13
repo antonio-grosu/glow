@@ -1,0 +1,143 @@
+# Backend CI (BE-30): builds the Docker image and runs the tests and the environment check inside it, with the same
+# commands as on a laptop (README.md, "CI"). The test footage is not in git, so every `needs_footage` test is skipped
+# here; run those yourself before merging changes to the agents. This workflow needs no secrets.
+name: backend
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# One run per PR or branch: a new push to a PR cancels the PR's older run; runs on main always finish.
+concurrency:
+  group: backend-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    # An explicit `shell: bash` runs with `-eo pipefail`: `pytest ... | tee` fails when pytest fails.
+    shell: bash
+
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      # docker-compose.yml runs the container as ${UID}:${GID} (1000:1000 by default) with the repo mounted on /app.
+      # The runner's checkout belongs to another user (uid 1001), so a container running as 1000 could not write
+      # runs/ (the database, the numba cache) or pytest's cache. Bash does not export UID, so set both for compose.
+      - name: Run the container as the runner's user
+        run: |
+          echo "UID=$(id -u)" >> "$GITHUB_ENV"
+          echo "GID=$(id -g)" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@v4
+
+      # The image `docker compose build` makes, loaded as glow-backend (the compose service's image), its layers cached
+      # in GitHub Actions: only a change to the Dockerfile, requirements.txt, glow/, scripts/ or data/ rebuilds layers.
+      - name: Build the image (cached)
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: glow-backend
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # `--pull never`: use the image just built, never one from a registry. Compose does not build it again either,
+      # because it exists. The JUnit file feeds the job summary below.
+      - name: Tests (pytest in the container)
+        run: |
+          docker compose run --rm --pull never glow pytest -q --color=yes --junitxml=runs/ci/pytest.xml \
+            | tee "$RUNNER_TEMP/pytest.txt"
+
+      - name: Environment check (glow.doctor, only the footage warning allowed)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          # A fresh checkout has no database, and the doctor's command line counts migrations not applied as an ERROR.
+          # The API applies them when it starts; do the same here first.
+          docker compose run --rm --pull never glow python -m glow.db migrate
+          # The doctor exits 1 only on an ERROR, so read its lines too: CI has no footage, so the footage WARN is
+          # expected; any other WARN or ERROR fails the job.
+          status=0
+          docker compose run --rm --pull never glow python -m glow.doctor | tee "$RUNNER_TEMP/doctor.txt" || status=$?
+          if ! grep -qE '^OK +' "$RUNNER_TEMP/doctor.txt"; then
+            echo "::error title=glow.doctor::no OK line in the doctor's output (did its format change?)"
+            exit 1
+          fi
+          unexpected=$(grep -E '^(WARN|ERROR) +' "$RUNNER_TEMP/doctor.txt" | grep -Ev '^WARN +footage ' || true)
+          if [ -n "$unexpected" ]; then
+            while IFS= read -r line; do echo "::error title=glow.doctor::$line"; done <<< "$unexpected"
+            exit 1
+          fi
+          if [ "$status" -ne 0 ]; then
+            echo "::error title=glow.doctor::exited with $status"
+            exit 1
+          fi
+
+      # Written even when pytest failed (the job still fails at the pytest step); also printed in this step's log.
+      - name: Test counts in the job summary
+        if: ${{ !cancelled() }}
+        run: |
+          python3 - runs/ci/pytest.xml "$RUNNER_TEMP/pytest.txt" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          """Passed / skipped / failed / errors from pytest's JUnit file, as Markdown for the job summary."""
+          import collections
+          import re
+          import sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          junit, log = Path(sys.argv[1]), Path(sys.argv[2])
+          print("## Backend tests")
+          if not junit.exists():
+              print(f"\nNo test results ({junit} is missing): see the image build and the pytest step's log.")
+              sys.exit(0)
+
+          root = ET.parse(junit).getroot()
+          cases = list(root.iter("testcase"))
+          failed = [c for c in cases if c.find("failure") is not None]
+          errors = [c for c in cases if c.find("error") is not None]
+          skips = [c.find("skipped") for c in cases if c.find("skipped") is not None]
+          passed = len(cases) - len(failed) - len(errors) - len(skips)
+          seconds = sum(float(s.get("time", 0)) for s in root.iter("testsuite"))
+
+          print("\n| passed | skipped | failed | errors | time |")
+          print("|---:|---:|---:|---:|---:|")
+          print(f"| {passed} | {len(skips)} | {len(failed)} | {len(errors)} | {seconds:.0f} s |")
+
+          # pytest's own last line also says how many slow tests were deselected (pytest.ini: -m "not slow")
+          lines = [re.sub(r"\x1b\[[0-9;]*m", "", l).strip("= ") for l in log.read_text().splitlines()] if log.exists() else []
+          last = next((l for l in reversed(lines) if re.search(r"\b(passed|failed|error|skipped|deselected)\b", l)), "")
+          if last:
+              print(f"\npytest: `{last}`")
+
+          reasons = collections.Counter()
+          for s in skips:
+              msg = s.get("message", "")
+              if s.get("type") == "pytest.xfail":
+                  reasons["expected failure (xfail)"] += 1
+              elif "no test footage" in msg or "no clean voice" in msg:  # SENT's clean voices are made from the footage
+                  reasons["no test footage in CI (`needs_footage`, SENT's clean voices): not covered by CI"] += 1
+              else:
+                  reasons[msg or "no reason given"] += 1
+          if reasons:
+              print("\n**Skipped, by reason**\n")
+              for reason, n in reasons.most_common():
+                  print(f"- {n} × {reason}")
+
+          broken = [(c, "failed") for c in failed] + [(c, "error") for c in errors]
+          if broken:
+              print("\n**Failed**\n")
+              for c, kind in broken[:50]:
+                  el = c.find("failure" if kind == "failed" else "error")
+                  first = (el.get("message") or "").splitlines()[0][:160] if el.get("message") else ""
+                  print(f"- `{c.get('classname')}::{c.get('name')}` ({kind}) {first}")
+              if len(broken) > 50:
+                  print(f"- … and {len(broken) - 50} more (see the pytest step's log)")
+          PY

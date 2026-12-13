@@ -72,6 +72,8 @@ def summary(clip: dict, viewer_id: str | None = None) -> dict:
     if clip["kind"] == "crew":
         answer |= {"started_by_me": clip["user_id"] == viewer_id, "error_code": clip.get("error_code"),
                    "before_url": answer["before_url"] if crew_runs.original(clip) else None}
+    elif clip["kind"] == "choir":           # BE-24: no before_url once its phone is gone or its fan withdrew
+        answer["before_url"] = answer["before_url"] if crew_runs.original(clip) else None
     return answer
 
 

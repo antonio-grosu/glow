@@ -30,7 +30,7 @@ from fractions import Fraction
 
 from fastapi import APIRouter, Depends
 
-from glow import auth_api, db, festivals
+from glow import auth_api, db, festivals, users
 from glow.errors import ApiError
 
 router = APIRouter()
@@ -57,7 +57,8 @@ def latest_numbers(source: str, festival: str | None = None) -> list[dict]:
         " JOIN post_stats s ON s.post_id = p.id"
         " AND s.fetched_at = (SELECT MAX(fetched_at) FROM post_stats WHERE post_id = p.id)"
         " WHERE s.source = :snapshots AND (:snapshots = 'simulated' OR p.verified = 1)"
-        " AND (:festival IS NULL OR p.festival = :festival)",
+        " AND (:festival IS NULL OR p.festival = :festival)"
+        f" AND {users.real_account('p.user_id')}",   # BE-31: the smoke test's accounts never count
         {"snapshots": SOURCES[source], "festival": festival}).fetchall()
 
 

@@ -211,7 +211,7 @@ def mine(clip_id: str, user_id: str) -> dict | None:
     """The clip if this fan may link its TikTok post (glow/posts_api.py), else None: a solo clip's owner, a crew edit's
     current members. Staff read the clips assigned to them (readable()) but never act for a fan."""
     clip = clips.get(clip_id)
-    if clip is None:
+    if clip is None or clip["kind"] == "choir":     # BE-24: a CHOIR run is the festival's clip, no fan's post
         return None
     if clip["kind"] == "crew":
         return clip if _member(clip["group_id"], user_id) else None
@@ -235,6 +235,9 @@ def original(clip: dict) -> Path | None:
     """What GET /api/clips/{id}/original plays. A solo clip: its upload. A crew edit: the soundtrack's video, else
     the first of its videos still there (a member who removed their video or left took theirs out), else None."""
     upload = Path(clip["run_dir"]) / UPLOAD
+    if clip["kind"] == "choir":                     # BE-24: only while its fan still consents (glow/choir_runs.py)
+        from glow import choir_runs
+        return choir_runs.original(clip)
     if clip["kind"] != "crew":
         return upload / clip["original_name"]
     names = [clip["original_name"], *(v["file"] for v in _videos(clip))]

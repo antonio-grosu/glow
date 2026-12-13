@@ -1,14 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { useUniverse, Hud } from '../App';
 import { GALLERY, type FestivalId } from '../../shared/data';
-import { isBackendReady, readClip, startRun, type ClipUpload, type RunStart } from '../../shared/backend';
-import { errorCopy } from '../../shared/errors';
+import { isBackendReady, readClip, runErrorCopy, startRun, type ClipUpload, type RunStart } from '../../shared/backend';
 import { acceptsUploads, checkClipFile, checkRecordedAt, CLIP_ACCEPT, fallbackFestivals, fanTime, fetchFestivals, fileTime, noReferenceFor, readyEventAt, type FestivalOption } from '../../shared/festivals';
 import { mediaUrl, posterUrl } from '../../shared/media';
 import { go } from '../../shared/router';
 import { setState, useStore } from '../../shared/store';
 import { fmtBytes, fmtDur } from '../../shared/format';
-import { UploadBroken } from '../../shared/upload';
 
 const DUR: Record<string, number> = { fan_01: 24, fan_02: 20, fan_03: 10.4, fan_04: 10.4, fan_05: 10.4, fan_06: 10.4 };
 const TIME: Record<string, string> = { fan_01: '00:41', fan_02: '00:42', fan_03: '00:44', fan_04: '00:44', fan_05: '00:44', fan_06: '00:44' };
@@ -86,11 +84,14 @@ export function Upload() {
     const signal = abort.current.signal;
     setPhase({ kind: 'sending', sent: 0, total: picked.file?.size ?? 0 });
     try {
-      if (demo || !(await isBackendReady())) {
+      const ready = demo ? false : await isBackendReady();
+      if (signal.aborted) return;   // the fan left the screen: nothing is uploaded
+      if (!ready) {
         setState({ upload: picked.file && { clipId: picked.clipId, file: picked.file, festival, recordedAt: fanIso, run: null } });
         return go(`/studio/${picked.clipId}`);
       }
-      const file = picked.file ?? await readClip(picked.previewUrl, picked.name);
+      const file = picked.file ?? await readClip(picked.previewUrl, picked.name, signal);
+      if (signal.aborted) return;
       const upload: ClipUpload = { clipId: picked.clipId, file, festival, recordedAt: fanIso, run: null };
       const run = await startRun(upload, (sent, total) => setPhase({ kind: 'sending', sent, total }), signal);
       if (signal.aborted) return;
@@ -100,7 +101,7 @@ export function Upload() {
       window.setTimeout(() => { if (!signal.aborted) go(`/studio/${picked.clipId}`); }, SHOW_EVENT_MS);
     } catch (error) {
       if (signal.aborted) return;
-      setPhase({ kind: 'failed', message: error instanceof UploadBroken ? 'Încărcarea s-a întrerupt. Încearcă din nou.' : errorCopy(error) });
+      setPhase({ kind: 'failed', message: runErrorCopy(error) });
     }
   };
 

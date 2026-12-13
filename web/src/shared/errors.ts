@@ -21,6 +21,9 @@ const COPY: Record<string, string> = {
   email_taken: 'Există deja un cont cu acest email.',
   bad_credentials: 'Email sau parolă greșită.',
   too_many_attempts: 'Prea multe încercări.',
+  duplicate_clip: 'Videoclipul e deja în crew.',
+  group_clip_limit: 'Un crew are cel mult 20 de videoclipuri.',
+  not_yours: 'Doar cine a adăugat videoclipul îl poate șterge.',
   no_reference: 'Nu avem încă înregistrarea oficială pentru acest moment · încearcă mai târziu',
   bad_recorded_at: 'Ora la care ai filmat nu e validă.',
   empty_upload: 'Fișierul e gol.',
@@ -48,6 +51,8 @@ const COPY: Record<string, string> = {
   note_too_long: 'Nota poate avea cel mult 500 de caractere.',
   group_full: 'Crew-ul e plin (8/8).',
   bad_name: 'Numele crew-ului are între 1 și 40 de caractere.',
+  not_found: 'Nu am găsit ce cauți.',
+  invalid_request: 'Cererea nu e validă. Încearcă din nou.',
 };
 const FALLBACK = 'Ceva n-a mers. Încearcă din nou.';
 

@@ -205,7 +205,8 @@ def test_the_migration_applies_on_an_empty_database(temp_database):
 def test_the_migration_applies_on_top_of_every_other_migration(temp_database, tmp_path):
     folder = tmp_path / "migrations"
     folder.mkdir()
-    others = [f.name for _, f in db.migration_files() if f.name != "009_crew_runs.sql"]
+    # up to 015: 016_choir_runs.sql (BE-24) rebuilds clips with 009's columns, so it always runs after 009
+    others = [f.name for n, f in db.migration_files() if f.name != "009_crew_runs.sql" and n <= 15]
     assert {"002_clips.sql", "007_groups.sql", "008_group_clips.sql", "010_staff.sql"} <= set(others)
     for name in others:
         shutil.copy(db.MIGRATIONS / name, folder / name)
