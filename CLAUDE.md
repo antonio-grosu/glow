@@ -160,10 +160,13 @@ tests/              # pytest, run in Docker; sync_cases.py / look_cases.py build
 docs/               # onboarding.md (start here), sent-yamnet.md (adding a model to SENT), tiktok-app-setup.md,
                     # planning/user-stories-plan.md (stories + tickets of the platform, section 12)
                     # demo-runbook.md (the stage demo step by step: what to click, the backup for each step)
+                    # timings.md (the chain against the 2-minute target, per machine; BE-29)
 scripts/
   use_synthetic_footage.py  # copies the synthetic concert into footage/ until we film our own
   make_echo_mock.py         # writes the SIMULATED data/echo_mock.csv (invented effects, documented at its top)
   make_backups.py           # renders + checks a backup of every demo step into demo/, with backups.json (BE-28)
+  timings.py                # every clip through the whole chain, step by step, cold and warm reference cache, with the
+                            # machine and its load; table vs 120 s (docs/timings.md; tests/test_timings.py)
 web/                # upload page + live agent view
 footage/
   official/         # stage_cam.mp4, high_cam.mp4 (drone stand-in), reference audio
