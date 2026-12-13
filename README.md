@@ -86,7 +86,8 @@ then runs in the container, as the runner's user:
 2. `python -m glow.db migrate`, then `python -m glow.doctor`: only its `footage` WARN is allowed; any other WARN or
    ERROR fails the job.
 
-The run's summary page lists how many tests passed, were skipped (and why) and failed, and which ones failed.
+The run's summary page lists how many tests passed, were skipped (and why), xfailed, xpassed, failed and errored
+(counted as pytest's own last line counts them, printed below), and which ones failed.
 Once branch protection on `main` requires `backend` (a repo admin sets it), a red check blocks the merge. It needs
 no secrets. It takes about 7 minutes (9 when the image's layers change), most of it the tests.
 

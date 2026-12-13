@@ -677,7 +677,12 @@ def test_fan_01_with_the_seed_events_metadata_gets_todays_edit(client, monkeypat
     ours = orchestrator.run(fan_01, run_dir=tmp_path / "event", log=lambda *a: None, metadata_path=metadata)
     today = orchestrator.run(fan_01, run_dir=tmp_path / "today", render=False, log=lambda *a: None)
     assert (ours["ok"], ours["problems"]) == (True, []) and all(c["ok"] for c in ours["checks"])
-    assert json.loads((ROOT / ours["edl"]).read_text()) == json.loads((ROOT / today["edl"]).read_text())
+    ours_edl, today_edl = (json.loads((ROOT / r["edl"]).read_text()) for r in (ours, today))
+    # audio.near_stem is each run's own near.wav (SENT writes it into its run folder): the same sound, another folder
+    stems = [ROOT / e["audio"].pop("near_stem") for e in (ours_edl, today_edl)]
+    assert [s.parent.name for s in stems] == ["event", "today"]
+    assert stems[0].read_bytes() == stems[1].read_bytes()
+    assert ours_edl == today_edl
 
 
 # --------------------------------------------------------------- a 1-hour reference
