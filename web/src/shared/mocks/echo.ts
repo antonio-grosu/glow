@@ -21,7 +21,7 @@ const SIMULATED_EVIDENCE: EchoEvidence[] = [
   { setting: 'hook_order', groups: groups(['țipătul de la drop', 'un țipăt', 'refrenul cântat', 'cântatul fanului', 'uralele']), n: 143, vs_overall: 1.42,
     sentence: 'Deschide cu țipătul de la drop: clipurile care încep așa au de 1,4 ori mai multe vizualizări decât clipul obișnuit.' },
   { setting: 'shot_beats', groups: groups(['sub 1 s', '1–2 s', '2–4 s', 'peste 4 s']), n: null, vs_overall: null,
-    sentence: 'GLOW nu are încă o setare care să scurteze cadrele; rămâne valoarea de azi (SIMULAT).' },
+    sentence: 'GLOW nu are încă o setare care să scurteze cadrele (cadrul larg de la drop nu schimbă lungimea medie a cadrelor), așa că rămâne valoarea de azi: cadrul larg de la drop ține 2 bătăi.' },
   { setting: 'target_duration_s', groups: groups(['până la 15 s', '15–30 s', '30–60 s', 'peste 60 s']), n: 188, vs_overall: 1.14,
     sentence: 'Clipuri de cel mult 15 s: au de 1,1 ori mai multe vizualizări decât clipul obișnuit.' },
   { setting: 'official_share_at_drop', groups: groups(['0%', '1–20%', '21–40%']), n: 301, vs_overall: 1.12,

@@ -69,7 +69,10 @@
 .staff-design .pair figure { gap: var(--space-1); }
 .staff-design .pair figcaption, .staff-design .pair .spk { color: var(--color-muted); font: 500 var(--text-xs) / var(--leading-normal) var(--font-text); letter-spacing: normal; text-transform: none; }
 .staff-design .pair .aft figcaption, .staff-design .pair figure.snd .spk { color: var(--color-text); }
-.staff-design .pair .ph { border-radius: var(--radius-md); border-color: var(--color-line-strong); background: var(--color-bg); box-shadow: none; animation: none; }
+.staff-design .pair .sound-toggle { display: flex; flex-direction: column; align-items: center; gap: var(--space-1); }
+/* The video frame is a span inside the sound button: a block, so it takes --ph and its 9:16 shape (FE-27). */
+.staff-design .pair .ph { display: block; border-radius: var(--radius-md); border-color: var(--color-line-strong); background: var(--color-bg); box-shadow: none; animation: none; }
+.staff-design .pair .sound-toggle[aria-pressed='true'] .ph { border-color: var(--color-accent); }
 .staff-design .pair .ph.glow { border-color: var(--color-line-strong); box-shadow: none; animation: none; }
 .staff-design .ev-what b { font-family: var(--font-text); }
 .staff-design .ev-confirm p { font-size: var(--text-md); }
@@ -82,7 +85,7 @@
 .staff-design .ins-chart ul { gap: var(--space-2); }
 .staff-design .ins-chart li { gap: var(--space-1); }
 .staff-design .ins-label { font-size: var(--text-sm); }
-.staff-design .ins-value { color: var(--color-muted); font: 400 var(--text-xs) / var(--leading-normal) var(--font-mono); white-space: normal; }
+.staff-design .ins-value { color: var(--color-muted); font: 400 var(--text-xs) / var(--leading-normal) var(--font-mono); font-variant-numeric: tabular-nums; white-space: normal; }
 .staff-design .ins-bar { height: var(--space-1); }
 .staff-design .ins-bar rect { fill: var(--color-accent); }
 .staff-design .ins-bar rect.track { fill: var(--color-line); }

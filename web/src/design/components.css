@@ -70,6 +70,8 @@
 .ds-table thead th { font-weight: 600; color: var(--color-muted); }
 .ds-table tbody th { font-weight: 600; }
 .ds-table .ds-num { text-align: right; }
+/* A number column's header is a word: the text font, aligned right over its numbers. */
+.ds-table thead th.ds-num { font-family: var(--font-text); }
 
 .ds-badge {
   display: inline-flex;
