@@ -3,8 +3,7 @@ import { createContext, useContext, useEffect, useRef, useState, type CSSPropert
 import { Universe, type Shot } from './universe';
 import { CoreWorld } from './core/world';
 import { useRoute, go } from '../shared/router';
-import { useStore, setState } from '../shared/store';
-import { type FestivalId } from '../shared/data';
+import { useStore } from '../shared/store';
 import { canOpen, initialsOf, redirectFor, restoreSession, signOut } from '../shared/auth';
 import { Login } from './screens/Login';
 import { ResetPassword } from './screens/ResetPassword';
@@ -30,7 +29,8 @@ const CoreCtx = createContext<CoreWorld | null>(null);
 /** GLOW's core: the living planet where clips are edited (from concept A). */
 export const useCore = () => useContext(CoreCtx);
 const CELEBRATE_ON = new Set(['clips', 'upload', 'crew', 'perks']);
-export const skinOf = (f: FestivalId) => (f === 'beachplease' ? 'bp' : 'nibiru');
+/** One look for every festival: Beach, Please!'s green (the Beach, Please! / NIBIRU switch is gone). */
+const SKIN = 'bp' as const;
 
 export function App() {
   const route = useRoute();
@@ -64,7 +64,7 @@ export function App() {
   const screen = screenFor(user, authChecked, route);
   // the terms first (screenFor): without the top bar, so nothing else opens until they are accepted (US-17)
   const termsFirst = mustAcceptTerms(user);
-  useEffect(() => { uni?.setSkin(skinOf(festival)); core?.setSkin(skinOf(festival)); }, [uni, core, festival]);
+  useEffect(() => { uni?.setSkin(SKIN); core?.setSkin(SKIN); }, [uni, core]);
   useEffect(() => {
     if (!uni) return;
     void festival;
@@ -77,7 +77,7 @@ export function App() {
   useEffect(() => { if (screen !== 'studio') setResultMode(false); }, [screen]);
 
   return (
-    <div className="e-root" data-skin={skinOf(festival)} data-screen={screen} data-choir={route.choir || screen === 'staff' && route.param === 'choir' ? '1' : undefined} data-result={screen === 'result' || resultMode ? '1' : undefined} data-core={coreOn ? '1' : undefined}>
+    <div className="e-root" data-skin={SKIN} data-screen={screen} data-choir={route.choir || screen === 'staff' && route.param === 'choir' ? '1' : undefined} data-result={screen === 'result' || resultMode ? '1' : undefined} data-core={coreOn ? '1' : undefined}>
       <div className="e-stage"><canvas ref={canvas} /><div className="e-labels" ref={labels} /></div>
       <div className="core-stage" aria-hidden={!coreOn}><canvas ref={coreCanvas} /><div className="core-labels" ref={coreLabels} /></div>
       <div className="e-vignette" />
@@ -106,22 +106,6 @@ export function App() {
   );
 }
 
-export function SkinSwitch() {
-  const festival = useStore((s) => s.festival);
-  const isBp = festival === 'beachplease';
-  const opts: { id: FestivalId; label: string; mark: ReactNode }[] = [
-    { id: 'beachplease', label: 'Beach, Please!', mark: <svg width="10" height="9" viewBox="0 0 11 10"><polygon points="0,0 11,0 5.5,10" fill="#19ff3c" /></svg> },
-    { id: 'galaxia', label: 'NIBIRU', mark: <i className="mk-planet" /> },
-  ];
-  return (
-    <div className="skin" role="tablist" aria-label="Festival">
-      {opts.map((o) => (
-        <button key={o.id} role="tab" aria-selected={(o.id === 'beachplease') === isBp} onClick={() => setState({ festival: o.id })}>{o.mark}<span>{o.label}</span></button>
-      ))}
-    </div>
-  );
-}
-
 const STAFF_NAV = [['clips', 'De revizuit'], ['redeem', 'Validează perk'], ['insights', 'Ce funcționează'], ['events', 'Evenimente'], ['choir', 'CHOIR']] as const;
 
 function TopBar({ screen, page }: { screen: string; page?: string }) {
@@ -139,12 +123,11 @@ function TopBar({ screen, page }: { screen: string; page?: string }) {
       <nav className="nav">
         {user?.role === 'staff'
           ? STAFF_NAV.map(([k, l]) => <button key={k} className={page === k ? 'on' : ''} onClick={() => go(`/staff/${k}`)}>{l}</button>)
-          : ([['clips', 'Clipurile mele', '/clips'], ['upload', 'Clip nou', '/upload'], ['crew', 'Crew', '/crew'], ['perks', 'Perks', '/perks'], ['studio', 'Studio', '/studio/fan_01']] as const).map(([k, l, p]) => (
-            <button key={k} className={screen === k || (k === 'studio' && screen === 'result') ? 'on' : ''} onClick={() => go(p)}>{l}</button>
+          : ([['clips', 'Clipurile mele', '/clips'], ['upload', 'Clip nou', '/upload'], ['crew', 'Crew', '/crew'], ['perks', 'Perks', '/perks']] as const).map(([k, l, p]) => (
+            <button key={k} className={screen === k ? 'on' : ''} onClick={() => go(p)}>{l}</button>
           ))}
       </nav>
       <div className="bar-right">
-        <SkinSwitch />
         {demo && <span className="demo-tag">mod demo · simulat</span>}
         <TikTokControl />
         {!!user?.badges?.length && (
