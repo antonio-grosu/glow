@@ -1,5 +1,6 @@
 import { Card as Panel } from '../../design/Card';
 import { SimulatedBadge } from '../../design/SimulatedBadge';
+import { Badge, type BadgeTone } from '../../design/Badge';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useUniverse } from '../App';
 import { AGENTS, CLIPS, FESTIVAL, type Clip } from '../../shared/data';
@@ -139,7 +140,7 @@ function ClipList({ clips, hasMore, more, stale, onMore, onQueued }: { clips: Cl
   );
 }
 
-const BADGE_CLASS: Record<ClipBadge, string> = { working: 's-proc', ready: 's-ready', failed: 's-fail' };
+const BADGE_TONE: Record<ClipBadge, BadgeTone> = { working: 'neutral', ready: 'success', failed: 'error' };
 
 function ClipCard({ clip, i, onQueued, badge: creatorBadge }: { clip: ClipSummary; i: number; onQueued: (id: string) => void; badge: string | null }) {
   const v = useRef<HTMLVideoElement>(null);
@@ -163,7 +164,7 @@ function ClipCard({ clip, i, onQueued, badge: creatorBadge }: { clip: ClipSummar
     <>
       {clip.poster_url && !posterBroken ? <img src={clip.poster_url} alt={`Cadru din ${title}`} onError={() => setPosterBroken(true)} /> : <span className="card-blank" />}
       {badge !== 'failed' && <video ref={v} src={clip.after_url ?? clip.before_url ?? undefined} muted playsInline loop preload="none" />}
-      <span className={`st ${BADGE_CLASS[badge]}`}>{BADGE[badge]}</span>
+      <span className="st"><Badge tone={BADGE_TONE[badge]}>{BADGE[badge]}</Badge></span>
       {creatorBadge && <span className="card-badge" title={creatorBadge} aria-label={`Insignă: ${creatorBadge}`}>★</span>}
       <div className="ci">
         <b>{title}</b>
@@ -286,7 +287,7 @@ function PlaceholderClips() {
   );
 }
 
-const ST: Record<Clip['status'], [string, string]> = { posted: ['Postat', 's-posted'], ready: ['Gata', 's-ready'], raw: ['Brut', 's-raw'], processing: ['În lucru', 's-proc'], choir: ['CHOIR', 's-choir'] };
+const ST: Record<Clip['status'], [string, BadgeTone]> = { posted: ['Postat', 'accent'], ready: ['Gata', 'success'], raw: ['Brut', 'neutral'], processing: ['În lucru', 'neutral'], choir: ['CHOIR', 'accent'] };
 
 function Card({ c, i, tick, onHover }: { c: Clip; i: number; tick: number; onHover: (on: boolean) => void }) {
   const v = useRef<HTMLVideoElement>(null);
@@ -300,7 +301,7 @@ function Card({ c, i, tick, onHover }: { c: Clip; i: number; tick: number; onHov
       onMouseEnter={() => { setHover(true); onHover(true); }} onMouseLeave={() => { setHover(false); onHover(false); }}>
       <img src={posterUrl(src)} alt="" />
       <video ref={v} src={mediaUrl(src)} muted playsInline loop preload="none" />
-      <span className={`st ${ST[c.status][1]}`}>{ST[c.status][0]}</span>
+      <span className="st"><Badge tone={ST[c.status][1]}>{ST[c.status][0]}</Badge></span>
       <div className="ci">
         <b>{c.title}</b>
         <span>{c.when} · {fmtDur(c.duration)}</span>

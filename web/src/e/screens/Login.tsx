@@ -66,6 +66,8 @@ export function Login() {
 
       <footer className="login-foot">
         <span>Fără recunoaștere facială</span><i /><span>Sunetul tău, fără reacții inventate</span>
+        {/* the agents' lines floating in the universe behind (data.ts ambient) are demo data: one badge for all of them */}
+        <i className="ambient-sim" /><span className="ambient-sim">Rândurile agenților din fundal <SimulatedBadge /></span>
       </footer>
     </div>
   );
