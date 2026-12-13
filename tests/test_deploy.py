@@ -55,7 +55,7 @@ def test_the_image_has_everything_the_api_reads_that_is_not_mounted():
     opened = set()
     for path in (ROOT / "glow").rglob("*.py"):
         opened |= set(re.findall(r'ROOT / "(\w+)"', path.read_text()))
-    cli_only = {"demo", "models"}   # orchestrator --backup writes demo/; the optional YAMNet model (docs/sent-yamnet.md)
+    cli_only = {"models"}           # the optional YAMNet model (docs/sent-yamnet.md)
     assert opened - cli_only <= {"glow", "scripts", "data", "style", "runs", "footage"}, opened
 
 

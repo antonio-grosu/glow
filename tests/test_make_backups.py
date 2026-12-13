@@ -180,6 +180,11 @@ def test_writes_the_three_backups_their_labelled_copies_replay_and_the_manifest(
         assert events[-1] == {"at_s": events[-1]["at_s"], "state": "finished", "ok": True, "problems": [],
                               "failed_checks": [], "seconds": {"total": 1.0}}
         assert [ev["at_s"] for ev in events] == sorted(ev["at_s"] for ev in events)
+        # real timings, never rescaled: how long the run took and what it ran on (load before and after it)
+        assert e["total_s"] == events[-1]["at_s"] and e["seconds"] == {"total": 1.0}
+        assert {"cpu", "cores", "ram_gb", "os", "docker"} <= set(e["machine"])
+        assert e["machine"]["cores"] == os.cpu_count()
+        assert [len(e["machine"][k]) for k in ("load_before", "load_after")] == [3, 3]
         assert {"at_s": events[8]["at_s"], "step": "hook", "state": "done", "line": "HOOK: fake"} == events[8]
     assert [f["path"] for f in m["backups"]["solo"]["footage"]["official"]] == ["footage/official/drone.mp4"]
     assert m["backups"]["choir"]["footage"]["part"] == {"section": "chorus", "from_s": 14.0, "to_s": 19.6}
@@ -336,13 +341,14 @@ def test_only_makes_the_steps_asked_for(repo):
 
 # ------------------------------------------------------------------------------------------------ --check
 def test_check_finds_a_backup_replaced_by_an_older_backup_command(repo, capsys):
-    """Review PR #70, finding 1: `glow.run --backup` or `sent_demo_edl.py --backup` copies another edit over
-    backup_render.mp4 without touching the manifest."""
+    """Review PR #70, finding 1: a copy of another edit over backup_render.mp4 (as the older `--backup` flags did,
+    now refused: the next test) without touching the manifest."""
     assert MB.main([]) == 0
     capsys.readouterr()
     assert MB.main(["--check"]) == 0
     out = capsys.readouterr().out
     assert "OK       solo  (step 1-3)  demo/backup_render.mp4 + labelled copy" in out and "simulated" in out
+    assert " in 0 s, simulated, " in out                                         # the fake runs take no time
     assert "OK       choir (step 4)    demo/backup_choir.mp4 + labelled copy" in out
     assert out.strip().endswith("BACKUPS OK (3 warning(s))")                       # a bare sha: clean tree unknown
 
@@ -355,6 +361,29 @@ def test_check_finds_a_backup_replaced_by_an_older_backup_command(repo, capsys):
     assert "PROBLEM  backup_choir.labelled.mp4 is missing: run make_backups again" in out
     assert "PROBLEM  demo/replay/crew/ was changed after make_backups ran: run make_backups again" in out
     assert out.strip().endswith("BACKUPS NOT OK: 3 problem(s)")
+
+
+def test_the_older_backup_flags_refuse_and_point_to_make_backups(monkeypatch, capsys):
+    """Review PR #70, finding 2: `glow.run --backup` and `sent_demo_edl.py --backup` copied a clip over
+    backup_render.mp4 and left demo/backups.json and demo/replay/solo/ describing another run. Now they run nothing,
+    exit 2 and name the command that makes the solo backup with its manifest."""
+    from glow import run as RUN
+    from scripts import sent_demo_edl as SENT_DEMO
+
+    def must_not_run(*args, **kwargs):
+        raise AssertionError("--backup ran the chain")
+
+    monkeypatch.setattr(O, "run", must_not_run)
+    monkeypatch.setattr(SENT_DEMO, "build", must_not_run)
+    for main, argv in ((RUN.main, ["glow.run", "footage/fans/fan_01.mp4", "--backup"]),
+                       (SENT_DEMO.main, ["sent_demo_edl.py", "--backup"])):
+        monkeypatch.setattr("sys.argv", argv)
+        with pytest.raises(SystemExit) as stop:
+            main()
+        assert stop.value.code == 2
+        err = capsys.readouterr().err
+        assert err.startswith("--backup is refused: it would replace demo/backup_render.mp4 without demo/backups.json")
+        assert "glow python scripts/make_backups.py --only solo" in err
 
 
 def test_check_warns_about_uncommitted_code_and_another_checkout(repo, monkeypatch, capsys):

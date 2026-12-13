@@ -1,16 +1,14 @@
 """The demo edit made by the agents so far: SYNC finds where fan_01 sits in the concert, SENT finds the emotion and
 plans the mix (the fan's screams and singing lifted), then the clip is rendered and checked.
 
-    docker compose run --rm glow python scripts/sent_demo_edl.py [--backup]
+    docker compose run --rm glow python scripts/sent_demo_edl.py
 
---backup copies the clip to demo/backup_render.mp4, only if every check passed. It does not update demo/backups.json,
-so `scripts/make_backups.py --check` will flag it (the stage backups are made by scripts/make_backups.py).
+--backup is refused (exit 2, nothing runs): the stage backup comes from `scripts/make_backups.py --only solo`.
 Writes runs/sent_demo_<time>/: sync.json, sent.json, sent.png, near.wav, fan_01.sent.edl.json, final.mp4, verify.json
 """
 from __future__ import annotations
 
 import json
-import shutil
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -21,6 +19,7 @@ sys.path.insert(0, str(ROOT))
 from glow import edl as E  # noqa: E402
 from glow.agents import sent as SENT  # noqa: E402
 from glow.agents import sync as SYNC  # noqa: E402
+from glow.run import BACKUP_REFUSED  # noqa: E402
 from glow.media import show_path  # noqa: E402
 from glow.render import render  # noqa: E402
 from glow.verify import verify  # noqa: E402
@@ -45,6 +44,9 @@ def build(run_dir: Path) -> tuple[dict, Path, dict]:
 
 
 def main() -> None:
+    if "--backup" in sys.argv[1:]:
+        print(BACKUP_REFUSED, file=sys.stderr)
+        sys.exit(2)
     run_dir = ROOT / "runs" / f"sent_demo_{datetime.now():%Y%m%d-%H%M%S}"
     run_dir.mkdir(parents=True)
     edl, edl_path, _ = build(run_dir)
@@ -62,10 +64,6 @@ def main() -> None:
     for c in result["checks"]:
         print(f"{'PASS' if c['ok'] else 'FAIL'}  {c['name']:<18} {c['detail']}")
     print(f"\nEDL: {show_path(edl_path)}\n{'ALL CHECKS PASSED' if result['ok'] else 'SOME CHECKS FAILED'}")
-    if "--backup" in sys.argv[1:] and result["ok"]:
-        shutil.copyfile(video, ROOT / "demo" / "backup_render.mp4")
-        print("copied to demo/backup_render.mp4 (demo/backups.json not updated: make_backups.py --check will flag it; "
-              "the stage backups come from scripts/make_backups.py)")
     sys.exit(0 if result["ok"] else 1)
 
 
