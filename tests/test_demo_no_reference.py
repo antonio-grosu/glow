@@ -116,7 +116,7 @@ def test_the_pipeline_finishes_with_no_footage_at_all(tmp_path, monkeypatch):
     sync = json.loads((tmp_path / "run" / "sync.json").read_text())
     assert (sync["status"], sync["reference"], sync["reason"]) == ("not_found", None, "no reference recording is set")
     assert [e["step"] for e in events if e["state"] == "done"] == \
-        ["constant_fps", "sync", "sent", "pow", "hook", "render", "verify"]
+        ["constant_fps", "sync", "sent", "pow", "hook", "plan", "render", "verify"]
     assert report["ok"] and report["problems"] == [] and report["reference"] == "demo_none"
     edl = json.loads((tmp_path / "run" / "edit.edl.json").read_text())
     assert {s["kind"] for s in edl["sources"].values()} == {"fan"}

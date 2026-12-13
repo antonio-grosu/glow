@@ -810,7 +810,7 @@ def test_the_migration_applies_on_top_of_the_current_ones_and_startup_assigns_ol
     before = tmp_path / "before"
     before.mkdir()
     for number, file in db.migration_files():
-        if number != 10:
+        if number != 10 and number <= 15:      # 016 (BE-24) rebuilds clips with 010's columns: it runs after 010
             shutil.copy(file, before)
     db.migrate(before)
     assert db.connect().execute("SELECT 1 FROM pragma_table_info('users') WHERE name = 'active'").fetchone() is None

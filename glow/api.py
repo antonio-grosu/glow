@@ -63,6 +63,7 @@ async def lifespan(app: FastAPI):
         queue(clip_id)
     await group_clips_api.requeue_at_startup()   # BE-11: crew videos left waiting or syncing
     await asyncio.to_thread(crew_runs.sweep, RUNS_DIR)   # BE-13: leavers' raw videos, staging folders left behind
+    await asyncio.to_thread(choir_runs.sweep, RUNS_DIR)  # BE-24: staging folders of CHOIR starts a stop cut off
     stats_job = asyncio.create_task(stats.refresh_loop())
     yield
     stats_job.cancel()
@@ -93,6 +94,8 @@ app.include_router(stats_api.router)   # post stats: /api/clips/{id}/posts/{post
 app.include_router(perks_api.router)   # perks: /api/me/perks (glow/perks_api.py)
 from glow import assign, staff_api  # noqa: E402
 app.include_router(staff_api.router)  # staff review queue: /api/staff/clips, /workload (glow/staff_api.py)
+from glow import choir_api, choir_runs  # noqa: E402
+app.include_router(choir_api.router)  # staff: CHOIR runs, /api/staff/events/{id}/choir[/coverage] (BE-24)
 worker = Worker(run=lambda clip_id: run_job(clip_id), with_priority=perks.with_priority)   # two lanes (BE-09)
 
 
@@ -188,13 +191,16 @@ def process(clip_id: str) -> None:
     """Runs in the worker thread, on its own database connection: the whole chain, every step stored as an event."""
     if crew_runs.dispatch(clip_id):   # BE-13: a crew edit runs CREW (glow/crew_runs.py); a clip that is gone is skipped
         return
+    if choir_runs.dispatch(clip_id):  # BE-24: a CHOIR run runs CHOIR (glow/choir_runs.py)
+        return
     clip = clips.start(clip_id)
     run_dir = Path(clip["run_dir"])
     if clip["context"]["candidates"] > 1:
         logger.info("run %s: %s", clip_id, clip["events"][0]["line"])
     try:
+        context = choose_event(clip, run_dir)
         report = orchestrator.run(run_dir / "upload" / clip["original_name"], run_dir=run_dir, log=logger.info,
-                                  on_step=lambda event: clips.append_event(clip_id, event), context=clip["context"],
+                                  on_step=lambda event: clips.append_event(clip_id, event), context=context,
                                   metadata_path=festivals.clip_metadata(run_dir))
     except Exception as e:
         logger.exception("run %s failed", clip_id)
@@ -203,6 +209,30 @@ def process(clip_id: str) -> None:
     write_poster(run_dir, run_dir / "upload" / clip["original_name"])
     clips.finish(clip_id, run_dir, report)
     assign.assign_finished(clip_id)  # BE-15: to the next staff member, if ok and the fan accepted the usage clause
+
+
+def choose_event(clip: dict, run_dir: Path) -> dict:
+    """BE-03 rule 3: a clip with no time and several candidate events goes to the first one SYNC places it in
+    (festivals.place_by_sync), recorded in the clip and named in a new event step. Returns the context for the
+    orchestrator (glow.json). A clip with one candidate, or with a time, keeps the event it got at upload; so does a
+    clip whose choice fails (logged): choosing must never fail the clip."""
+    context = clip["context"]
+    if context["candidates"] <= 1 or context["recorded_at"] is not None:
+        return context
+
+    def placed_context(placed: festivals.Placement) -> dict:
+        return {**context, "event": placed.event.public() if placed.event else None}
+
+    def record(placed: festivals.Placement) -> None:
+        clips.set_event(clip["id"], placed.event.id if placed.event else None, placed_context(placed), placed.step)
+    try:
+        placed = festivals.place_by_sync(context["festival"], run_dir / "upload" / clip["original_name"], run_dir,
+                                         record)
+    except Exception:
+        logger.exception("run %s: choosing among the candidate events failed: the event of the upload is kept",
+                         clip["id"])
+        return context
+    return context if placed.step is None else placed_context(placed)
 
 
 def write_poster(run_dir: Path, upload: Path) -> None:
@@ -265,6 +295,8 @@ def retry_run(run_id: str, user: dict = Depends(auth_api.current_user)) -> dict:
     member a clip is assigned to may read it (find_run), not edit it again."""
     if crew_runs.is_crew(run_id):            # BE-13: any current crew member, one crew edit at a time
         crew_runs.retry(run_id, user)        # 404 not_found, 409 not_failed, 409 crew_run_in_progress (+ id)
+    elif choir_runs.is_choir(run_id):        # BE-24: any staff member, one CHOIR run of the event at a time
+        choir_runs.retry(run_id, user)       # 404 not_found, 409 not_failed, 409 choir_run_in_progress (+ id)
     elif clips.get_owned(run_id, user["id"]) is None:
         raise ApiError(404, "not_found", f"no run '{run_id}'")
     elif not clips.requeue_failed(run_id):

@@ -1,0 +1,63 @@
+:root,
+[data-skin='bp'] {
+  --color-bg: #06070c;
+  --color-surface: #11131b;
+  --color-line: #272b38;
+  --color-line-strong: #646a7c;
+  --color-text: #eef0f7;
+  --color-muted: #9097ab;
+  --color-accent: #19ff3c;
+  --color-accent-ink: #021806;
+  --color-success: #4ad98a;
+  --color-warning: #f2b84b;
+  --color-error: #ff7a7a;
+  --color-scrim: rgba(3, 4, 8, 0.72);
+
+  --font-display: 'Archivo Variable', 'Archivo', system-ui, sans-serif;
+  --font-text: 'Space Grotesk Variable', 'Space Grotesk', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.75rem;
+  --text-2xl: 2.5rem;
+  --leading-tight: 1.15;
+  --leading-normal: 1.5;
+
+  --space-half: 4px;
+  --space-1: 8px;
+  --space-2: 16px;
+  --space-3: 24px;
+  --space-4: 32px;
+  --space-6: 48px;
+  --space-8: 64px;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-full: 999px;
+
+  --target-min: 44px;
+  --shadow-float: 0 24px 64px -16px rgba(0, 0, 0, 0.7);
+
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+  --duration-slow: 360ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+[data-skin='nibiru'] {
+  --color-accent: #ff5fb7;
+  --color-accent-ink: #2a0416;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root,
+  [data-skin] {
+    --duration-fast: 0ms;
+    --duration-base: 0ms;
+    --duration-slow: 0ms;
+  }
+}

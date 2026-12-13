@@ -3,7 +3,8 @@ plans the mix (the fan's screams and singing lifted), then the clip is rendered 
 
     docker compose run --rm glow python scripts/sent_demo_edl.py [--backup]
 
---backup copies the clip to demo/backup_render.mp4, only if every check passed.
+--backup copies the clip to demo/backup_render.mp4, only if every check passed. It does not update demo/backups.json,
+so `scripts/make_backups.py --check` will flag it (the stage backups are made by scripts/make_backups.py).
 Writes runs/sent_demo_<time>/: sync.json, sent.json, sent.png, near.wav, fan_01.sent.edl.json, final.mp4, verify.json
 """
 from __future__ import annotations
@@ -63,7 +64,8 @@ def main() -> None:
     print(f"\nEDL: {show_path(edl_path)}\n{'ALL CHECKS PASSED' if result['ok'] else 'SOME CHECKS FAILED'}")
     if "--backup" in sys.argv[1:] and result["ok"]:
         shutil.copyfile(video, ROOT / "demo" / "backup_render.mp4")
-        print("copied to demo/backup_render.mp4")
+        print("copied to demo/backup_render.mp4 (demo/backups.json not updated: make_backups.py --check will flag it; "
+              "the stage backups come from scripts/make_backups.py)")
     sys.exit(0 if result["ok"] else 1)
 
 

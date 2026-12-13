@@ -1,0 +1,29 @@
+# Production setup, for the server (docs/deploy.md). It goes on top of docker-compose.yml:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.override.yml up -d --build
+# scripts/deploy.sh runs exactly this (the server's docker-compose.override.yml, with its environment switches, only when
+# it exists: with -f, compose no longer reads it by itself). Laptops keep the development setup: plain `docker compose`.
+#
+# What changes from docker-compose.yml:
+# - the code comes from the image (Dockerfile: glow/, scripts/, data/), not from the repo folder mounted live: a deploy
+#   rebuilds the image, so the server runs exactly the commit it checked out;
+# - uvicorn runs without --reload, and the container comes back after a crash or a reboot;
+# - only runs/ (database, uploads, renders, caches) and footage/ are mounted.
+# Needs Docker Compose 2.24.4 or newer (`docker compose version`), for !override below.
+services:
+  glow:
+    # Its own name, so the production image never replaces the development one (glow-backend) on the same machine.
+    image: glow-backend-prod
+    # !override replaces docker-compose.yml's list (`.:/app`, the whole repo) instead of adding to it.
+    volumes: !override
+      # Everything GLOW writes: the database (runs/glow.sqlite3), uploads and renders (runs/web), references
+      # (runs/references, runs/events), the analysis caches (runs/cache). Kept on the server across deploys.
+      - ./runs:/app/runs
+      # footage/metadata.json (the test event: the development seed and the DEMO fallback read it) is a tracked file
+      # that `git checkout` updates, and the test videos are not in git (docs/deploy.md §3): mounted, not baked in.
+      # Read-only: the API never writes footage/.
+      - ./footage:/app/footage:ro
+    # The Dockerfile's CMD, without --reload. One process: the editing worker runs inside it (glow/worker.py), so
+    # more uvicorn workers would edit the same clip twice.
+    command: ["uvicorn", "glow.api:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers",
+              "--forwarded-allow-ips", "*"]
+    restart: unless-stopped

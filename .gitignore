@@ -18,13 +18,22 @@ dist/
 .DS_Store
 
 # Generated placeholder media (regenerate with: cd web && npm run media)
-web/public/media/
+web/public/media
 web/tools/footage/out/
 
 # Python tests
 .pytest_cache/
 demo/*.jpg
 demo/verify.json
+
+# Demo backups (scripts/make_backups.py): videos and their labelled copies, the studio's replay JSON, the manifest,
+# screenshots and hidden staging / rollback files are machine-made and never committed (docs/demo-runbook.md says
+# where the copies live). demo/fan_01.edl.json stays tracked.
+demo/backups.json
+demo/replay/
+demo/*.png
+demo/.*.tmp
+demo/.*.old
 
 # Model files (download them: docs/sent-yamnet.md)
 models/**/*.tflite
@@ -37,3 +46,6 @@ footage/tiktok/
 
 # Database (runs/glow.sqlite3 by default; GLOW_DB may point elsewhere): never commit it or its -wal/-shm files
 *.sqlite3*
+
+demo/backups.json
+demo/replay/

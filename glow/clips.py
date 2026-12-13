@@ -14,7 +14,7 @@ import json
 import logging
 from pathlib import Path
 
-from glow import auth, db
+from glow import auth, db, users
 from glow.agents import echo
 from glow.errors import ApiError
 
@@ -109,6 +109,19 @@ def append_event(clip_id: str, event: dict) -> None:
                          {"event": json.dumps(event, ensure_ascii=False), "id": clip_id})
 
 
+def set_event(clip_id: str, event_id: str | None, context: dict, event_step: dict) -> None:
+    """After the upload, SYNC chose among several candidate events (glow/festivals.py, place_by_sync): store the event
+    (event_id and context, as create() does) and add its event step, in one statement. The step is not added when the
+    last event step already says the same: a clip queued again keeps its event steps and chooses again, and the web app
+    shows the last event step, so A, then B, then A again adds A's step again."""
+    db.connect().execute(
+        "UPDATE clips SET event_id = :event_id, context = :context, events = CASE WHEN (SELECT json_extract(value,"
+        " '$.line') FROM json_each(events) WHERE json_extract(value, '$.step') = 'event' ORDER BY key DESC LIMIT 1)"
+        " IS :line THEN events ELSE json_insert(events, '$[#]', json(:event)) END WHERE id = :id",
+        {"event_id": event_id, "context": json.dumps(context, ensure_ascii=False), "line": event_step["line"],
+         "event": json.dumps(event_step, ensure_ascii=False), "id": clip_id})
+
+
 def _read_json(path: Path) -> dict | None:
     return json.loads(path.read_text()) if path.exists() else None
 
@@ -134,18 +147,20 @@ def _results(run_dir: Path, ok: bool) -> dict:
             "edit_features": json.dumps(features, ensure_ascii=False) if features else None}
 
 
-def finish(clip_id: str, run_dir: Path, report: dict) -> None:
-    """Save the orchestrator's report and the edit's results, and add the `finished` event, in one statement."""
+def finish(clip_id: str, run_dir: Path, report: dict, features: bool = True) -> None:
+    """Save the orchestrator's report and the edit's results, and add the `finished` event, in one statement.
+    features=False (a CHOIR run, BE-24: the festival's clip, not a fan's edit) stores no ECHO edit features."""
     failed_checks = [check["name"] for check in report.get("checks", []) if not check["ok"]]
     event = {"state": "finished", "ok": report["ok"], "problems": report["problems"], "failed_checks": failed_checks,
              "seconds": report["seconds"]}
     db.connect().execute(
         "UPDATE clips SET status = 'finished', ok = :ok, problems = :problems, failed_checks = :failed_checks,"
-        " duration_s = :duration_s, sync = :sync, hook_caption = :hook_caption, edit_features = :edit_features,"
+        " duration_s = :duration_s, sync = :sync, hook_caption = :hook_caption,"
+        f" edit_features = CASE WHEN {users.real_account('clips.user_id')} THEN :edit_features END,"   # BE-31
         f" finished_at = :now, {APPEND_EVENT}"
         " WHERE id = :id",
         {"ok": int(report["ok"]), "problems": json.dumps(report["problems"], ensure_ascii=False),
-         "failed_checks": json.dumps(failed_checks), **_results(run_dir, report["ok"]), "now": _now(),
+         "failed_checks": json.dumps(failed_checks), **_results(run_dir, report["ok"] and features), "now": _now(),
          "event": json.dumps(event, ensure_ascii=False), "id": clip_id})
 
 
@@ -176,11 +191,13 @@ def requeue_unfinished() -> list[str]:
 
 def get_readable(clip_id: str, user: dict) -> dict | None:
     """The clip if this user may read it: its owner, or the staff member it is assigned to (glow/assign.py) while its
-    fan still lets the festival use it; else None (also when it does not exist), so the API answers 404 for all."""
+    fan still lets the festival use it, or any staff member for a CHOIR run (BE-24); else None (also when it does not
+    exist), so the API answers 404 for all."""
     from glow import assign   # here, not at the top: the import block is BE-14's
 
     return _decoded(db.connect().execute(
-        "SELECT * FROM clips WHERE id = :id AND (user_id = :user OR (assigned_to = :user AND :role = 'staff'"
+        "SELECT * FROM clips WHERE id = :id AND (user_id = :user OR (kind = 'choir' AND :role = 'staff')"  # BE-24
+        " OR (assigned_to = :user AND :role = 'staff'"
         f" AND {assign.consent('clips.user_id')}))",
         {"id": clip_id, "user": user["id"], "role": user["role"], **assign.consent_params()}).fetchone())
 

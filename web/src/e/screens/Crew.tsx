@@ -4,6 +4,7 @@ import { FESTIVAL, FESTIVALS, type FestivalId } from '../../shared/data';
 import { errorCopy } from '../../shared/errors';
 import { go } from '../../shared/router';
 import { useStore } from '../../shared/store';
+import { CrewVideos } from './CrewGroup';
 import {
   createCrew, fetchCrews, inviteLink, leaveCrew, leaveWarning, MAX_NAME_CHARS, nameProblem, normalizeCode, shareInvite,
   type Crew as CrewData, type ShareOutcome,
@@ -12,7 +13,7 @@ import {
 type List = { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; crews: CrewData[] };
 type Panel = 'none' | 'create' | 'code';
 
-/** My crews (US-08): create one, share its invite, join with a code, leave. FE-09 adds the crew's videos. */
+/** My crews (US-08): create one, share its invite, join with a code, leave; inside one, its videos (US-09). */
 export function Crew({ crewId }: { crewId?: string }) {
   const [list, setList] = useState<List>({ kind: 'loading' });
   const [panel, setPanel] = useState<Panel>('none');
@@ -157,6 +158,7 @@ function CrewDetail({ crew, onLeft }: { crew: CrewData; onLeft: () => void }) {
           <li key={member.user_id}>{member.display_name}{member.user_id === user?.id && ' (tu)'}{member.is_owner && <em>proprietar</em>}</li>
         ))}
       </ul>
+      <CrewVideos crewId={crew.id} />
       {leaving === 'idle' && <button className="lnk" onClick={() => setLeaving('confirm')}>Ieși din crew</button>}
       {leaving !== 'idle' && (
         <div className="crew-leave" role="alertdialog" aria-label="Ieși din crew">
