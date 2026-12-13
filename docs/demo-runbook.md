@@ -1,0 +1,221 @@
+# Demo runbook: what to show, what to click, which backup if it fails
+
+For whoever drives the stage demo. It follows CLAUDE.md §10 step by step. Every step says what to click, what the jury
+should see, how long it takes, and the backup to show if it fails.
+
+The backups are made by `scripts/make_backups.py` (BE-28). Each one is a real GLOW run, rendered and checked by
+`glow.verify` before the demo. They are not in git.
+
+## The honesty rule (read this first)
+
+- A backup is always called a backup: **"înregistrare de rezervă"**. Never say or suggest that it is live.
+- The test footage is simulated (made with the synthetic concert), so the backups are simulated too.
+  `demo/backups.json` says `"simulated": true`. Say it.
+- When you switch to a backup, say:
+  > „Ce vedeți acum e o înregistrare de rezervă: același GLOW, rulat dinainte pe filmările noastre simulate.”
+- CHOIR's backup is made from **6 phones**. Say 6. "Thousands of phones" is the vision, and it is simulated.
+- ECHO's numbers are **simulated data**. The panel says `SIMULAT`. Say it.
+
+## Before the show
+
+Do this the day before, and again in the last hour if anything changed in the code.
+
+1. **Make the backups** on the demo laptop, in the repo folder. It takes about 2.5 minutes:
+
+   ```bash
+   docker compose run --rm -e GLOW_GIT_COMMIT=$(git rev-parse HEAD) glow python scripts/make_backups.py
+   ```
+
+   The last line must be `ALL BACKUPS WRITTEN AND CHECKED: solo, crew, choir.` Anything else: see
+   [Make the backups again](#make-the-backups-again).
+2. **Check the manifest** (one line per backup: when it was made, simulated or real, checks, commit):
+
+   ```bash
+   python3 -c "import json; m=json.load(open('demo/backups.json')); [print(s, e['made_at'], 'simulated' if e['simulated'] else 'REAL', 'checks OK' if e['verify']['ok'] else 'CHECKS FAILED', e['git_commit'][:7] if e['git_commit'] else 'no commit') for s, e in m['backups'].items()]"
+   ```
+
+   You want three lines, made today, `checks OK`, and the commit you are demoing (`git log -1 --oneline`).
+3. **Watch and listen to all three backups**, all the way through, with sound: `demo/backup_render.mp4`,
+   `demo/backup_crew.mp4`, `demo/backup_choir.mp4`.
+4. **Copy them to the server** ([where the copies live](#where-the-copies-live)).
+5. **Open the three videos** in the laptop's video player, paused at 0:00, one window each, ready to go full screen.
+6. **Take a screenshot of the ECHO panel** (step 6 below) and save it as `demo/backup_echo.png`.
+7. **Accounts:** a fan account that has already accepted the terms, and a staff account
+   (`docker compose run --rm glow python -m glow.users add-staff --email <email> --name <name>`, README.md). Sign in
+   to both, in two browser windows.
+8. **The clip to upload:** copy `footage/fans/fan_01.mp4` to the desktop, so it is easy to drag. It is the synthetic
+   shaky fan clip (simulated).
+
+## The demo, step by step
+
+The app runs at `http://127.0.0.1:5173` on the laptop (`docker compose up`, then `cd web && npm run dev`), or at
+`https://glow.grosu-development.com` on the server. Times were measured on a 16-core Linux laptop, on the synthetic
+footage.
+
+| # | Step | Time | Backup |
+| --- | --- | --- | --- |
+| 0 | Reference recording ready | before the show | none needed (see below) |
+| 1 | Upload the raw clip | ~15 s | `demo/backup_render.mp4` |
+| 2 | The agents work live | ~45–60 s | `demo/backup_render.mp4` |
+| 3 | Before / after | ~30 s | `demo/backup_render.mp4` |
+| 4 | CREW: friends' angles | ~30 s | `demo/backup_crew.mp4` |
+| 5 | CHOIR: one clip from all the phones | ~20 s | `demo/backup_choir.mp4` |
+| 6 | ECHO panel | ~30 s | `demo/backup_echo.png` |
+
+### 0 · The event's reference recording is ready (before going on stage)
+
+- **Click:** staff window → **Evenimente** → the Beach, Please! event must show its recording as ready.
+  If not: **Încarcă înregistrarea** and wait until it is ready (the page updates every 5 s).
+- **Why:** no fan upload uses the official cameras without it (CLAUDE.md §12).
+- **If it cannot be made ready:** uploads still work through the DEMO fallback (`GLOW_DEMO_NO_REFERENCE`,
+  docs/deploy.md §2), but the edit then has no official cameras. Use `demo/backup_render.mp4` for step 3.
+
+### 1 · Upload a shaky raw fan clip
+
+- **Click:** fan window → **Clip nou** → Festival: **Beach, Please!** → drag `fan_01.mp4` onto the page
+  (**Trage un video oriunde pe ecran**) → **GLOW it**.
+- **The jury sees:** the upload bar (**Se încarcă · N%**), then **Intră în nucleu…** and the dive into the planet.
+- **If it fails** (an error under the button, **Încearcă din nou**, or nothing happens for 15 s): skip to step 3 with
+  `demo/backup_render.mp4`.
+
+### 2 · GLOW dispatches SYNC → SENT → POW → HOOK, live
+
+- **Click:** nothing. Talk over it.
+- **The jury sees:** the agents' rows **SYNC**, **SENT**, **POW**, **HOOK**, **RANDARE**, each with its one-line result.
+  On the synthetic clip: SYNC finds Yeat, «Talk», the build-up; SENT finds 2 screams and the sung chorus; POW makes
+  a 16.6 s edit, 86% the fan's own picture; HOOK opens with the scream at the drop.
+- **If it fails:** the studio shows the **simulat** badge (the backend is unreachable), or **GLOW nu a putut termina
+  clipul**, or nothing moves for 30 s. Say the backup sentence and play `demo/backup_render.mp4`.
+
+### 3 · Before / after, side by side
+
+- **Click:** **Sari la rezultat →** once **RANDARE** is done. Play **Înainte** and **După GLOW**.
+- **The jury sees:** the raw shaky clip next to the 18.2 s edit. The edit opens with the scream at the second drop and
+  the caption „POV: ai țipat când a venit drop-ul la Yeat”. Then come the build-up, the drone shot at the first drop,
+  the stage camera over the moment a head blocks the fan's view, the slow-motion scream, and the crowd camera at the
+  second drop. The sound is the fan's own all the way.
+- **Backup:** `demo/backup_render.mp4`: the same edit, made by the same chain.
+
+### 4 · CREW: friends filming the same moment
+
+- **Click:** the app cannot start a crew edit yet. **Crew** → **Crew nou** makes a crew and an invite code, but
+  there is no button for the edit (it runs through the API, BE-13). So this step is always shown from its backup.
+- **The jury sees:** `demo/backup_crew.mp4`: 21.2 s from two friends' phones (fan_01 and fan_02), 15 cuts on the
+  beat, over fan_01's own sound. Say that it is an "înregistrare de rezervă".
+
+### 5 · CHOIR: one clip from all the phones at the same chorus
+
+- **Click:** the CHOIR clip in the app (`/studio/choir`) plays the placeholder, marked **simulat**: CHOIR does not run
+  in the backend yet (BE-24). Its result screen says "214 telefoane": that is placeholder text. Show the backup instead.
+- **The jury sees:** `demo/backup_choir.mp4`: 7.2 s of the chorus of «Talk», cut on the beat across **6 phones**,
+  over one phone's continuous sound (fan_03), with the caption „POV: tu și Yeat, refrenul de la „Talk””.
+
+### 6 · ECHO: which edit styles perform (simulated)
+
+- **Click:** staff window → **Ce funcționează**. **Sursa datelor** is already on **Date simulate**.
+- **The jury sees:** median views and shares per kind of edit, and **Cu GLOW vs fără GLOW**. Every chart has the
+  **SIMULAT** badge. Say "date simulate".
+- **If it fails** (the backend is down, so the panel cannot load): show `demo/backup_echo.png`, the screenshot from
+  "Before the show". It shows simulated data, so say so.
+
+## How to show a backup
+
+- **Today:** play the file full screen in the laptop's video player (Mac: `open demo/backup_render.mp4`;
+  Linux: `xdg-open demo/backup_render.mp4`). Before you press play, say the backup sentence from
+  [the honesty rule](#the-honesty-rule-read-this-first).
+- **When FE-23 is merged:** the app plays the backup by itself when a run fails or the backend cannot be reached, and
+  shows **"înregistrare de rezervă"** on it. Still say the sentence.
+
+## Where the copies live
+
+The videos are not in git (`demo/*.mp4`, `demo/backups.json`, `demo/replay/` and `demo/*.png` are git-ignored).
+Keep two copies:
+
+- **The demo laptop:** `demo/` in the repo folder, made there with the command above.
+- **The server:** `demo/` in the repo folder on the server. Which folder that is: **to confirm with Antonio**
+  (docs/deploy.md does not say). Copy the laptop's files there:
+
+  ```bash
+  rsync -av demo/backup_render.mp4 demo/backup_crew.mp4 demo/backup_choir.mp4 demo/backups.json demo/replay demo/backup_echo.png <server>:<repo folder>/demo/
+  ```
+
+  Or make them on the server itself: generate the synthetic footage there (docs/deploy.md §3), then run the same
+  command. That is about 2.5 minutes on a 16-core laptop; a smaller server takes longer.
+
+## Make the backups again
+
+```bash
+docker compose run --rm -e GLOW_GIT_COMMIT=$(git rev-parse HEAD) glow python scripts/make_backups.py [options]
+```
+
+- **When:** after any change to the agents, the renderer or the footage, and before the show.
+- **What it does:** runs the solo edit (fan_01), CREW (fan_01 + fan_02) and CHOIR (fan_01 … fan_06, the chorus),
+  each into `runs/backups/<time>/<step>/`. It copies a run into `demo/` only if **every** `glow.verify` check passed.
+- **Options:**
+  - `--only solo crew choir`: make only some of them.
+  - `--footage real`: use the real footage, once it is unpacked into `footage/` (docs/onboarding.md, step 4) and its
+    `footage/metadata.json` no longer says SIMULATED. Without it, the script refuses in one sentence.
+  - `--solo CLIP`, `--crew CLIP CLIP …`, `--choir CLIP CLIP …`, `--section chorus`: other clips (the real footage
+    may name its files differently).
+- **Exit 0:** every backup was written. **Exit 1:** at least one step failed a check or crashed. That step wrote
+  nothing (`REFUSED` says why), and its older backup is kept as it was. The others were written. **Exit 2:** the footage
+  asked for is not there, and nothing ran.
+- `GLOW_GIT_COMMIT` puts the commit in the manifest. The container has no git: in a normal clone the script reads
+  `.git/` itself, but in a worktree it cannot, so pass it.
+
+## Check the backups: `demo/backups.json`
+
+One entry per step (`solo`, `crew`, `choir`), each with:
+
+| Field | Meaning |
+| --- | --- |
+| `file`, `bytes`, `sha256`, `duration_s` | the video in `demo/` |
+| `label` | always "înregistrare de rezervă" |
+| `simulated` | `true` if made from the synthetic footage (`footage/metadata.json` says SIMULATED) |
+| `made_at` | when it was copied into `demo/` (UTC, ISO 8601) |
+| `git_commit` | the code it was made with |
+| `plan` | `rules`, or `llm` once the planning step (BE-23) is merged and has a key |
+| `footage` | the clips, the reference recording, the official cameras the edit used and `metadata.json`, each with path, size and SHA-256; CHOIR also has the part of the song |
+| `verify` | every `glow.verify` check with its detail (all pass, or there would be no backup) |
+| `replay` | the folder with the run's JSON for the studio (below) |
+| `lines`, `seconds` | the agents' one-line results and the seconds per step |
+| `run_dir` | the full run in `runs/` on the machine that made it |
+
+## For FE-23: the replay format
+
+`demo/replay/<step>/` (`solo`, `crew`, `choir`) holds the files a live run serves at `/api/runs/<id>/files/<name>`,
+with the same names and content: `sync.json`, `sent.json`, `hook.json`, `edit.edl.json`, `glow.json`. So the studio
+replays a backup with the code it already has in `web/src/shared/backend.ts`. Point `runFile()` at the backup's
+folder instead of `/api/runs/<id>/files/`, and `toSyncInfo`, `toSentData`, `toHookInfo` and `toUiEdl` read the
+files unchanged.
+
+- `events.json`: the run's progress events in order, in the shape the SSE stream sends them
+  (`{"state": "started" | "done", "step", "line"}`), each with `at_s`, the seconds since the run started. The last
+  one is the API's `{"state": "finished", "ok": true, "problems": [], "failed_checks": [], "seconds": {…}}`. Feed them
+  to `useGlowRun`'s `onEvent` at their `at_s` (or faster), and the studio plays the run as it happened.
+- Also there: `verify.json` and `contact_sheet.jpg` (glow.verify's result), and the agent's own result: `pow.json`
+  (solo), `crew.json` or `choir.json`. `planner.json` appears once BE-23 is merged.
+- CREW and CHOIR: `clips/NN_<phone>/sync.json` and `sent.json` for every phone. The top-level `sync.json` and
+  `sent.json` are the soundtrack phone's (`crew.json` / `choir.json` → `soundtrack`), so all three steps load the
+  same way.
+- The video is `backups.json` → `<step>` → `file` (`demo/backup_render.mp4`, `demo/backup_crew.mp4`,
+  `demo/backup_choir.mp4`). How the app reaches `demo/` (a copy in `web/public/`, a Vite alias or an API route) is
+  FE-23's choice.
+- Why not the placeholder format (`/media/<clip>.sent.json` + `useClipData` + `simulatedInput`)? `simulatedInput`
+  takes only SENT and the EDL. It fills SYNC from the demo set list (confidence 0.94) and calls every HOOK a
+  `scream_drop`. A backup would then show values GLOW did not find. The live run's files keep the real SYNC and HOOK
+  results.
+
+## Timings measured so far
+
+On a 16-core Linux laptop, synthetic footage, 13 Dec 2026: two runs each (the 55 s solo run started with an
+empty reference cache). Each run includes the render (8–19 s) and `glow.verify` (14–15 s).
+
+| Step | Seconds |
+| --- | --- |
+| solo (fan_01, 24 s clip → 18.2 s edit) | 42–55 |
+| CREW (2 phones → 21.2 s) | 46–49 |
+| CHOIR (6 phones → 7.2 s) | 55–57 |
+| `make_backups.py`, all three | 147 |
+
+Real timings on the real footage, on the laptop and the server, come with BE-29 (`docs/timings.md`).
