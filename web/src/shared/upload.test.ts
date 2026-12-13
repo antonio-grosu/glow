@@ -49,6 +49,16 @@ describe('uploadFile', () => {
     expect(error).toMatchObject({ status: 400, code: 'needs_audio' });
   });
 
+  it('sends nothing when the signal was aborted before the upload started', async () => {
+    const sent = fakeXhr({ status: 201, body: '{}' });
+    const controller = new AbortController();
+    controller.abort();
+    const progress = vi.fn();
+    await expect(uploadFile('/api/runs?name=set.mp4', file, progress, controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(sent).toEqual({});
+    expect(progress).not.toHaveBeenCalled();
+  });
+
   it('reports a broken connection as UploadBroken', async () => {
     fakeXhr('network-error');
     await expect(uploadFile('/api/x', file, vi.fn())).rejects.toBeInstanceOf(UploadBroken);

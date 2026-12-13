@@ -11,13 +11,20 @@
    (team decision Q7). Groups with fewer than min_n clips are marked low_sample and never make the headline;
    the headline is a group that beats the average clip, or none.
 
+4. propose(insights): ECHO learns (BE-27). Per edit setting (glow/style_params.py) the best group of its dimension, by
+   vs_overall, among those that could make the headline (n >= min_n, as many outside it for a simulated festival slice)
+   and beat the average clip; its bucket becomes the setting's value (tables below), with one Romanian sentence of
+   evidence that names the slice (source, festival), labelled SIMULAT for simulated data. A setting with no such group
+   keeps today's value and says so. A group under min_n never drives a value. shot_beats is never proposed (NOT_LEARNED).
+   ECHO only proposes: a staff member applies (glow/echo_api.py).
+
 The features are stored per clip: clips.finish (glow/clips.py) saves them in clips.edit_features when a run finishes,
-and the backfill fills the finished clips that have none. ECHO learning from this data (changing POW / HOOK's
-parameters) is a later story.
+and the backfill fills the finished clips that have none.
 
     python -m glow.agents.echo features runs/<run>/
     python -m glow.agents.echo backfill
     python -m glow.agents.echo insights --source simulated [--festival beachplease]
+    python -m glow.agents.echo propose --source simulated [--festival beachplease]
 """
 from __future__ import annotations
 
@@ -30,7 +37,7 @@ import sys
 from fractions import Fraction
 from pathlib import Path
 
-from glow import db, festivals
+from glow import db, festivals, style_params, users
 from glow import edl as E
 from glow.media import show_path
 
@@ -64,8 +71,33 @@ DIMENSIONS: list[tuple[str, str, list[tuple[str, str]]]] = [
 DIMENSION_KEYS = [key for key, _, _ in DIMENSIONS]
 
 
+# BE-27: which dimension sets which edit setting, and what each group means as a value of it.
+SETTING_DIMENSION = {"hook_order": "hook_type", "shot_beats": "cut_len_bucket", "target_duration_s": "duration_bucket",
+                     "official_share_at_drop": "official_bucket"}
+# Settings ECHO shows the evidence for but never changes. shot_beats: the evidence is the whole clip's average shot
+# (duration / (cuts + 1)), mostly the fan's long shots, and a longer or shorter drone shot at a drop does not move it
+# (measured: shot_beats 3 made every synthetic phone's average shot longer). A setting that changes the number of cuts
+# needs its own card; until then shot_beats stays at today's value in every proposal.
+NOT_LEARNED = ("shot_beats",)
+# Clip length -> POW's target for its window (the story); the middle of the bucket, leaving room for HOOK's 1-2 s,
+# inside the bounds (10-60 s)
+TARGET_S_OF = {"≤15 s": 12.0, "15–30 s": 22.0, "30–60 s": 45.0, "> 60 s": 60.0}
+# Official share of the clip -> the most of it official cameras may fill at drops (never filler: no minimum)
+OFFICIAL_SHARE_OF = {"0%": 0.0, "1–20%": 0.20, "21–40%": 0.40}
+# What today's rule (version 0) is, for the sentence of a setting that keeps it
+TODAY = {"hook_order": "cel mai puternic moment deschide clipul", "shot_beats": "cadrul larg de la drop ține 2 bătăi",
+         "target_duration_s": "lungimea o dau momentele fanului",
+         "official_share_at_drop": "camerele oficiale iau cel mult 40% din clip, cât lasă regula de 60% fan"}
+SETTING_LABEL = {"hook_order": "Deschiderea", "shot_beats": "Lungimea cadrelor",
+                 "target_duration_s": "Lungimea clipului", "official_share_at_drop": "Imaginile oficiale de la drop"}
+
+
 class UnknownFestival(ValueError):
     """The festival filter names no festival we know."""
+
+
+class NotEnoughData(ValueError):
+    """No setting has a group with enough clips that beats the average clip: ECHO has nothing to propose."""
 
 
 # ------------------------------------------------------------------ 1. features of one edit
@@ -154,7 +186,8 @@ def backfill() -> dict[str, int]:
     counts = {"filled": 0, "skipped": 0, "unreadable": 0}
     conn = db.connect()
     rows = conn.execute("SELECT id, run_dir FROM clips WHERE status = 'finished' AND ok = 1 AND edit_features IS NULL"
-                        " ORDER BY created_at, id").fetchall()
+                        " AND kind != 'choir'"   # BE-24: a CHOIR run is the festival's clip, not a fan's edit
+                        f" AND {users.real_account('clips.user_id')} ORDER BY created_at, id").fetchall()   # BE-31
     for row in rows:
         run_dir = Path(row["run_dir"]) if Path(row["run_dir"]).is_absolute() else ROOT / row["run_dir"]
         try:
@@ -261,9 +294,7 @@ def insights(rows: list[dict], source: str, festival: str | None = None, min_n: 
                            "low_sample": len(members) < min_n})
         out["dimensions"].append({"key": key, "label": label, "groups": groups})
 
-    lo, hi = min_n, len(rows)                                  # how many clips the headline group may have
-    if source == "simulated" and festival:
-        lo, hi = max(min_n, SIMULATED_FESTIVAL_MIN_N), len(rows) - SIMULATED_FESTIVAL_MIN_N
+    lo, hi = headline_sizes(source, festival, len(rows), min_n)
     for d in out["dimensions"]:
         for g in d["groups"]:
             if not lo <= g["n"] <= hi or g["vs_overall"] is None or g["vs_overall"] <= 1:
@@ -271,6 +302,111 @@ def insights(rows: list[dict], source: str, festival: str | None = None, min_n: 
             if out["headline"] is None or g["vs_overall"] > out["headline"]["vs_overall"]:
                 out["headline"] = {"dimension": d["key"], "value": g["value"], "vs_overall": g["vs_overall"]}
     return out
+
+
+def headline_sizes(source: str, festival: str | None, n_clips: int, min_n: int = MIN_N) -> tuple[int, int]:
+    """How many clips a group may have to make the headline (or drive a proposal): (lo, hi), both included."""
+    if source == "simulated" and festival:
+        return max(min_n, SIMULATED_FESTIVAL_MIN_N), n_clips - SIMULATED_FESTIVAL_MIN_N
+    return min_n, n_clips
+
+
+# ------------------------------------------------------------------ 4. proposals (BE-27)
+def _times(x: float) -> str:
+    """1.4 -> "1,4"; 1.22 -> "1,22"; 2.0 -> "2" (Romanian decimal comma)."""
+    return f"{x:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+
+
+def slice_words(source: str, festival: str | None) -> str:
+    """Which clips a proposal learned from, as its sentences say it: "în datele simulate ale festivalului Galaxia"."""
+    data = "datele simulate" if source == "simulated" else "datele reale"
+    where = f"ale festivalului {festivals.BY_ID[festival].name}" if festival else "din toate festivalurile"
+    return f"în {data} {where}"
+
+
+def _sentence(setting: str, value, best: dict, ins: dict, labels: dict[str, str]) -> str:
+    """The evidence for one value, in plain Romanian: from which clips, what performs, how much, on how many clips,
+    what changes."""
+    tag = f"n = {best['n']}" + (f", {style_params.SIMULATED_LABEL}" if ins["simulated"] else "")
+    more = f"au de {_times(best['vs_overall'])} ori mai multe vizualizări decât clipul obișnuit ({tag})"
+    where = slice_words(ins["source"], ins["festival"])
+    where = where[0].upper() + where[1:]
+    label = best["label"]
+    if setting == "hook_order":
+        order = ", ".join(labels[k] for k in value)
+        return (f"{where}, clipurile care încep cu {label} {more}. HOOK deschide întâi cu: {order}; "
+                "celelalte momente după, de la cel mai puternic.")
+    if setting == "target_duration_s":
+        return (f"{where}, clipurile de {label} {more}. POW țintește {_times(value)} s pentru povestea clipului, "
+                "crescând doar prin muzică sau emoție, niciodată prin vorbit (HOOK mai adaugă 1–2 s în față).")
+    if value == 0:
+        return (f"{where}, clipurile fără imagini oficiale {more}. Fără cadre oficiale la drop; camera de scenă apare "
+                "doar unde imaginea fanului nu se poate folosi.")
+    return (f"{where}, clipurile cu {label} imagini oficiale {more}. Cadrele oficiale de la drop iau cel mult "
+            f"{round(value * 100)}% din clip; fanul rămâne cel puțin 60%.")
+
+
+def _kept_sentence(setting: str, best: dict | None, ins: dict, lo: int, hi: int) -> str:
+    """The sentence of a setting that keeps today's value: no group to learn from, or (NOT_LEARNED) no way to act on it."""
+    where = slice_words(ins["source"], ins["festival"])
+    sizes = (f"cel puțin {lo} în grup și {ins['n_clips'] - hi} în afara lui" if hi < ins["n_clips"]
+             else f"cel puțin {lo}")
+    none = f"{where} niciun grup cu destule clipuri ({sizes}) nu bate clipul obișnuit"
+    if setting in NOT_LEARNED:
+        if best:
+            tag = f"n = {best['n']}" + (f", {style_params.SIMULATED_LABEL}" if ins["simulated"] else "")
+            seen = (f"{where}, clipurile cu cadre de {best['label']} în medie au de {_times(best['vs_overall'])} ori "
+                    f"mai multe vizualizări decât clipul obișnuit ({tag}), dar")
+        else:
+            seen = f"{none}, iar"
+        return (f"{SETTING_LABEL[setting]}: {seen} GLOW nu are încă o setare care să scurteze cadrele (cadrul larg de "
+                f"la drop nu schimbă lungimea medie a cadrelor), așa că rămâne valoarea de azi: {TODAY[setting]}.")
+    return f"{SETTING_LABEL[setting]}: {none}, așa că rămâne regula de azi: {TODAY[setting]}."
+
+
+def propose(ins: dict) -> dict:
+    """ECHO's proposal from insights() (see the module docstring, step 4):
+    {"params", "evidence", "simulated", "source", "festival"} (the slice it learned from: festival None = all).
+
+    evidence: one item per setting, {"setting", "value", "groups" (the dimension's groups compared: value, label, n,
+    vs_overall, low_sample), "n" and "vs_overall" (of the group that drives the value; null when today's value stays),
+    "sentence"}. Raises NotEnoughData when no setting has a group to learn from."""
+    lo, hi = headline_sizes(ins["source"], ins["festival"], ins["n_clips"], ins["min_n"])
+    dims = {d["key"]: d for d in ins["dimensions"]}
+    hook_labels = {v: label for v, label in next(groups for key, _, groups in DIMENSIONS if key == "hook_type")}
+    params = dict(style_params.V0)
+    evidence = []
+    for setting, key in SETTING_DIMENSION.items():
+        groups = dims.get(key, {"groups": []})["groups"]
+        ok = [g for g in groups if lo <= g["n"] <= hi and g["vs_overall"] is not None and g["vs_overall"] > 1
+              and (key != "hook_type" or g["value"] in style_params.HOOK_KINDS)]
+        ok.sort(key=lambda g: -g["vs_overall"])            # stable: on a tie, panel order
+        compared = [{k: g[k] for k in ("value", "label", "n", "vs_overall", "low_sample")} for g in groups]
+        if not ok or setting in NOT_LEARNED:
+            evidence.append({"setting": setting, "value": params[setting], "groups": compared, "n": None,
+                             "vs_overall": None, "sentence": _kept_sentence(setting, ok[0] if ok else None, ins, lo, hi)})
+            continue
+        best = ok[0]
+        value = {"hook_order": [g["value"] for g in ok], "target_duration_s": TARGET_S_OF.get(best["value"]),
+                 "official_share_at_drop": OFFICIAL_SHARE_OF.get(best["value"])}[setting]
+        params[setting] = value
+        evidence.append({"setting": setting, "value": value, "groups": compared, "n": best["n"],
+                         "vs_overall": best["vs_overall"],
+                         "sentence": _sentence(setting, value, best, ins, hook_labels)})
+    if all(e["n"] is None for e in evidence):
+        raise NotEnoughData(f"no group with at least {lo} clips beats the average clip, for any setting "
+                            f"({ins['n_clips']} clips, source {ins['source']}"
+                            + (f", festival {ins['festival']}" if ins["festival"] else "") + ")")
+    return {"params": style_params.check(params), "evidence": evidence, "simulated": ins["simulated"],
+            "source": ins["source"], "festival": ins["festival"]}
+
+
+def rows_for(source: str) -> list[dict]:
+    """The rows insights() reads for a source: the SIMULATED dataset, or the real rows (none yet: clips with a linked
+    post whose latest snapshot comes from TikTok are not gathered into rows here, see the CLI's message)."""
+    if source not in SOURCES:
+        raise ValueError(f"source must be one of {SOURCES}, not {source!r}")
+    return load_simulated() if source == "simulated" else []
 
 
 # ------------------------------------------------------------------ CLI
@@ -285,7 +421,18 @@ def main(argv: list[str] | None = None) -> None:
     i.add_argument("--festival", choices=FESTIVALS)
     i.add_argument("--min-n", type=int, default=MIN_N)
     i.add_argument("--csv", type=Path, default=MOCK_CSV, help="the simulated dataset")
+    pr = sub.add_parser("propose", help="ECHO's proposal of edit settings, with evidence (nothing is stored or applied)")
+    pr.add_argument("--source", choices=SOURCES, default="simulated")
+    pr.add_argument("--festival", choices=FESTIVALS)
     a = ap.parse_args(argv)
+
+    if a.cmd == "propose":
+        try:
+            out = propose(insights(rows_for(a.source), a.source, a.festival))
+        except NotEnoughData as e:
+            sys.exit(f"not enough data: {e}")
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        return
 
     if a.cmd == "backfill":
         db.migrate()   # the tables exist even if the API never ran (as python -m glow.users does)

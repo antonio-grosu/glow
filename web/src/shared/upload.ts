@@ -18,32 +18,37 @@ const MOCK_STEPS = 12;
 const MOCK_STEP_MS = 150;
 const NULL_BODY_STATUSES = [204, 205, 304];
 
+const aborted = () => new DOMException('upload aborted', 'AbortError');
+
 function sendWithProgress(url: string, file: File, onProgress: UploadProgress, signal?: AbortSignal): Promise<Response> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(aborted());   // left before the upload started: nothing is sent
     const xhr = new XMLHttpRequest();
     xhr.open('POST', url);
     xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
     xhr.upload.onprogress = (e) => onProgress(e.loaded, e.lengthComputable ? e.total : file.size);
     xhr.onload = () => resolve(new Response(NULL_BODY_STATUSES.includes(xhr.status) ? null : xhr.responseText, { status: xhr.status }));
     xhr.onerror = () => reject(new UploadBroken());
-    xhr.onabort = () => reject(new DOMException('upload aborted', 'AbortError'));
+    xhr.onabort = () => reject(aborted());
     signal?.addEventListener('abort', () => xhr.abort(), { once: true });
     xhr.send(file);
   });
 }
 
-async function mockedUpload(url: string, file: File, onProgress: UploadProgress): Promise<Response | null> {
+async function mockedUpload(url: string, file: File, onProgress: UploadProgress, signal?: AbortSignal): Promise<Response | null> {
+  if (signal?.aborted) throw aborted();
   const answer = await answerFromMocks(url, { method: 'POST', body: file });
   if (!answer?.ok) return answer;
   for (let step = 1; step <= MOCK_STEPS; step++) {
     await new Promise((resolve) => setTimeout(resolve, MOCK_STEP_MS));
+    if (signal?.aborted) throw aborted();
     onProgress((file.size * step) / MOCK_STEPS, file.size);
   }
   return answer;
 }
 
 export async function uploadFile<T>(url: string, file: File, onProgress: UploadProgress, signal?: AbortSignal): Promise<T> {
-  const mocked = mocksOn() ? await mockedUpload(url, file, onProgress) : null;
+  const mocked = mocksOn() ? await mockedUpload(url, file, onProgress, signal) : null;
   const response = await checked(mocked ?? await sendWithProgress(url, file, onProgress, signal), url);
   return response.json();
 }

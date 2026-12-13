@@ -41,7 +41,7 @@ const mockInput = inputWithPhones(5, 'mock');
 const recorded: GlowRun = {
   mode: 'backup', backupSimulated: true, simulatedWhy: 'backend indisponibil', input: recordedInput,
   finished: true, afterSrc: '/demo/backup_choir.mp4', downloadSrc: '/demo/backup_choir.mp4', runId: null,
-  error: null, errorCode: null, canRetry: false,
+  error: null, errorCode: null, errorDetail: null, canRetry: false,
 };
 const original: ChoirRun = {
   id: 'choir_original', kind: 'choir', original_name: 'phone.mp4', festival: 'beachplease',

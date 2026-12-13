@@ -29,7 +29,7 @@ from datetime import datetime
 from pathlib import Path
 
 from glow import edl as E
-from glow import fonts
+from glow import fonts, style_params
 from glow.agents import pow as POW
 from glow.media import show_path
 
@@ -122,6 +122,20 @@ def choose_moment(sent: dict, pow_res: dict) -> tuple[dict | None, tuple[int, in
     return None, None, skipped
 
 
+def by_preferred_kind(sent: dict, sync: dict, pow_res: dict, order: list[str] | None) -> dict:
+    """SENT with its peaks reordered by ECHO's hook_order (glow/style_params.py): the kinds in `order` first, in that
+    order, the strongest first within a kind; other kinds after, as SENT ranked them. None (version 0): SENT unchanged,
+    so the strongest moment that fits opens the clip, as today. Kinds are the caption's (kind_of), from the same facts."""
+    if not order:
+        return sent
+    beats = pow_res.get("beats_in_window", [])
+    beat_s = (beats[1] - beats[0]) if len(beats) > 1 else 0.4
+    drops = [d["t"] for d in pow_res.get("music", {}).get("drops", [])]
+    rank = {k: i for i, k in enumerate(order)}
+    peaks = sorted(sent.get("peaks", []), key=lambda p: rank.get(kind_of(p, sync, drops, beat_s), len(order)))
+    return {**sent, "peaks": peaks}
+
+
 def _brief(p: dict) -> dict:
     return {"type": p["type"], "t": round(float(p["t"]), 3), "end": round(float(p["end"]), 3)}
 
@@ -204,11 +218,13 @@ def apply_hook(pow_edl: dict, span: tuple[int, int], sent: dict, caption: dict, 
 
 
 # ------------------------------------------------------------------ all together
-def plan(clip: str | Path, sync: dict, sent: dict, pow_res: dict, metadata: dict) -> dict:
-    """Choose the moment, cut the hook, write the caption. Returns the HOOK result including the EDL."""
+def plan(clip: str | Path, sync: dict, sent: dict, pow_res: dict, metadata: dict, params: dict | None = None) -> dict:
+    """Choose the moment, cut the hook, write the caption. Returns the HOOK result including the EDL.
+    params: ECHO's edit settings (glow/style_params.py; None = version 0); HOOK reads hook_order."""
     clip = Path(clip)
     pow_edl = pow_res["_edl"]
-    peak, span, skipped = choose_moment(sent, pow_res)
+    order = style_params.check(params)["hook_order"]
+    peak, span, skipped = choose_moment(by_preferred_kind(sent, sync, pow_res, order), pow_res)
     res: dict = {"agent": "HOOK", "clip": show_path(clip), "skipped": skipped}
     if peak is None:
         res.update({"hook": None, "note": "no moment can open the clip: POW's edit is kept as it is", "_edl": pow_edl})
@@ -219,6 +235,9 @@ def plan(clip: str | Path, sync: dict, sent: dict, pow_res: dict, metadata: dict
     kind = kind_of(peak, sync, drops, beat_s)
     caption = write_caption(kind, facts_for(sync, metadata), clip.name)
     reason = f"HOOK: the strongest moment first ({WORDS[kind]}), then the story from the start"
+    if order:
+        reason = (f"HOOK: {WORDS[kind]} first (ECHO's order: {', '.join(WORDS[k] for k in order)}), "
+                  "then the story from the start")
     edl = apply_hook(pow_edl, span, sent, caption, reason)
     text = next(o for o in edl["overlays"] if o["type"] == "text")
     first_heard_s = max(float(peak["t"]), round(span[0] / FPS, 6))
@@ -239,8 +258,9 @@ def _metadata(path: Path | None) -> dict:
 
 
 def run(clip_path: str | Path, sync: dict | None = None, sent: dict | None = None, pow_res: dict | None = None,
-        run_dir: str | Path | None = None, metadata_path: str | Path | None = None) -> dict:
-    """Entry point for the GLOW orchestrator (runs SYNC, SENT, POW first if not given). Writes hook.json, hook.edl.json."""
+        run_dir: str | Path | None = None, metadata_path: str | Path | None = None, params: dict | None = None) -> dict:
+    """Entry point for the GLOW orchestrator (runs SYNC, SENT, POW first if not given). Writes hook.json, hook.edl.json.
+    params: ECHO's edit settings (None = version 0), also passed to POW when it runs here."""
     from glow.agents import sent as SENT
     from glow.agents import sync as SYNC
 
@@ -252,9 +272,9 @@ def run(clip_path: str | Path, sync: dict | None = None, sent: dict | None = Non
     if sent is None:
         sent = SENT.run(clip, sync=sync, run_dir=run_dir, plot=False)
     if pow_res is None:
-        pow_res = POW.run(clip, sync=sync, sent=sent, run_dir=run_dir, plot=False)
+        pow_res = POW.run(clip, sync=sync, sent=sent, run_dir=run_dir, plot=False, params=params)
     t0 = time.perf_counter()
-    res = plan(clip, sync, sent, pow_res, _metadata(Path(metadata_path) if metadata_path else None))
+    res = plan(clip, sync, sent, pow_res, _metadata(Path(metadata_path) if metadata_path else None), params)
     edl = res["_edl"]
     edl_path = run_dir / "hook.edl.json"
     edl_path.write_text(json.dumps(edl, indent=2, ensure_ascii=False) + "\n")
