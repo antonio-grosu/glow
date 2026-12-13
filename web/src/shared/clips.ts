@@ -58,7 +58,7 @@ export function whyFailed(clip: ClipSummary): string {
   return 'Montajul nu a trecut verificările GLOW.';
 }
 
-export const isPlaceholderClip = (id: string) => id === 'choir' || GALLERY.includes(id) || CLIPS.some((clip) => clip.id === id);
+export const isPlaceholderClip = (id: string) => id === 'choir' || id === 'crew' || GALLERY.includes(id) || CLIPS.some((clip) => clip.id === id);
 
 export function fetchClips(before: string | null = null): Promise<ClipPage> {
   const query = new URLSearchParams({ limit: String(PAGE_SIZE) });

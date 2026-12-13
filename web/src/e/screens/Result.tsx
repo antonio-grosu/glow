@@ -1,4 +1,5 @@
 import { onScreen, type ChoirRun } from '../../shared/choir';
+import { BackupNotice } from '../BackupNotice';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useUniverse, Hud } from '../App';
 import { AGENT, CLIPS, type AgentId } from '../../shared/data';
@@ -17,7 +18,7 @@ import type { Post } from '../../shared/posts';
 const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
 
 /** Before / after with the festival planet behind (concept E). A crew edit's "before" is one of the friends' angles. */
-export function Result({ clipId, beforeSrc, afterSrc, downloadSrc, postClipId, results, isChoir, kind, crewId, choirRun, choirEventId, choirError, simulated, onRerun }: { clipId: string; beforeSrc: string; afterSrc: string; downloadSrc: string | null; postClipId: string | null; results: RunScript['results']; isChoir: boolean; kind: ClipKind; crewId: string | null; choirRun?: ChoirRun; choirEventId?: string; choirError?: string | null; simulated: boolean; onRerun: () => void }) {
+export function Result({ clipId, beforeSrc, afterSrc, downloadSrc, postClipId, results, isChoir, kind, crewId, choirRun, choirEventId, choirError, simulated, backup, backupSimulated, backupReason, onRerun }: { clipId: string; beforeSrc: string; afterSrc: string; downloadSrc: string | null; postClipId: string | null; results: RunScript['results']; isChoir: boolean; kind: ClipKind; crewId: string | null; choirRun?: ChoirRun; choirEventId?: string; choirError?: string | null; simulated: boolean; backup?: boolean; backupSimulated?: boolean; backupReason?: string | null; onRerun: () => void }) {
   const uni = useUniverse();
   const pair = useRef<BeforeAfterHandle>(null);
   const crew = kind === 'crew';
@@ -41,6 +42,7 @@ export function Result({ clipId, beforeSrc, afterSrc, downloadSrc, postClipId, r
   return (
     <div className={`result${kind === 'choir' ? ' choir-result' : ''}`}>
       <div className="r-left">
+        {backup && <BackupNotice simulated={backupSimulated} reason={backupReason} />}
         <span className="kicker">{isChoir ? choirLabel : crew ? `CREW · un clip din ${count(angleCount, 'unghi', 'unghiuri')}` : 'Misiune încheiată'}{simulated && ' · simulat'}</span>
         <h2 className="title-m">{isChoir ? 'Refrenul, cântat de toată plaja.' : crew ? 'Seara voastră, din toate unghiurile.' : 'Arată ca de festival. Sună ca tine.'}</h2>
         <ul className="did">

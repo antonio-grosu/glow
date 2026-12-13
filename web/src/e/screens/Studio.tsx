@@ -29,6 +29,7 @@ function ChoirStudio(props: StudioProps & { eventId: string }) {
   const [run, setRun] = useState<ChoirRun | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [backupRequested, setBackupRequested] = useState(false);
   useEffect(() => {
     let active = true;
     let pending = false;
@@ -49,7 +50,8 @@ function ChoirStudio(props: StudioProps & { eventId: string }) {
     return () => { active = false; window.clearInterval(timer); };
   }, [props.eventId, props.clipId, attempt]);
   const follow = useMemo(() => run ? runOf(run) : null, [run?.id]);
-  if (!run || !follow) return <Hud title="CHOIR" className="clip-missing"><p role={error ? 'alert' : 'status'}>{error ?? 'Se încarcă clipul…'}</p>{error && <button className="btn-o" onClick={() => setAttempt((a) => a + 1)}>Încearcă din nou</button>}<button className="btn-o" onClick={() => go('/staff/choir')}>Înapoi la CHOIR</button></Hud>;
+  if (backupRequested) return <StudioRun {...props} beforeSrc={mediaUrl('fan_04')} clipName="CHOIR" follow={null} kind="choir" crewId={null} choirEventId={props.eventId} live={() => false} />;
+  if (!run || !follow) return <Hud title="CHOIR" className="clip-missing"><p role={error ? 'alert' : 'status'}>{error ?? 'Se încarcă clipul…'}</p>{error && <button className="btn-o" onClick={() => setAttempt((a) => a + 1)}>Încearcă din nou</button>}{error && <button className="btn-o" onClick={() => setBackupRequested(true)}>Deschide demonstrația de rezervă</button>}<button className="btn-o" onClick={() => go('/staff/choir')}>Înapoi la CHOIR</button></Hud>;
   return <StudioRun {...props} beforeSrc={run.before_url ?? ''} clipName={run.original_name} follow={follow} kind="choir" crewId={null} choirRun={run} choirEventId={props.eventId} choirError={error} live={() => true} />;
 }
 
@@ -61,7 +63,7 @@ function LocalStudio(props: StudioProps) {
   const fileUrl = useMemo(() => ownFile && URL.createObjectURL(ownFile), [ownFile]);
   useEffect(() => () => { if (fileUrl) URL.revokeObjectURL(fileUrl); }, [fileUrl]);
   const beforeSrc = fileUrl ?? mediaUrl(isChoir ? 'fan_04' : clipId.startsWith('fan_') ? clipId : 'fan_01');
-  return <StudioRun {...props} beforeSrc={beforeSrc} clipName={ownFile?.name ?? `${clipId}.mp4`} follow={null} kind="solo" crewId={null} live={(run) => !isChoir && (!startInResult || run > 0)} />;
+  return <StudioRun {...props} beforeSrc={beforeSrc} clipName={ownFile?.name ?? `${clipId}.mp4`} follow={null} kind={clipId === 'crew' ? 'crew' : isChoir ? 'choir' : 'solo'} crewId={null} live={(run) => clipId !== 'crew' && !isChoir && (!startInResult || run > 0)} />;
 }
 
 function FollowedStudio(props: StudioProps) {
@@ -73,9 +75,10 @@ function FollowedStudio(props: StudioProps) {
     return <StudioRun {...props} beforeSrc={found.clip.before_url ?? ''} clipName={found.clip.original_name} follow={follow} kind={found.clip.kind} crewId={crewId} live={() => true} />;
   }
   return (
-    <Hud title="Clip" code={found.state === 'error' ? 'EROARE' : '404'} className="clip-missing">
+    <Hud title="Clip" className="clip-missing">
       <h2 className="title-m">{found.state === 'error' ? errorCopy(found.error) : 'Clipul nu există'}</h2>
       <button className="btn" onClick={() => go('/clips')}>Înapoi la clipurile mele</button>
+      {found.state === 'error' && <button className="btn-o" onClick={() => go(hashQuery(location.hash).has('crew') ? '/studio/crew' : '/studio/fan_01')}>Deschide demonstrația de rezervă</button>}
     </Hud>
   );
 }
@@ -93,10 +96,10 @@ function StudioRun({ clipId, startInResult, onResult, onCore, beforeSrc, clipNam
   const [run, setRun] = useState(0);
   const timers = useRef<number[]>([]);
   const isChoir = clipId === 'choir' || kind === 'choir';
-  const mockChoir = kind === 'choir' && mocksOn();
+  const mockChoir = kind === 'choir' && mocksOn() && !!choirRun;
   const followedRun = useGlowRun({ clipId: mockChoir ? 'choir' : clipId, beforeSrc, clipName, attempt: run, live: !mockChoir && live(run), follow: mockChoir ? null : follow, kind });
   const mockInput = useMemo(() => mockChoir ? mockChoirInput(clipId) : null, [mockChoir, clipId]);
-  const glowRun = mockInput ? { ...followedRun, input: mockInput } : followedRun;
+  const glowRun = mockInput && followedRun.mode !== 'backup' ? { ...followedRun, input: mockInput } : followedRun;
   const script = useMemo(() => buildRun(glowRun.input, kind), [glowRun.input, kind]);
   const rerun = () => { setRun((r) => r + 1); setStage('dive'); };
 
@@ -131,10 +134,10 @@ function StudioRun({ clipId, startInResult, onResult, onCore, beforeSrc, clipNam
   return (
     <>
       {stage === 'dive' && <div className="warp-flash" key={run} />}
-      {stage === 'core' && <CoreStudio key={run} clipId={clipId} beforeSrc={beforeSrc} glowRun={glowRun} script={script} crewId={crewId} queued={choirRun?.status === 'queued'} onDone={toResult} onRetry={rerun} />}
+      {stage === 'core' && <CoreStudio key={`${run}-${glowRun.mode === 'backup' ? 'backup' : 'run'}`} clipId={clipId} beforeSrc={beforeSrc} glowRun={glowRun} script={script} crewId={crewId} queued={glowRun.mode !== 'backup' && choirRun?.status === 'queued'} onDone={toResult} onRetry={rerun} />}
       {stage === 'result' && kind === 'choir' && glowRun.error && <Hud title="CHOIR" className="clip-missing"><p role="alert">{glowRun.error}</p><button className="btn-o" onClick={() => go('/staff/choir')}>Înapoi la CHOIR</button></Hud>}
       {stage === 'result' && glowRun.afterSrc && (
-        <Result clipId={clipId} beforeSrc={beforeSrc} afterSrc={glowRun.afterSrc} downloadSrc={mockChoir ? choirRun?.download_url ?? null : glowRun.downloadSrc} postClipId={glowRun.mode === 'live' && glowRun.finished ? glowRun.runId : null} results={script.results} isChoir={isChoir} kind={kind} crewId={crewId} choirRun={choirRun} choirEventId={choirEventId} choirError={choirError} simulated={glowRun.mode === 'simulated'} onRerun={rerun} />
+        <Result clipId={clipId} beforeSrc={beforeSrc} afterSrc={glowRun.afterSrc} downloadSrc={mockChoir && glowRun.mode !== 'backup' ? choirRun?.download_url ?? null : glowRun.downloadSrc} postClipId={glowRun.mode === 'live' && glowRun.finished ? glowRun.runId : null} results={script.results} isChoir={isChoir} kind={kind} crewId={crewId} choirRun={glowRun.mode === 'backup' ? undefined : choirRun} choirEventId={choirEventId} choirError={glowRun.mode === 'backup' ? null : choirError} simulated={glowRun.mode === 'simulated'} backup={glowRun.mode === 'backup'} backupSimulated={glowRun.backupSimulated} backupReason={glowRun.simulatedWhy} onRerun={rerun} />
       )}
     </>
   );

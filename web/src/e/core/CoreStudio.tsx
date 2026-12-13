@@ -1,3 +1,4 @@
+import { BackupNotice } from '../BackupNotice';
 import { useEffect, useRef, useState } from 'react';
 import { useCore } from '../App';
 import { AGENT, type AgentId } from '../../shared/data';
@@ -260,9 +261,10 @@ function Console({ script, state, glowRun }: { script: RunScript; state: St; glo
   ];
   return (
     <div className="console">
+      {glowRun.mode === 'backup' && <BackupNotice simulated={glowRun.backupSimulated} reason={glowRun.simulatedWhy} />}
       <div className="console-head">
         <span className="eyebrow">Agenții la lucru{glowRun.input.event && <b className="run-event">{glowRun.input.event}</b>}</span>
-        {glowRun.mode === 'simulated'
+        {glowRun.mode === 'backup' ? null : glowRun.mode === 'simulated'
           ? <span className="live simulated" title={glowRun.simulatedWhy ?? undefined}><i />simulat</span>
           : glowRun.error
             ? <span className="live stopped"><i />oprit</span>
