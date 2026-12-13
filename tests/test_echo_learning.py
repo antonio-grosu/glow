@@ -18,6 +18,7 @@ import json
 import threading
 from pathlib import Path
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
@@ -90,6 +91,29 @@ def test_a_database_without_the_table_gives_version_0():
     assert style_params.active()["version"] == 0
 
 
+def _scale(a: int, b: int, rise: float) -> dict:
+    return {"a": a, "b": b, "kind": "official", "role": "wide", "drop": a / POW.FPS, "rise": rise, "reason": "scale"}
+
+
+def test_version_0_keeps_the_fan_limit_at_60_percent_exactly():
+    """POW's fan limit from the settings, on constructed shots in a 300-frame window: version 0 keeps 35% and 38%
+    official (as main does) and drops the weakest scale shot only at 45%. (38%: with a 65% limit it would be dropped.)"""
+    assert POW.fan_limit(V0) == E.MIN_FAN_POV
+    assert POW.fan_limit({**V0, "official_share_at_drop": 0.2}) == pytest.approx(0.8)
+    assert POW.fan_limit({**V0, "official_share_at_drop": 0}) == 1.0
+    for official, kept in ((105, 2), (114, 2), (135, 1)):                 # 35%, 38%, 45% of 300 frames
+        shots = [_scale(30, 30 + official - 60, rise=9.0), _scale(200, 260, rise=5.0)]
+        notes: list[str] = []
+        out = POW._keep_fan_share(shots, (0, 300), [], notes, min_fan=POW.fan_limit(V0))
+        assert len(out) == kept, official
+        if kept == 1:
+            assert out[0]["rise"] == 9.0                                  # the weaker drop goes
+            assert notes == ["scale shot at the drop 6.7 s dropped to keep the fan >= 60%"]
+    notes = []
+    POW._keep_fan_share([_scale(30, 60, 9.0)], (0, 300), [], notes, min_fan=POW.fan_limit({**V0, "official_share_at_drop": 0.05}))
+    assert notes == ["scale shot at the drop 1.0 s dropped to keep official footage <= 5% (ECHO's setting)"]
+
+
 # ------------------------------------------------------------------ propose
 def row(hook="scream_drop", duration="15–30 s", cut="1–2 s", official="1–20%", views=1000, simulated=True,
         festival="beachplease") -> dict:
@@ -100,24 +124,61 @@ def row(hook="scream_drop", duration="15–30 s", cut="1–2 s", official="1–2
 
 def test_the_simulated_proposal():
     out = echo.propose(echo.insights(echo.load_simulated(), "simulated"))
-    assert out["simulated"] is True
+    assert (out["simulated"], out["source"], out["festival"]) == (True, "simulated", None)
     # the generator's invented effects: scream at the drop 1.40 > scream 1.15 > chorus 1.08 > 1 > the rest;
-    # shots of 1-2 s 1.22; 15-30 s 1.08 (with up to 15 s 1.12, but more long clips around it); 1-20% official 1.12
-    assert out["params"] == {"hook_order": ["scream_drop", "scream", "singing_chorus"], "shot_beats": 3,
+    # 15-30 s 1.08 (with up to 15 s 1.12, but more long clips around it); 1-20% official 1.12; shot length: no value
+    assert out["params"] == {"hook_order": ["scream_drop", "scream", "singing_chorus"], "shot_beats": 2,
                              "target_duration_s": 22.0, "official_share_at_drop": 0.2}
     assert [e["setting"] for e in out["evidence"]] == list(style_params.SETTINGS)
     for e in out["evidence"]:
         assert set(e) == {"setting", "value", "groups", "n", "vs_overall", "sentence"}
         assert e["value"] == out["params"][e["setting"]]
-        assert e["n"] >= echo.MIN_N and e["vs_overall"] > 1
-        assert f"(n = {e['n']}, SIMULAT)" in e["sentence"] and e["sentence"].endswith(".")
+        assert e["sentence"].endswith(".") and "datele simulate din toate festivalurile" in e["sentence"]
         assert all(set(g) == {"value", "label", "n", "vs_overall", "low_sample"} for g in e["groups"])
+        if e["setting"] != "shot_beats":
+            assert e["n"] >= echo.MIN_N and e["vs_overall"] > 1
+            assert f"(n = {e['n']}, SIMULAT)" in e["sentence"]
     hook = out["evidence"][0]
-    assert hook["sentence"].startswith("Clipurile care încep cu țipătul de la drop au de 1,33 ori mai multe vizualizări")
+    assert hook["sentence"].startswith("În datele simulate din toate festivalurile, clipurile care încep cu țipătul "
+                                       "de la drop au de 1,33 ori mai multe vizualizări")
     assert "HOOK deschide întâi cu: țipătul de la drop, un țipăt, refrenul cântat" in hook["sentence"]
-    assert "3 bătăi" in out["evidence"][1]["sentence"]
-    assert "POW țintește 22 s" in out["evidence"][2]["sentence"]
+    shots = out["evidence"][1]
+    assert (shots["n"], shots["vs_overall"]) == (None, None)
+    assert "(n = 263, SIMULAT), dar GLOW nu are încă o setare care să scurteze cadrele" in shots["sentence"]
+    assert "rămâne valoarea de azi: cadrul larg de la drop ține 2 bătăi" in shots["sentence"]
+    assert "POW țintește 22 s" in out["evidence"][2]["sentence"] and "niciodată prin vorbit" in out["evidence"][2]["sentence"]
     assert "cel mult 20% din clip; fanul rămâne cel puțin 60%" in out["evidence"][3]["sentence"]
+
+
+@pytest.mark.parametrize("festival", [None, *echo.FESTIVALS])
+def test_no_proposal_ever_changes_shot_beats(festival):
+    """The evidence is the clip's average shot, which shot_beats does not move: it stays today's in every proposal."""
+    try:
+        out = echo.propose(echo.insights(echo.load_simulated(), "simulated", festival))
+    except echo.NotEnoughData:
+        return
+    assert out["params"]["shot_beats"] == V0["shot_beats"]
+    assert out["festival"] == festival
+    name = "toate festivalurile" if festival is None else f"festivalului {echo.festivals.BY_ID[festival].name}"
+    assert all(name in e["sentence"] for e in out["evidence"])
+    for best in ("< 1 s", "1–2 s", "2–4 s", "> 4 s"):     # whichever shot length performs
+        rows = [row(cut=best, hook="scream", views=4000) for _ in range(6)] + [row(cut="> 4 s" if best != "> 4 s" else "< 1 s",
+                                                                                   hook="singing", views=500) for _ in range(8)]
+        assert echo.propose(echo.insights(rows, "simulated"))["params"]["shot_beats"] == V0["shot_beats"]
+
+
+def test_a_too_large_group_on_a_festival_slice_says_so():
+    """On one festival's simulated slice a group needs 20 clips and 20 outside it: the sentence says both."""
+    rows = [row(hook="scream", duration="15–30 s", views=5000, festival="galaxia") for _ in range(20)]
+    rows += [row(hook="singing", duration="15–30 s", views=3000, festival="galaxia") for _ in range(10)]
+    rows += [row(hook="singing", duration="≤15 s", views=500, festival="galaxia") for _ in range(15)]
+    out = echo.propose(echo.insights(rows, "simulated", "galaxia"))
+    assert out["params"]["hook_order"] == ["scream"]                     # n = 20, 25 outside: drives a value
+    target = out["evidence"][2]
+    assert {g["value"]: g["n"] for g in target["groups"]}["15–30 s"] == 30                # x1.67, but 15 outside
+    assert target["value"] is None and target["n"] is None
+    assert "(cel puțin 20 în grup și 20 în afara lui)" in target["sentence"]
+    assert target["sentence"].startswith("Lungimea clipului: în datele simulate ale festivalului Galaxia niciun grup")
 
 
 def test_a_group_under_5_clips_never_drives_a_value():
@@ -138,8 +199,9 @@ def test_a_setting_with_nothing_to_learn_keeps_todays_value():
     out = echo.propose(echo.insights(rows, "simulated"))
     assert out["params"] == {**V0, "hook_order": ["singing"]}
     kept = out["evidence"][1:]
-    assert all(e["n"] is None and e["vs_overall"] is None and "rămâne regula de azi" in e["sentence"] for e in kept)
+    assert all(e["n"] is None and e["vs_overall"] is None and "rămâne" in e["sentence"] for e in kept)
     assert kept[0]["value"] == 2 and "2 bătăi" in kept[0]["sentence"]
+    assert "niciun grup cu destule clipuri (cel puțin 5) nu bate clipul obișnuit" in kept[1]["sentence"]
 
 
 def test_opening_with_no_moment_is_never_proposed():
@@ -154,6 +216,7 @@ def test_real_stats_are_not_labelled_simulated():
     out = echo.propose(echo.insights(rows, "real"))
     assert out["simulated"] is False
     assert "(n = 5)" in out["evidence"][0]["sentence"] and "SIMULAT" not in json.dumps(out, ensure_ascii=False)
+    assert out["evidence"][0]["sentence"].startswith("În datele reale din toate festivalurile, ")
 
 
 def test_not_enough_data():
@@ -241,6 +304,21 @@ def test_applying_from_two_threads_at_once_the_last_one_wins_and_both_are_in_the
     assert style_params.active()["version"] == log[-1]["version"]       # the later one
 
 
+def test_revert_names_the_version_it_undoes(staff_ids):
+    a, b = _propose(shot_beats=3), _propose(shot_beats=4)
+    _apply(a, staff_ids[0])
+    _apply(b, staff_ids[0])
+    with database.transaction() as conn:                                 # two staff revert "b" at the same moment
+        assert style_params.revert(conn, staff_ids[0], auth.utc_now(), version=b) == a
+    with pytest.raises(style_params.NotActive) as e, database.transaction() as conn:
+        style_params.revert(conn, staff_ids[1], auth.utc_now(), version=b)
+    assert (e.value.version, e.value.active) == (b, a) and style_params.active()["version"] == a   # a stays
+
+
+def test_a_version_past_sqlites_range_is_no_version(staff_ids):
+    assert _apply(2**63, staff_ids[0]) is None and _apply(-1, staff_ids[0]) is None
+
+
 def test_version_0_can_be_applied_too(staff_ids):
     _apply(_propose(shot_beats=4), staff_ids[0])
     assert _apply(0, staff_ids[1]) == 0 and style_params.active()["params"] == V0
@@ -284,8 +362,8 @@ def test_propose_apply_params_revert_through_the_api(staff):
     r = staff.post("/api/staff/echo/proposals", json={"source": "simulated", "festival": None})
     assert r.status_code == 201
     body = r.json()
-    assert set(body) == {"version", "params", "evidence", "simulated"}
-    assert body["version"] == 1 and body["simulated"] is True
+    assert set(body) == {"version", "params", "evidence", "simulated", "source", "festival"}
+    assert (body["version"], body["simulated"], body["source"], body["festival"]) == (1, True, "simulated", None)
     assert body["params"] == echo.propose(echo.insights(echo.load_simulated(), "simulated"))["params"]
     assert staff.get("/api/staff/echo/params").json()["active"]["version"] == 0     # proposed, not applied
 
@@ -294,9 +372,11 @@ def test_propose_apply_params_revert_through_the_api(staff):
     p = staff.get("/api/staff/echo/params").json()
     active = p["active"]
     assert (active["version"], active["simulated"], active["label"], active["params"]) == (1, True, "SIMULAT", body["params"])
+    assert (active["source"], active["festival"]) == ("simulated", None)
     assert active["evidence"] == body["evidence"] and active["applied_by"]["display_name"] == "Ioana"
     assert active["applied_at"].endswith("Z") and active["proposed_at"].endswith("Z")
-    assert [(h["version"], h["action"], h["by"]["display_name"], h["simulated"]) for h in p["history"]] == [(1, "apply", "Ioana", True)]
+    assert [(h["version"], h["action"], h["by"]["display_name"], h["simulated"], h["source"], h["festival"])
+            for h in p["history"]] == [(1, "apply", "Ioana", True, "simulated", None)]
     assert "@" not in json.dumps(p)                                                 # no email address
 
     r = staff.post("/api/staff/echo/revert")
@@ -325,6 +405,7 @@ def test_two_staff_apply_at_once_the_last_wins_and_the_history_shows_both(staff)
     ({"source": "nonsense"}, 400, "bad_source"),
     ({}, 400, "bad_source"),
     ({"source": "simulated", "festival": "untold"}, 400, "unknown_festival"),
+    *(({"source": "simulated", "festival": f}, 400, "unknown_festival") for f in (0, False, "", [], {})),
 ])
 def test_proposal_errors(staff, body, status, code):
     r = staff.post("/api/staff/echo/proposals", json=body)
@@ -335,6 +416,42 @@ def test_proposal_errors(staff, body, status, code):
 def test_apply_an_unknown_version_is_404(staff):
     r = staff.post("/api/staff/echo/proposals/7/apply")
     assert r.status_code == 404 and r.json() == {"detail": "no edit settings version 7", "code": "not_found"}
+    for version in (2**63, 99999999999999999999):                       # past SQLite's INTEGER: no version, not 500
+        r = staff.post(f"/api/staff/echo/proposals/{version}/apply")
+        assert r.status_code == 404 and r.json()["code"] == "not_found"
+
+
+def test_a_festival_proposal_records_its_slice(staff):
+    r = staff.post("/api/staff/echo/proposals", json={"source": "simulated", "festival": "beachplease"})
+    assert r.status_code == 201
+    body = r.json()
+    assert (body["source"], body["festival"]) == ("simulated", "beachplease")
+    assert all("datele simulate ale festivalului Beach, Please!" in e["sentence"] for e in body["evidence"])
+    staff.post(f"/api/staff/echo/proposals/{body['version']}/apply")
+    p = staff.get("/api/staff/echo/params").json()
+    assert (p["active"]["source"], p["active"]["festival"]) == ("simulated", "beachplease")
+    assert (p["history"][0]["source"], p["history"][0]["festival"]) == ("simulated", "beachplease")
+
+
+def test_revert_with_the_version_it_means(staff):
+    other = _staff_client(*STAFF[1])
+    for _ in range(2):
+        staff.post("/api/staff/echo/proposals", json={"source": "simulated"})
+    staff.post("/api/staff/echo/proposals/1/apply")
+    staff.post("/api/staff/echo/proposals/2/apply")
+    assert staff.post("/api/staff/echo/revert", json={"version": 2}).json() == {"active": 1}
+    r = other.post("/api/staff/echo/revert", json={"version": 2})                   # pressed at the same moment
+    assert r.status_code == 409 and r.json() == {"detail": "version 2 is no longer active: version 1 is",
+                                                  "code": "version_not_active", "active": 1}
+    assert staff.get("/api/staff/echo/params").json()["active"]["version"] == 1      # 1 stays
+    for bad in ({"version": "2"}, {"version": True}, {"version": 1.5}):
+        r = staff.post("/api/staff/echo/revert", json=bad)
+        assert r.status_code == 400 and r.json()["code"] == "invalid_request"
+    r = staff.post("/api/staff/echo/revert", content=b"version=1", headers={"Content-Type": "text/plain"})
+    assert r.status_code == 400 and r.json()["code"] == "invalid_request"            # a body must be JSON
+    assert staff.post("/api/staff/echo/revert").json() == {"active": 0}              # no body: as before
+    r = staff.post("/api/staff/echo/revert", json={"version": 1})
+    assert r.status_code == 409 and r.json()["code"] == "nothing_to_revert"
 
 
 # ------------------------------------------------------------------ footage: version 0 = today, the bounds, the runs
@@ -460,6 +577,50 @@ def test_official_share_caps_the_scale_shots_never_the_stage_camera_over_a_block
         m = E.compute_metrics(E.parse(edl))
         cover = sum(s["out_s"] - s["in_s"] for s in _official(edl, ("stage_cam.mp4",)))
         assert 1 - m["fan_pov_ratio"] <= max(share, cover / m["duration_s"]) + 0.01, share
+
+
+@needs_footage
+@pytest.mark.parametrize("fan", FANS)
+def test_the_target_never_takes_in_talking_todays_window_leaves_out(plan_inputs, fan):
+    sync, sent, music, look = plan_inputs[fan]
+    n = POW._f(POW.probe(str(clip(fan)))["duration"])
+    beats = sorted({POW._f(t) for t in music["beats"] if 0 <= POW._f(t) <= n})
+    args = (POW.value_per_frame(sent, n), beats, sent.get("peaks", []), POW._f(60.0 / music["bpm"]))
+    talky = POW.talking_frames(sent, n)
+    a0, b0, _ = POW.choose_window(*args)
+    allowed = set(np.flatnonzero(talky[a0:b0]) + a0)
+    for target in range(10, 61, 2):
+        a, b, _ = POW.choose_window(*args, target_s=target, talky=talky)
+        assert set(np.flatnonzero(talky[a:b]) + a) <= allowed, (fan, target)
+
+
+@needs_footage
+def test_fan_01_with_the_proposed_22_s_keeps_the_talking_out(plan_inputs):
+    """fan_01 has nearby talking at 3.04-5.77 s that today's window (7.4-24.0 s) leaves out; aiming at 22 s must not
+    bring it back (it did before the review: window 0.6-24.0 s)."""
+    sent = plan_inputs["fan_01"][1]
+    [(t0, t1)] = [(e["start"], e["end"]) for e in sent["events"] if e["type"] == "speech"]
+    assert (round(t0, 2), round(t1, 2)) == (3.04, 5.77)
+    for target in (12, 22, 45, 60):
+        w = edit(plan_inputs, "fan_01", {"target_duration_s": target})[0]["window"]
+        assert w["start"] >= t1 or w["end"] <= t0, (target, w)
+        assert "talking left out" in w["why"]
+    assert edit(plan_inputs, "fan_01", {"target_duration_s": 22})[0]["window"]["start"] == 5.8
+
+
+@needs_footage
+@pytest.mark.parametrize("fan", FANS)
+def test_a_dropped_scale_shot_leaves_no_extension_and_no_note_behind(plan_inputs, fan):
+    """With the share at 0 every scale shot goes: the window and the notes are those of the same phone with no scale
+    camera at all (before the review fan_01 kept a 1.4 s extension and "window extended ... after the scale shot")."""
+    no_scale = {**META, "cameras": [c for c in META["cameras"] if c["role"] == "close"]}
+    sync, sent, music, look = plan_inputs[fan]
+    for beats in (2, 3, 4):
+        a = POW.plan(clip(fan), sync, sent, music, look, META, {"official_share_at_drop": 0.0, "shot_beats": beats})
+        b = POW.plan(clip(fan), sync, sent, music, look, no_scale, {"shot_beats": beats})
+        assert a["window"] == b["window"], (fan, beats)
+        assert not [n for n in a["notes"] if n.startswith("window extended")]
+        assert [s for s in a["shots"] if s["role"] in ("wide", "crowd")] == []
 
 
 @needs_footage
