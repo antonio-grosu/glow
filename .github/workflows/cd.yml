@@ -1,0 +1,63 @@
+# CD: every push to main is deployed to the VPS. Main only takes merges whose `backend` and `web` checks passed (branch
+# protection), so the tests already ran. The job SSHes in, pulls main, rebuilds and restarts GLOW's container with the
+# production setup (docker-compose.prod.yml), then waits for /health.
+#
+# Setup (docs/deploy.md §4):
+#   Environment `production` (main only) → secrets DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY, DEPLOY_FINGERPRINT
+#   Repo variable DEPLOY_PATH = the repo folder on the server. While it is unset, the job is skipped.
+# Pause deploys (e.g. during the live demo): Actions → CD → ••• → Disable workflow.
+name: CD
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# One deploy at a time; a second push waits for the running deploy instead of cancelling it.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: vars.DEPLOY_PATH != ''
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 20
+    steps:
+      - name: Deploy to server
+        uses: appleboy/ssh-action@v1
+        env:
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH }}
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          fingerprint: ${{ secrets.DEPLOY_FINGERPRINT }}
+          envs: DEPLOY_PATH
+          command_timeout: 15m
+          script: |
+            # Stop at the first failure: a pull that fails (local changes on the server) leaves the running
+            # container untouched.
+            set -e
+            cd "$DEPLOY_PATH"
+            git checkout main
+            git pull --ff-only origin main
+            files="-f docker-compose.yml -f docker-compose.prod.yml"
+            if [ -f docker-compose.override.yml ]; then files="$files -f docker-compose.override.yml"; fi
+            docker compose $files up -d --build
+            for i in $(seq 1 36); do
+              if curl -fsS -o /dev/null http://127.0.0.1:8000/health; then
+                echo "DEPLOYED $(git log -1 --format='%h %s')"
+                docker image prune -f > /dev/null
+                exit 0
+              fi
+              sleep 5
+            done
+            echo "DEPLOY FAILED: /health did not answer within 3 minutes"
+            # The repo is public, so this log is too: no access lines (their paths can hold crew invite codes).
+            docker compose $files logs --no-color --tail 200 glow | grep -v ' HTTP/[0-9.]*" ' | tail -n 30
+            exit 1

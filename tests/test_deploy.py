@@ -1,4 +1,4 @@
-"""BE-31: the production compose file, the deploy workflow and the deploy scripts, checked as files and by running the
+"""BE-31: the production compose file, the CD workflow and the deploy scripts, checked as files and by running the
 scripts' refusals (no git, docker or SSH needed). The deploy itself (lock, checkout, build, /health, smoke test, the
 way back) was run end to end against a local clone acting as the server: docs/deploy.md §8."""
 import os
@@ -11,7 +11,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 PROD = (ROOT / "docker-compose.prod.yml").read_text()
-WORKFLOW = (ROOT / ".github" / "workflows" / "deploy.yml").read_text()
+WORKFLOW = (ROOT / ".github" / "workflows" / "cd.yml").read_text()
 DEPLOY = ROOT / "scripts" / "deploy.sh"
 DEPLOY_SSH = ROOT / "scripts" / "deploy_ssh.sh"
 URL = "https://glow.grosu-development.com"
@@ -64,36 +64,33 @@ def test_the_development_setup_is_unchanged():
     assert "- .:/app" in dev and "--reload --reload-dir glow" in dev and "image: glow-backend\n" in dev
 
 
-# --- .github/workflows/deploy.yml ----------------------------------------------------------------------------------
+# --- .github/workflows/cd.yml --------------------------------------------------------------------------------------
 
-def test_the_workflow_is_a_button_with_a_ref_one_deploy_at_a_time_and_read_only():
-    assert re.search(r"^on:\n  workflow_dispatch:\n    inputs:\n      ref:\n", WORKFLOW, re.M)
-    assert re.search(r"^        default: main$", WORKFLOW, re.M)
+def test_cd_deploys_main_on_every_push_one_at_a_time_and_read_only():
+    assert re.search(r"^on:\n  push:\n    branches: \[main\]\n  workflow_dispatch:\n", WORKFLOW, re.M)
+    assert "pull_request" not in WORKFLOW                                # never a PR's code
     assert "concurrency:\n  group: deploy\n  cancel-in-progress: false\n" in WORKFLOW
     assert "permissions:\n  contents: read\n" in WORKFLOW
     assert re.search(r"^    timeout-minutes: \d+$", WORKFLOW, re.M)
-    assert "push:" not in WORKFLOW and "pull_request" not in WORKFLOW   # never automatic (Q22)
+    assert "    environment: production\n" in WORKFLOW                   # the secrets only main may use
+    assert "    if: vars.DEPLOY_PATH != ''\n" in WORKFLOW                # skipped until the server is set up
 
 
-def test_the_workflow_pins_the_host_key_and_never_prints_the_key():
+def test_cd_pins_the_host_key_and_keeps_the_key_in_secrets():
     code = "\n".join(lines(WORKFLOW))
-    assert "StrictHostKeyChecking=yes" in code and "StrictHostKeyChecking=no" not in code
-    assert "UserKnownHostsFile" in code
-    for name in ("DEPLOY_SSH_KEY", "DEPLOY_HOST", "DEPLOY_USER", "DEPLOY_KNOWN_HOSTS"):
+    for name in ("DEPLOY_HOST", "DEPLOY_USER", "DEPLOY_SSH_KEY", "DEPLOY_FINGERPRINT"):
         assert f"secrets.{name}" in code
-    assert "umask 077" in code and "set -x" not in code
-    assert not re.search(r"echo[^\n]*\$\{?DEPLOY_SSH_KEY", code)
-    assert "rm -f ~/.ssh/deploy_key" in code
+    assert "fingerprint: ${{ secrets.DEPLOY_FINGERPRINT }}" in code     # appleboy/ssh-action checks the host key
+    assert "set -x" not in code and "StrictHostKeyChecking=no" not in code
 
 
-def step_body(name: str) -> str:
-    """The `run: |` block of the workflow step with this name, dedented: the script GitHub writes to a file and runs."""
+def cd_script() -> str:
+    """The `script: |` block of the CD step, dedented: what the server runs over SSH."""
     raw = WORKFLOW.splitlines()
-    start = next(i for i, line in enumerate(raw) if line.strip() == f"- name: {name}")
-    run_at = next(i for i in range(start + 1, len(raw)) if raw[i].strip() == "run: |")
-    key_indent = len(raw[run_at]) - len(raw[run_at].lstrip())
+    at = next(i for i, line in enumerate(raw) if line.strip() == "script: |")
+    key_indent = len(raw[at]) - len(raw[at].lstrip())
     body = []
-    for line in raw[run_at + 1:]:
+    for line in raw[at + 1:]:
         if line.strip() and len(line) - len(line.lstrip()) <= key_indent:
             break
         body.append(line)
@@ -101,51 +98,60 @@ def step_body(name: str) -> str:
     return "\n".join(line[indent:] for line in body) + "\n"
 
 
-def github_shell() -> list[str]:
-    """How GitHub runs the deploy job's steps: `shell: bash` (job defaults) is bash with pipefail; with no shell set,
-    GitHub runs `bash -e {0}`, without pipefail (GitHub's workflow syntax, `defaults.run.shell`)."""
-    job = WORKFLOW[WORKFLOW.index("\njobs:"):]
-    if re.search(r"^    defaults:\n      run:\n        shell: bash$", job, re.M):
-        return ["bash", "--noprofile", "--norc", "-eo", "pipefail"]
-    return ["bash", "-e"]
+def run_cd_script(tmp_path: Path, fail: str = "", override: bool = False) -> tuple[subprocess.CompletedProcess, list[str]]:
+    """The CD script exactly as written, run by bash on a stand-in server: fake git, docker and curl first on PATH
+    record their calls; the one named in `fail` exits 1. `override`: the server has a docker-compose.override.yml."""
+    fake, calls = tmp_path / "bin", tmp_path / "calls"
+    fake.mkdir()
+    for tool in ("git", "docker", "curl"):
+        code = 1 if tool == fail else 0
+        (fake / tool).write_text(f'#!/bin/sh\necho "{tool} $*" >> {calls}\nexit {code}\n')
+        (fake / tool).chmod(0o755)
+    (fake / "sleep").write_text("#!/bin/sh\nexit 0\n")      # the /health wait without waiting
+    (fake / "sleep").chmod(0o755)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    if override:
+        (repo / "docker-compose.override.yml").write_text("services: {}\n")
+    script = tmp_path / "cd.sh"
+    script.write_text(cd_script())
+    result = subprocess.run(["bash", str(script)], capture_output=True, text=True, timeout=30,
+                            env={"PATH": f"{fake}:{os.environ['PATH']}", "DEPLOY_PATH": str(repo)})
+    return result, calls.read_text().splitlines() if calls.exists() else []
 
 
-DEPLOY_STEP = "Deploy on the server (scripts/deploy.sh)"
-SHELLS = {"bash -e": ["bash", "-e"], "shell: bash": ["bash", "--noprofile", "--norc", "-eo", "pipefail"]}
+def test_cd_pulls_main_then_rebuilds_with_the_production_setup_and_waits_for_health(tmp_path):
+    result, calls = run_cd_script(tmp_path)
+    assert result.returncode == 0 and "DEPLOYED" in result.stdout, result.stderr
+    assert calls[0] == "git checkout main" and calls[1] == "git pull --ff-only origin main"
+    assert calls[2] == "docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build"
+    assert calls[3] == "curl -fsS -o /dev/null http://127.0.0.1:8000/health"
 
 
-def run_deploy_step(tmp_path: Path, shell: list[str], ssh_exit: int) -> subprocess.CompletedProcess:
-    """The deploy step's body exactly as written in the workflow, run the way GitHub runs it (a script file), with a
-    fake ssh first on PATH that prints a deploy log and exits with ssh_exit."""
-    fake = tmp_path / "bin"
-    fake.mkdir(exist_ok=True)
-    (fake / "ssh").write_text(f"#!/bin/sh\necho 'DEPLOY FAILED at step smoke test'\nexit {ssh_exit}\n")
-    (fake / "ssh").chmod(0o755)
-    script = tmp_path / "step.sh"
-    script.write_text(step_body(DEPLOY_STEP))
-    return subprocess.run([*shell, str(script)], capture_output=True, text=True, timeout=30, env={
-        "PATH": f"{fake}:{os.environ['PATH']}", "HOME": str(tmp_path), "RUNNER_TEMP": str(tmp_path),
-        "DEPLOY_HOST": "server.test", "DEPLOY_USER": "glow-deploy", "DEPLOY_PORT": "", "REF": "main"})
+def test_cd_takes_the_servers_override_file_when_there_is_one(tmp_path):
+    result, calls = run_cd_script(tmp_path, override=True)
+    assert result.returncode == 0, result.stderr
+    assert ("docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.override.yml "
+            "up -d --build") in calls
 
 
-@pytest.mark.parametrize("ssh_exit", [1, 3, 255])   # deploy failed; refused before any change; ssh could not connect
-def test_a_failed_deploy_fails_the_workflow_step(tmp_path, ssh_exit):
-    """The step pipes ssh into tee: without pipefail its exit code is tee's, 0, and a failed deploy is a green run."""
-    result = run_deploy_step(tmp_path, github_shell(), ssh_exit)     # the shell the job really gets
-    assert result.returncode == ssh_exit, (github_shell(), result.stdout, result.stderr)
-    assert "DEPLOY FAILED" in (tmp_path / "deploy.log").read_text()  # the log is still kept for the summary
-    for shell in SHELLS.values():                                     # and it fails under either shell
-        assert run_deploy_step(tmp_path, shell, ssh_exit).returncode == ssh_exit, shell
+def test_a_failed_pull_stops_before_docker_touches_the_running_container(tmp_path):
+    result, calls = run_cd_script(tmp_path, fail="git")
+    assert result.returncode != 0
+    assert calls == ["git checkout main"] and not any(c.startswith("docker") for c in calls)
 
 
-@pytest.mark.parametrize("shell", SHELLS)
-def test_a_good_deploy_is_a_green_step(tmp_path, shell):
-    assert run_deploy_step(tmp_path, SHELLS[shell], 0).returncode == 0
+def test_no_health_answer_fails_the_deploy_and_shows_the_logs(tmp_path):
+    result, calls = run_cd_script(tmp_path, fail="curl")
+    assert result.returncode == 1 and "DEPLOY FAILED" in result.stdout
+    assert sum(c.startswith("curl") for c in calls) == 36                  # 36 tries, 5 s apart: 3 minutes
+    assert calls[-1].startswith("docker compose") and " logs " in calls[-1]
+    assert "docker image prune" not in "\n".join(calls)                     # the old image stays, to go back to
 
 
-def test_the_ref_rule_is_the_same_in_the_workflow_and_both_scripts():
+def test_the_ref_rule_is_the_same_in_both_scripts():
     rule = "^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$"
-    for text in (WORKFLOW, DEPLOY.read_text(), DEPLOY_SSH.read_text()):
+    for text in (DEPLOY.read_text(), DEPLOY_SSH.read_text()):
         assert rule in text and "*..*" in text
 
 

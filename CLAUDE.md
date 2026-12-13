@@ -111,7 +111,7 @@ Rule: the audio track of the final clip stays continuous from the fan's recordin
 ```
 Dockerfile, docker-compose.yml, requirements.txt (pinned), pytest.ini
 docker-compose.prod.yml   # the server's setup on top of docker-compose.yml: code baked into the image, no --reload
-.github/workflows/deploy.yml  # "Deploy" button (workflow_dispatch): SSH to the server, which runs scripts/deploy.sh
+.github/workflows/cd.yml  # CD: every push to main SSHes to the server, pulls main, rebuilds the container, waits for /health
 glow/
   agents/   sync.py sent.py pow.py hook.py crew.py choir.py director.py echo.py
   music.py          # beats + drops heard from a recording (POW)
@@ -170,7 +170,7 @@ scripts/
   use_synthetic_footage.py  # copies the synthetic concert into footage/ until we film our own
   make_echo_mock.py         # writes the SIMULATED data/echo_mock.csv (invented effects, documented at its top)
   deploy.sh                 # on the server: lock, note the commit, fetch + check out, build, up -d, /health, smoke test
-  deploy_ssh.sh             # the deploy key's SSH forced command: runs deploy.sh with the ref the workflow sends
+  deploy_ssh.sh             # optional SSH forced command for a locked-down deploy key (docs/deploy.md §6); CD does not use it
   make_backups.py           # renders + checks a backup of every demo step into demo/, with backups.json (BE-28)
   timings.py                # every clip through the whole chain, step by step, cold and warm reference cache, with the
                             # machine and its load; table vs 120 s (docs/timings.md; tests/test_timings.py)
