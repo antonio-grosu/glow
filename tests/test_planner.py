@@ -376,6 +376,14 @@ def test_reasons_are_two_to_four_short_sentences(fan):
         assert any(p.startswith("reasons:") for p in P.check(better(fan, reasons=reasons), rule_edl(fan), facts_for(fan))[2])
 
 
+
+def test_choir_text_never_calls_the_crowd_friends():
+    """CHOIR's other phones belong to other people in the crowd: text that calls them friends is refused (the real API
+    did it in both CHOIR runs before the prompt said so); in CREW they are the fan's friends."""
+    text = "Două bătăi din telefoanele prietenilor tăi, pe ritm."
+    assert any("friends" in p for p in P.text_problems("reason 2", text, {"flow": P.FLOW["CHOIR"]}))
+    assert P.text_problems("reason 2", text, {"flow": P.FLOW["CREW"]}) == []
+
 # ------------------------------------------------------------------ the request
 def test_the_request_follows_the_api_contract(fan, tmp_path):
     claude = FakeClaude(reply(better(fan)))

@@ -237,8 +237,9 @@ opening moment and a caption). They made a rule-based edit. You get their facts 
 sound: work only from the facts. Make the clip a fan most wants to post and the festival wants to repost (more posts, \
 views and shares), without breaking any rule below.
 
-How to answer: call the {TOOL} tool exactly once. Do not answer in plain text. If the rule-based edit is already the \
-best, submit it unchanged and say so in the reasons.
+How to answer: call the {TOOL} tool exactly once. Do not answer in plain text. If the rule-based edit is already \
+right, submit it unchanged. Either way the reasons describe the edit itself to the fan, who never sees the rule-based \
+plan: never compare it with that plan ("neschimbat", "propus", "automat") and never call it the best ("cel mai bun").
 
 The product principles (all binding):
 1. Emotion first. People share feelings, not footage: build the clip around the fan's emotional peaks (SENT's peaks: \
@@ -251,8 +252,8 @@ moment, a sound, a reaction or a fact.
 4. Privacy. No face recognition. Never security or CCTV cameras: only the sources listed in the facts.
 5. Honesty. The caption names the artist and the song only when SYNC's status is ok (they are then in caption_facts).
 
-The sources have neutral names: fan:1 is the fan whose sound is the soundtrack, fan:2, fan:3... are friends' phones \
-(CREW, CHOIR), official:stage (role close), official:drone (wide) and official:crowd (behind the artist) are cameras.
+The sources have neutral names: fan:1 is the fan whose sound is the soundtrack, fan:2, fan:3... are the other phones \
+(in CREW the fan's friends; in CHOIR other people in the crowd, never called friends), official:stage (role close), official:drone (wide) and official:crowd (behind the artist) are cameras.
 
 The EDL rules (GLOW checks each one and sends you its problems):
 - Segments play one after another. Each uses a key of the facts' sources; in_s and out_s are seconds inside that \
@@ -426,6 +427,8 @@ def text_problems(where: str, text: str, facts: dict, edl: dict | None = None) -
     numbers = sorted(set(re.findall(r"\d+", text)) - _numbers(facts, edl))
     if numbers:
         problems.append(f"{where} says {', '.join(numbers)}, which is not in the facts: GLOW never invents")
+    if facts.get("flow") == FLOW["CHOIR"] and re.search(r"\bprieten", _norm(text)):
+        problems.append(f"{where} calls the other phones friends: in CHOIR they are other people in the crowd")
     claim = CLAIMS.search(_norm(text))
     if claim:
         problems.append(f"{where} claims {claim.group()!r}: no crowd size, superlative or claim the facts do not give")
