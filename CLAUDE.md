@@ -155,9 +155,11 @@ glow/
 tests/              # pytest, run in Docker; sync_cases.py / look_cases.py build the hard cases
 docs/               # onboarding.md (start here), sent-yamnet.md (adding a model to SENT), tiktok-app-setup.md,
                     # planning/user-stories-plan.md (stories + tickets of the platform, section 12)
+                    # demo-runbook.md (the stage demo step by step: what to click, the backup for each step)
 scripts/
   use_synthetic_footage.py  # copies the synthetic concert into footage/ until we film our own
   make_echo_mock.py         # writes the SIMULATED data/echo_mock.csv (invented effects, documented at its top)
+  make_backups.py           # renders + checks a backup of every demo step into demo/, with backups.json (BE-28)
 web/                # upload page + live agent view
 footage/
   official/         # stage_cam.mp4, high_cam.mp4 (drone stand-in), reference audio
@@ -172,6 +174,7 @@ data/
 demo/
   fan_01.edl.json   # hand-written EDL of the demo edit
   backup_render.mp4 # pre-rendered backup in case live demo fails
+  backup_crew.mp4, backup_choir.mp4, backups.json, replay/  # the other backups, manifest, studio JSON (git-ignored)
 ```
 
 Reference audio: there is no mixing-desk recording. SYNC aligns every clip to the sound of an official camera (`reference_audio` in `footage/metadata.json`), and the method also works phone to phone (CREW, CHOIR). On the platform, a staff member uploads one long reference recording per event; `footage/metadata.json` describes the synthetic test event (section 12).

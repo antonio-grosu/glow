@@ -69,7 +69,9 @@ You only install Docker.
    docker compose run --rm glow python -m glow.music footage/official/stage_cam.mp4 # beats and drops
    ```
    `pow.png` shows why POW cut where it did; `final.mp4` and `contact_sheet.jpg` are the result.
-   `--backup` copies the clip to `demo/backup_render.mp4` if every check passed (watch it first).
+   The stage backups (every demo step, checked, with a manifest) come from `scripts/make_backups.py`
+   (`docs/demo-runbook.md`). `--backup` only copies this clip over `demo/backup_render.mp4` without updating
+   `demo/backups.json`, so `make_backups.py --check` will flag it.
 10. **Start the API:** `docker compose up`, then open http://127.0.0.1:8000/health. Stop it with Ctrl+C.
     At startup it creates the database `runs/glow.sqlite3` and applies the migrations in `glow/migrations/` that are
     missing. By hand: `docker compose run --rm glow python -m glow.db migrate`.

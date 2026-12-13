@@ -87,3 +87,8 @@ What failures mean:
 - `me/perks 404 not_found`: the server runs code older than the perks (BE-09). See section 1.
 - `run finished … ok: False` with `failed check: sound in place` is still a `PASS`. The whole chain ran and rendered;
   GLOW's own render check fails on a test pattern with a pure tone. This is what a local run gives.
+
+## 5. Demo backups
+
+The stage demo has a checked backup of every step in `demo/` (`scripts/make_backups.py`). How to make them, check them
+and copy them to this server: `docs/demo-runbook.md`.
