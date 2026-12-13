@@ -24,6 +24,8 @@ COPY glow/ glow/
 COPY scripts/ scripts/
 # Files the code reads at run time, e.g. data/common_passwords.txt: without it every sign-up fails.
 COPY data/ data/
+# The festival's style guide: GLOW's planner (glow/planner.py) puts it in Claude's prompt; without it the plans lose it.
+COPY style/ style/
 
 EXPOSE 8000
 # The client's IP comes from X-Forwarded-For, from any forwarder: publish the port on 127.0.0.1 only, behind a reverse

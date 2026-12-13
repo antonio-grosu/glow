@@ -50,13 +50,13 @@ def test_production_runs_the_image_code_without_reload_and_mounts_only_runs_and_
 
 def test_the_image_has_everything_the_api_reads_that_is_not_mounted():
     copied = re.findall(r"^COPY (\S+)/ \1/$", (ROOT / "Dockerfile").read_text(), re.M)
-    assert set(copied) >= {"glow", "scripts", "data"}
+    assert set(copied) >= {"glow", "scripts", "data", "style"}
     # every top-level folder the code opens at run time (ROOT / "<folder>") is in the image or mounted
     opened = set()
     for path in (ROOT / "glow").rglob("*.py"):
         opened |= set(re.findall(r'ROOT / "(\w+)"', path.read_text()))
     cli_only = {"demo", "models"}   # orchestrator --backup writes demo/; the optional YAMNet model (docs/sent-yamnet.md)
-    assert opened - cli_only <= {"glow", "scripts", "data", "runs", "footage"}, opened
+    assert opened - cli_only <= {"glow", "scripts", "data", "style", "runs", "footage"}, opened
 
 
 def test_the_development_setup_is_unchanged():
