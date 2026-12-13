@@ -1,13 +1,19 @@
-import { useState, type FormEvent } from 'react';
-import { Button } from '../../../design/Button';
-import { Input } from '../../../design/Input';
-import { Select } from '../../../design/Select';
-import './staff.css';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { FESTIVALS, type FestivalId } from '../../../shared/data';
 import { errorCopy } from '../../../shared/errors';
 import { checkDraft, draftOf, emptyDraft, saveEvent, type DraftErrors, type EventDraft, type FestivalEvent, type SetDraft } from '../../../shared/events';
 
 const NEW_SET: SetDraft = { artist: '', song: '', from: '', to: '' };
+
+function Field({ label, error, children }: { label: string; error?: string; children: ReactNode }) {
+  return (
+    <label className="ev-field">
+      <span>{label}</span>
+      {children}
+      {error && <em className="ev-error">{error}</em>}
+    </label>
+  );
+}
 
 export function EventForm({ festival, event, onSaved, onCancel }: { festival: FestivalId; event: FestivalEvent | null; onSaved: () => void; onCancel: () => void }) {
   const [draft, setDraft] = useState<EventDraft>(() => (event ? draftOf(event) : emptyDraft(festival)));
@@ -38,31 +44,49 @@ export function EventForm({ festival, event, onSaved, onCancel }: { festival: Fe
     <form className="ev-form" onSubmit={submit} noValidate>
       <h2>{event ? `Editează · ${event.stage} · ${event.night}` : 'Eveniment nou'}</h2>
       <div className="ev-grid">
-        <Select label="Festival" value={draft.festival} onChange={(e) => change({ festival: e.target.value as FestivalId })}>
-          {FESTIVALS.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-        </Select>
-        <Input label="Scena" error={errors.stage} value={draft.stage} onChange={(e) => change({ stage: e.target.value })} placeholder="Main Stage" aria-invalid={!!errors.stage} />
-        <Input label="Noaptea" error={errors.night} value={draft.night} onChange={(e) => change({ night: e.target.value })} placeholder="Noaptea 4" aria-invalid={!!errors.night} />
-        <Input label="Începe (ora României)" error={errors.startsAt} type="datetime-local" value={draft.startsAt} onChange={(e) => change({ startsAt: e.target.value })} aria-invalid={!!errors.startsAt} />
-        <Input label="Se termină (ora României)" error={errors.endsAt} type="datetime-local" value={draft.endsAt} onChange={(e) => change({ endsAt: e.target.value })} aria-invalid={!!errors.endsAt} />
+        <Field label="Festival">
+          <select value={draft.festival} onChange={(e) => change({ festival: e.target.value as FestivalId })}>
+            {FESTIVALS.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+          </select>
+        </Field>
+        <Field label="Scena" error={errors.stage}>
+          <input value={draft.stage} onChange={(e) => change({ stage: e.target.value })} placeholder="Main Stage" aria-invalid={!!errors.stage} />
+        </Field>
+        <Field label="Noaptea" error={errors.night}>
+          <input value={draft.night} onChange={(e) => change({ night: e.target.value })} placeholder="Noaptea 4" aria-invalid={!!errors.night} />
+        </Field>
+        <Field label="Începe (ora României)" error={errors.startsAt}>
+          <input type="datetime-local" value={draft.startsAt} onChange={(e) => change({ startsAt: e.target.value })} aria-invalid={!!errors.startsAt} />
+        </Field>
+        <Field label="Se termină (ora României)" error={errors.endsAt}>
+          <input type="datetime-local" value={draft.endsAt} onChange={(e) => change({ endsAt: e.target.value })} aria-invalid={!!errors.endsAt} />
+        </Field>
       </div>
       <fieldset className="ev-sets">
         <legend>Setlist (opțional) · artistul și când cântă în înregistrare</legend>
         {draft.sets.map((set, i) => (
           <div className="ev-set" key={i}>
-            <Input label="Artist" error={errors[`sets.${i}.artist`]} value={set.artist} onChange={(e) => changeSet(i, { artist: e.target.value })} aria-invalid={!!errors[`sets.${i}.artist`]} />
-            <Input label="Piesă (opțional)" value={set.song} onChange={(e) => changeSet(i, { song: e.target.value })} />
-            <Input label="De la (h:mm:ss)" error={errors[`sets.${i}.from`]} value={set.from} onChange={(e) => changeSet(i, { from: e.target.value })} placeholder="1:02:14" inputMode="numeric" aria-invalid={!!errors[`sets.${i}.from`]} />
-            <Input label="Până la (h:mm:ss)" error={errors[`sets.${i}.to`]} value={set.to} onChange={(e) => changeSet(i, { to: e.target.value })} placeholder="1:58:00" inputMode="numeric" aria-invalid={!!errors[`sets.${i}.to`]} />
-            <Button type="button" variant="quiet" onClick={() => change({ sets: draft.sets.filter((_, j) => j !== i) })}>Șterge</Button>
+            <Field label="Artist" error={errors[`sets.${i}.artist`]}>
+              <input value={set.artist} onChange={(e) => changeSet(i, { artist: e.target.value })} aria-invalid={!!errors[`sets.${i}.artist`]} />
+            </Field>
+            <Field label="Piesă (opțional)">
+              <input value={set.song} onChange={(e) => changeSet(i, { song: e.target.value })} />
+            </Field>
+            <Field label="De la (h:mm:ss)" error={errors[`sets.${i}.from`]}>
+              <input value={set.from} onChange={(e) => changeSet(i, { from: e.target.value })} placeholder="1:02:14" inputMode="numeric" aria-invalid={!!errors[`sets.${i}.from`]} />
+            </Field>
+            <Field label="Până la (h:mm:ss)" error={errors[`sets.${i}.to`]}>
+              <input value={set.to} onChange={(e) => changeSet(i, { to: e.target.value })} placeholder="1:58:00" inputMode="numeric" aria-invalid={!!errors[`sets.${i}.to`]} />
+            </Field>
+            <button type="button" className="lnk" onClick={() => change({ sets: draft.sets.filter((_, j) => j !== i) })}>Șterge</button>
           </div>
         ))}
-        <Button type="button" variant="secondary" onClick={() => change({ sets: [...draft.sets, NEW_SET] })}>+ Set</Button>
+        <button type="button" className="btn-o" onClick={() => change({ sets: [...draft.sets, NEW_SET] })}>+ Set</button>
       </fieldset>
       {serverError && <p className="ev-error" role="alert">{serverError}</p>}
       <div className="ev-actions">
-        <Button type="submit" disabled={saving}>{saving ? 'Se salvează…' : 'Salvează evenimentul'}</Button>
-        <Button type="button" variant="secondary" onClick={onCancel}>Renunță</Button>
+        <button type="submit" className="btn-o" disabled={saving}>{saving ? 'Se salvează…' : 'Salvează evenimentul'}</button>
+        <button type="button" className="btn-o" onClick={onCancel}>Renunță</button>
       </div>
     </form>
   );

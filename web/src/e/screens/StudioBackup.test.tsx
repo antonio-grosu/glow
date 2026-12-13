@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ComponentProps } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { useGlowRun, type GlowRun } from '../../shared/backend';
 import { fetchChoirRuns, type ChoirRun } from '../../shared/choir';
 import { mockChoirInput } from '../../shared/mocks/choir';
@@ -14,7 +14,7 @@ const { coreRender, universe, core } = vi.hoisted(() => ({
   universe: { resume: vi.fn(), pause: vi.fn(), setShot: vi.fn(), setLabelMode: vi.fn(), pulse: vi.fn() },
   core: { resume: vi.fn(), pause: vi.fn(), setLayout: vi.fn(), enter: vi.fn(), setLabelsVisible: vi.fn() },
 }));
-vi.mock('../App', () => ({ useUniverse: () => universe, useCore: () => core }));
+vi.mock('../App', () => ({ useUniverse: () => universe, useCore: () => core, Hud: ({ children }: { children: ReactNode }) => <section>{children}</section> }));
 vi.mock('../../shared/backend', () => ({ useGlowRun: vi.fn() }));
 vi.mock('../../shared/choir', async (original) => ({ ...await original<typeof import('../../shared/choir')>(), fetchChoirRuns: vi.fn() }));
 vi.mock('../../shared/mocks/choir', async (original) => ({ ...await original<typeof import('../../shared/mocks/choir')>(), mockChoirInput: vi.fn() }));

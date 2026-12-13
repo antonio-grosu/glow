@@ -1,11 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Card } from '../../../design/Card';
-import { Button } from '../../../design/Button';
-import { Input } from '../../../design/Input';
-import { Badge } from '../../../design/Badge';
-import { EmptyState } from '../../../design/EmptyState';
-import { SimulatedBadge } from '../../../design/SimulatedBadge';
-import './staff.css';
+import { Hud } from '../../App';
 import { FESTIVAL } from '../../../shared/data';
 import { errorCopy } from '../../../shared/errors';
 import { checkCode, normalizePerkCode, redeemCode, showPerkCode, statusLine, type Checked, type CodeStatus } from '../../../shared/redeem';
@@ -39,35 +33,36 @@ export function Redeem() {
   const found = answer?.kind === 'found' ? answer.check : null;
 
   return (
-    <div className="staff-screen staff-design">
-      <Card heading="Validează perk" className="staff-panel redeem-panel">
+    <div className="staff-screen">
+      <Hud title="Validează perk" code="staff" className="staff-panel redeem-panel">
         <form className="redeem-form" onSubmit={check}>
-          <Input label="Codul fanului" id="perk-code" value={typed} placeholder="K7Q2-9MZD" autoCapitalize="characters" autoComplete="off" spellCheck={false} inputMode="text"
+          <label htmlFor="perk-code">Codul fanului</label>
+          <input id="perk-code" value={typed} placeholder="K7Q2-9MZD" autoCapitalize="characters" autoComplete="off" spellCheck={false} inputMode="text"
             onChange={(e) => { setTyped(e.target.value); setStep({ kind: 'idle' }); setConfirming(false); }} />
-          <Button className="redeem-btn" type="submit" disabled={!typed.trim() || step.kind === 'working'}>{step.kind === 'working' ? 'Se verifică…' : 'Verifică'}</Button>
+          <button className="btn redeem-btn" type="submit" disabled={!typed.trim() || step.kind === 'working'}>{step.kind === 'working' ? 'Se verifică…' : 'Verifică'}</button>
         </form>
         <div className="redeem-result" aria-live="polite">
-          {answer?.kind === 'invalid' && <EmptyState title="Cod invalid" />}
-          {answer?.kind === 'too_many' && <div role="alert"><EmptyState title={TOO_MANY} /></div>}
-          {step.kind === 'error' && <div role="alert"><EmptyState title="Nu am putut verifica codul.">{step.message}</EmptyState></div>}
+          {answer?.kind === 'invalid' && <p className="redeem-card invalid"><b>Cod invalid</b></p>}
+          {answer?.kind === 'too_many' && <p className="redeem-card invalid" role="alert">{TOO_MANY}</p>}
+          {step.kind === 'error' && <p className="redeem-card invalid" role="alert">Nu am putut verifica codul. {step.message}</p>}
           {found && (
-            <Card className={`redeem-card ${found.status}`}>
-              <div><Badge tone={found.status === 'valid' ? 'success' : found.status === 'used' ? 'error' : 'warning'}>{BADGE[found.status]}</Badge>{found.status === 'demo' && <> <SimulatedBadge /></>}</div>
+            <div className={`redeem-card ${found.status}`}>
+              <span className="redeem-badge">{BADGE[found.status]}</span>
               <b>{found.perk.title}</b>
-              <span>{FESTIVAL[found.perk.festival]?.name ?? found.perk.festival} · <span className="ds-num">{showPerkCode(found.code)}</span></span>
+              <span>{FESTIVAL[found.perk.festival]?.name ?? found.perk.festival} · {showPerkCode(found.code)}</span>
               <p>{statusLine(found)}</p>
-              {found.status === 'valid' && !confirming && <Button className="redeem-btn" onClick={() => setConfirming(true)}>Folosește</Button>}
+              {found.status === 'valid' && !confirming && <button className="btn redeem-btn" onClick={() => setConfirming(true)}>Folosește</button>}
               {found.status === 'valid' && confirming && (
                 <div className="redeem-confirm">
                   <p>Dai perk-ul acum? Codul nu mai poate fi folosit după asta.</p>
-                  <Button className="redeem-btn" onClick={() => void run(() => redeemCode(found.code, found))}>Da, folosește</Button>
-                  <Button variant="secondary" className="redeem-btn" onClick={() => setConfirming(false)}>Renunță</Button>
+                  <button className="btn redeem-btn" onClick={() => void run(() => redeemCode(found.code, found))}>Da, folosește</button>
+                  <button className="btn-o redeem-btn" onClick={() => setConfirming(false)}>Renunță</button>
                 </div>
               )}
-            </Card>
+            </div>
           )}
         </div>
-      </Card>
+      </Hud>
     </div>
   );
 }

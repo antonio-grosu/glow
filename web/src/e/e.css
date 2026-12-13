@@ -102,14 +102,16 @@ em { font-style: normal; color: var(--faint); }
 .brand { justify-self: start; display: flex; align-items: center; gap: 11px; }
 .brand-star { width: 16px; height: 16px; border-radius: 50%; background: radial-gradient(circle, #fff 0 25%, var(--acc) 60%, transparent 72%); box-shadow: 0 0 18px var(--acc), 0 0 40px color-mix(in oklab, var(--acc) 50%, transparent); }
 .brand-word { font: 800 18px/1 var(--display); font-stretch: 125%; letter-spacing: 0.06em; }
-.brand-sub { font: 500 10px/1 var(--mono); letter-spacing: 0.16em; text-transform: uppercase; color: var(--faint); padding-left: 12px; border-left: 1px solid var(--line2); }
+.brand-sub { font: 500 10px/1 var(--mono); letter-spacing: 0.16em; text-transform: uppercase; color: var(--faint); padding-left: 12px; border-left: 1px solid var(--line2); white-space: nowrap; }
+/* the top bar also holds TikTok and Termeni now: below 1360 px the festival shows in the switch only */
+@media (max-width: 1360px) { .brand-sub { display: none; } }
 .nav { display: flex; gap: 2px; }
 .nav button { height: 34px; padding: 0 15px; font: 500 12px/1 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--mute); border-bottom: 1.5px solid transparent; transition: 0.25s; }
 .nav button:hover { color: var(--ink); }
 .nav button.on { color: var(--ink); border-bottom-color: var(--acc); }
 .bar-right { justify-self: end; display: flex; align-items: center; gap: 12px; }
 .skin { display: flex; border: 1px solid var(--line2); border-radius: 4px; overflow: hidden; background: rgba(6, 8, 17, 0.6); backdrop-filter: blur(12px); }
-.skin button { height: 32px; padding: 0 12px; display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600; color: var(--mute); transition: 0.25s; }
+.skin button { height: 32px; padding: 0 12px; display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600; color: var(--mute); white-space: nowrap; transition: 0.25s; }
 .skin button[aria-selected='true'] { color: var(--ink); background: rgba(255, 255, 255, 0.08); box-shadow: inset 0 -1.5px 0 var(--acc); }
 .mk-planet { width: 9px; height: 9px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #ffe3f2, #ff5fb7 55%, #9b1d63); box-shadow: 0 0 8px #ff5fb7; display: inline-block; }
 .avatar { width: 36px; height: 36px; border-radius: 4px; display: grid; place-items: center; font: 700 11px/1 var(--display); font-stretch: 125%; background: linear-gradient(135deg, #1c2133, #0c0f19); box-shadow: inset 0 0 0 1px var(--line2); }
@@ -118,15 +120,15 @@ em { font-style: normal; color: var(--faint); }
 .login { position: absolute; inset: 0; transition: opacity 0.8s, transform 0.8s var(--ease); }
 .login.leaving { opacity: 0; transform: scale(1.04); }
 .login-title { position: absolute; left: 4.5vw; top: 9vh; max-width: 46vw; pointer-events: none; }
-.login-title::before { content: ''; position: absolute; inset: -60px -90px -60px -120px; background: radial-gradient(closest-side, rgba(4, 5, 11, 0.82), rgba(4, 5, 11, 0.5) 60%, transparent); z-index: -1; animation: scrIn 1s 2s both; }
-.login-title .kicker { animation: rise 1s 2s var(--ease) both; display: block; }
-.lede { margin: 18px 0 0; font-size: 15.5px; line-height: 1.55; color: var(--mute); max-width: 440px; animation: rise 1s 2.6s var(--ease) both; }
+.login-title::before { content: ''; position: absolute; inset: -60px -90px -60px -120px; background: radial-gradient(closest-side, rgba(4, 5, 11, 0.82), rgba(4, 5, 11, 0.5) 60%, transparent); z-index: -1; animation: scrIn 1s both; }
+.login-title .kicker { animation: rise 1s var(--ease) both; display: block; }
+.lede { margin: 18px 0 0; font-size: 15.5px; line-height: 1.55; color: var(--mute); max-width: 440px; animation: rise 1s 0.6s var(--ease) both; }
 .lede em { color: var(--ink); font-weight: 500; }
-.pick-hint { position: absolute; left: 4.5vw; bottom: 56px; max-width: 420px; animation: rise 1s 3.2s var(--ease) both; pointer-events: none; }
+.pick-hint { position: absolute; left: 4.5vw; bottom: 56px; max-width: 420px; animation: rise 1s 1.2s var(--ease) both; pointer-events: none; }
 .pick-hint p { margin: 8px 0 0; font-size: 13.5px; color: var(--mute); line-height: 1.5; }
 .pick-hint b { color: var(--ink); font-weight: 600; }
 .t-bp { color: #7dff94 !important; } .t-nb { color: #ff9fd3 !important; }
-.login-card { right: 5vw; top: 50%; translate: 0 -50%; width: 380px; animation: rise 1s 2.4s var(--ease) both; }
+.login-card { right: 5vw; top: 50%; translate: 0 -50%; width: 380px; animation: rise 1s 0.4s var(--ease) both; }
 .agent-tick { display: flex; gap: 9px; align-items: center; font-size: 12px; color: var(--mute); padding-bottom: 14px; margin-bottom: 16px; border-bottom: 1px dashed var(--line); white-space: nowrap; overflow: hidden; animation: rise 0.5s var(--ease) both; }
 .agent-tick i { width: 7px; height: 7px; border-radius: 50%; box-shadow: 0 0 10px currentColor; flex: none; }
 .agent-tick b { font: 600 9.5px/1 var(--mono); letter-spacing: 0.18em; color: var(--ink); }
@@ -152,7 +154,10 @@ em { font-style: normal; color: var(--faint); }
 .login-demo { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--mute); }
 .login-demo b { color: var(--ink); }
 .demo-tag { font: 600 9.5px/1 var(--mono); letter-spacing: 0.14em; text-transform: uppercase; color: #ffd36b; padding: 6px 8px; border: 1px solid #ffd36b; border-radius: 2px; }
-.login-foot { position: absolute; bottom: 18px; left: 0; right: 0; display: flex; justify-content: center; gap: 14px; align-items: center; font: 500 10px/1 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--faint); pointer-events: none; }
+.login-foot { position: absolute; bottom: 18px; left: 0; right: 0; display: flex; justify-content: center; gap: 14px; align-items: center; font: 500 10px/1 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--faint); pointer-events: none; animation: scrIn 1s 1.4s both; }
+/* Until the intro's dive has landed (Login adds .ready) the panels are not there at all: nothing covers the dive, and
+   nothing can be focused or clicked. Their entrance animations start when .ready comes, with the delays above. */
+.login:not(.ready) *, .login:not(.ready) *::before { visibility: hidden; animation: none !important; }
 .login-foot i { width: 3px; height: 3px; background: var(--faint); transform: rotate(45deg); }
 @media (max-width: 640px) {
   .login-card { left: 10px; right: 10px; width: auto; top: auto; bottom: 12px; translate: none; }
@@ -189,7 +194,7 @@ em { font-style: normal; color: var(--faint); }
 .ci .vw { font: 600 11.5px/1 var(--mono); color: var(--ink); }
 .ci .vw em { font-size: 9px; letter-spacing: 0.08em; text-transform: uppercase; }
 .ci .go { color: var(--acc); font-weight: 600; font-size: 12px; }
-.ci .pr { display: flex; align-items: center; gap: 6px; font: 600 10.5px/1 var(--mono); color: var(--ink); }
+.ci .pr { display: flex; align-items: center; gap: 6px; font: 600 10.5px/1 var(--mono) !important; color: var(--ink) !important; }
 .ci .pr i { width: 6px; height: 6px; border-radius: 50%; background: var(--c); box-shadow: 0 0 8px var(--c); animation: blink 1s infinite; }
 @keyframes blink { 50% { opacity: 0.3; } }
 .card.new { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; border-style: dashed; border-color: var(--line2); background: radial-gradient(70% 50% at 50% 42%, var(--acc-soft), transparent 70%), rgba(255, 255, 255, 0.015); }
@@ -210,10 +215,13 @@ em { font-style: normal; color: var(--faint); }
 .up-title { position: absolute; top: 3vh; left: 50%; translate: -50% 0; width: max-content; max-width: 90vw; text-align: center; pointer-events: none; animation: rise 0.8s var(--ease) both; }
 .up-title::before, .orbit-note::before { content: ''; position: absolute; inset: -40px -110px; background: radial-gradient(closest-side, rgba(4, 5, 11, 0.8), rgba(4, 5, 11, 0.45) 65%, transparent); z-index: -1; }
 .up-title p { margin: 10px auto 0; color: var(--mute); font-size: 14px; }
-.drop-hint { position: absolute; left: 50%; bottom: calc(18px + min(26vh, 190px) + 84px); translate: -50% 0; display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--mute); cursor: pointer; animation: rise 0.8s 0.2s var(--ease) both; white-space: nowrap; }
-.drop-hint b { color: var(--ink); font-weight: 600; }
+/* The drop zone: a HUD box above the gallery, plain to see (the whole screen takes a dropped video, see .upload.drag) */
+.drop-hint { position: absolute; left: 50%; bottom: calc(18px + min(24vh, 190px) + 74px); translate: -50% 0; width: min(560px, calc(100vw - 24px)); min-height: 92px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 14px 20px; font: inherit; font-size: 13px; color: var(--mute); background: var(--hud); border: 1.5px dashed color-mix(in oklab, var(--acc) 65%, transparent); border-radius: 3px; backdrop-filter: blur(16px) saturate(130%); -webkit-backdrop-filter: blur(16px) saturate(130%); box-shadow: 0 30px 70px -30px rgba(0, 0, 0, 0.9); cursor: pointer; animation: rise 0.8s 0.2s var(--ease) both; transition: border-color 0.25s, box-shadow 0.3s; }
+.drop-hint:hover, .drop-hint:focus-visible { border-color: var(--acc); box-shadow: 0 0 46px -14px var(--acc), 0 30px 70px -30px rgba(0, 0, 0, 0.9); outline: none; }
+.drop-hint .dh-main { display: flex; align-items: center; gap: 12px; }
+.drop-hint b { color: var(--ink); font: 700 17px/1.2 var(--display); font-stretch: 112%; letter-spacing: 0.01em; }
 .drop-hint u { text-underline-offset: 4px; text-decoration-color: rgba(255, 255, 255, 0.25); }
-.drop-hint .ring { width: 18px; height: 18px; border-radius: 50%; border: 1.5px dashed var(--acc); animation: spin 6s linear infinite; }
+.drop-hint .ring { flex: none; width: 20px; height: 20px; border-radius: 50%; border: 1.5px dashed var(--acc); animation: spin 6s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .upload.drag::after { content: 'Lasă-l să cadă în univers'; position: fixed; inset: 64px 0 0 0; display: grid; place-items: center; font: 750 28px/1 var(--display); font-stretch: 120%; color: var(--acc); background: color-mix(in oklab, var(--acc) 7%, transparent); border: 2px dashed var(--acc); pointer-events: none; }
 .gallery { left: 50%; translate: -50% 0; bottom: 18px; padding: 12px 14px; animation: rise 0.8s 0.25s var(--ease) both; }
@@ -260,7 +268,7 @@ em { font-style: normal; color: var(--faint); }
 .up-progress { width: 100%; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
 .up-progress i { display: block; height: 100%; background: var(--acc); transition: width 0.2s linear; }
 .up-problem { margin: 0; max-width: 380px; text-align: center; font-size: 13px; line-height: 1.45; color: #ff8a7a; }
-.drop-hint + .up-problem { position: absolute; left: 50%; translate: -50% 0; bottom: calc(18px + min(26vh, 190px) + 48px); }
+.drop-hint + .up-problem { position: absolute; left: 50%; translate: -50% 0; bottom: calc(18px + min(24vh, 190px) + 74px + 92px + 12px); }
 @media (max-width: 640px) {
   .sel-clip { top: 12px; left: auto; right: 12px; translate: none; align-items: flex-end; gap: 6px; }
   .holo-mini { height: 150px; }
@@ -681,11 +689,6 @@ a.btn-o { display: inline-flex; align-items: center; justify-content: center; co
 .plan-reasons small { color: var(--mute); }
 .plan-reasons ul { margin: 8px 0 0; padding-left: 18px; }
 .plan-reasons li + li { margin-top: 6px; }
-
-.backup-notice { padding: 12px; border: 1px solid currentColor; color: var(--ink); font-size: 14px; line-height: 1.5; }
-.backup-notice strong { display: block; }
-
-
 .choir-pick, .choir-runs { padding: 20px; }
 .choir-pick > p, .choir-coverage, .choir-runs > p { margin: 16px 0; line-height: 1.5; }
 .choir-pick .staff-controls { padding: 16px 0; }
@@ -727,3 +730,5 @@ a.btn-o { display: inline-flex; align-items: center; justify-content: center; co
   .core-studio.choir-studio .studio-right { position: relative; inset: auto; width: 100%; margin-top: 16px; min-height: 340px; }
   .core-studio.choir-studio .timeline { position: relative; inset: auto; width: 100%; margin: 16px 0; }
 }
+.backup-notice { padding: 12px; border: 1px solid currentColor; color: var(--ink); font-size: 14px; line-height: 1.5; }
+.backup-notice strong { display: block; }

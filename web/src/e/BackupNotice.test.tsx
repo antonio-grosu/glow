@@ -12,6 +12,6 @@ it('always labels backup playback, including real footage', () => {
 it('also labels synthetic footage and explains why the backup is playing', () => {
   render(<BackupNotice simulated reason="backend indisponibil" />);
   expect(screen.getByRole('status').textContent).toContain('înregistrare de rezervă');
-  expect(screen.getByRole('status').textContent).toContain('Simulat');
+  expect(screen.getByRole('status').textContent).toContain('imagini simulate');
   expect(screen.getByRole('status').textContent).toContain('backend indisponibil');
 });

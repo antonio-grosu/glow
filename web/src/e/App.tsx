@@ -1,6 +1,4 @@
 import { Choir } from './screens/staff/Choir';
-import { SimulatedBadge } from '../design/SimulatedBadge';
-import './fan.css';
 import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Universe, type Shot } from './universe';
 import { CoreWorld } from './core/world';
@@ -47,14 +45,6 @@ export function App() {
   const coreLabels = useRef<HTMLDivElement>(null);
   const [core, setCore] = useState<CoreWorld | null>(null);
   const [coreOn, setCoreOn] = useState(false);
-  const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
-  useEffect(() => {
-    const preference = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-    if (!preference) return;
-    const update = () => setReducedMotion(preference.matches);
-    preference.addEventListener('change', update);
-    return () => preference.removeEventListener('change', update);
-  }, []);
 
   useEffect(() => {
     const u = new Universe(canvas.current!, labels.current!);
@@ -85,15 +75,9 @@ export function App() {
     if (screen !== 'login') uni.onBodyClick = null;
   }, [uni, screen, resultMode, festival]);
   useEffect(() => { if (screen !== 'studio') setResultMode(false); }, [screen]);
-  const universeVisible = (!reducedMotion && screen === 'login') || (screen === 'studio' && !resultMode);
-  const fanScreen = ['login', 'clips', 'upload', 'studio', 'result', 'perks'].includes(screen);
-  useEffect(() => {
-    if (!uni) return;
-    if (universeVisible && !coreOn) uni.resume(); else uni.pause();
-  }, [uni, universeVisible, coreOn]);
 
   return (
-    <div className="e-root" data-fan={fanScreen ? '1' : undefined} data-universe={universeVisible ? '1' : undefined} data-skin={skinOf(festival)} data-screen={screen} data-choir={route.choir || screen === 'staff' && route.param === 'choir' ? '1' : undefined} data-result={screen === 'result' || resultMode ? '1' : undefined} data-core={coreOn ? '1' : undefined}>
+    <div className="e-root" data-skin={skinOf(festival)} data-screen={screen} data-choir={route.choir || screen === 'staff' && route.param === 'choir' ? '1' : undefined} data-result={screen === 'result' || resultMode ? '1' : undefined} data-core={coreOn ? '1' : undefined}>
       <div className="e-stage"><canvas ref={canvas} /><div className="e-labels" ref={labels} /></div>
       <div className="core-stage" aria-hidden={!coreOn}><canvas ref={coreCanvas} /><div className="core-labels" ref={coreLabels} /></div>
       <div className="e-vignette" />
@@ -126,7 +110,7 @@ export function SkinSwitch() {
   const festival = useStore((s) => s.festival);
   const isBp = festival === 'beachplease';
   const opts: { id: FestivalId; label: string; mark: ReactNode }[] = [
-    { id: 'beachplease', label: 'Beach, Please!', mark: <svg width="10" height="9" viewBox="0 0 11 10"><polygon points="0,0 11,0 5.5,10" fill="currentColor" /></svg> },
+    { id: 'beachplease', label: 'Beach, Please!', mark: <svg width="10" height="9" viewBox="0 0 11 10"><polygon points="0,0 11,0 5.5,10" fill="#19ff3c" /></svg> },
     { id: 'galaxia', label: 'NIBIRU', mark: <i className="mk-planet" /> },
   ];
   return (
@@ -141,39 +125,27 @@ export function SkinSwitch() {
 const STAFF_NAV = [['clips', 'De revizuit'], ['redeem', 'Validează perk'], ['insights', 'Ce funcționează'], ['events', 'Evenimente'], ['choir', 'CHOIR']] as const;
 
 function TopBar({ screen, page }: { screen: string; page?: string }) {
-  const [accountOpen, setAccountOpen] = useState(false);
   const festival = useStore((s) => s.festival);
   const user = useStore((s) => s.user);
   const demo = useStore((s) => s.demo);
   const leave = () => signOut(demo).then(() => go('/login'), () => go('/login'));
-  const nav = useRef<HTMLElement>(null);
-  // On a narrow screen the nav scrolls sideways: bring the current page's item into view (only the nav moves).
-  useEffect(() => {
-    const el = nav.current, on = el?.querySelector<HTMLElement>('[aria-current="page"]');
-    if (!el || !on) return;
-    const box = el.getBoundingClientRect(), item = on.getBoundingClientRect();
-    if (item.left < box.left) el.scrollLeft -= box.left - item.left;
-    else if (item.right > box.left + el.clientWidth) el.scrollLeft += item.right - box.left - el.clientWidth;
-  }, [screen, page, user?.role]);
   return (
     <header className="bar">
       <button className="brand" onClick={() => go('/clips')} aria-label="GLOW, clipurile mele">
         <span className="brand-star" />
         <span className="brand-word">GLOW</span>
-        <span className="brand-sub">{festival === 'beachplease' ? 'Beach, Please! 2027' : 'NIBIRU 2027'}</span>
+        <span className="brand-sub">univers · {festival === 'beachplease' ? 'Beach, Please! 2027' : 'NIBIRU 2027'}</span>
       </button>
-      <nav ref={nav} className="nav" aria-label="Navigare principală">
+      <nav className="nav">
         {user?.role === 'staff'
-          ? STAFF_NAV.map(([k, l]) => <button key={k} className={page === k ? 'on' : ''} aria-current={page === k ? 'page' : undefined} onClick={() => go(`/staff/${k}`)}>{l}</button>)
-          : ([['clips', 'Clipurile mele', '/clips'], ['upload', 'Clip nou', '/upload'], ['crew', 'Crew', '/crew'], ['perks', 'Perks', '/perks'], ['studio', 'Studio', '/studio/fan_01']] as const).map(([k, l, p]) => {
-            const on = screen === k || (k === 'studio' && screen === 'result');
-            return <button key={k} className={on ? 'on' : ''} aria-current={on ? 'page' : undefined} onClick={() => go(p)}>{l}</button>;
-          })}
+          ? STAFF_NAV.map(([k, l]) => <button key={k} className={page === k ? 'on' : ''} onClick={() => go(`/staff/${k}`)}>{l}</button>)
+          : ([['clips', 'Clipurile mele', '/clips'], ['upload', 'Clip nou', '/upload'], ['crew', 'Crew', '/crew'], ['perks', 'Perks', '/perks'], ['studio', 'Studio', '/studio/fan_01']] as const).map(([k, l, p]) => (
+            <button key={k} className={screen === k || (k === 'studio' && screen === 'result') ? 'on' : ''} onClick={() => go(p)}>{l}</button>
+          ))}
       </nav>
-      <button className="account-toggle" aria-expanded={accountOpen} aria-controls="account-controls" onClick={() => setAccountOpen((open) => !open)}>Cont și festival</button>
-      <div id="account-controls" className="bar-right" data-open={accountOpen ? '1' : undefined}>
+      <div className="bar-right">
         <SkinSwitch />
-        {demo && <SimulatedBadge />}
+        {demo && <span className="demo-tag">mod demo · simulat</span>}
         <TikTokControl />
         {!!user?.badges?.length && (
           <button className="badge-chip" title={user.badges.map((b) => b.title).join(', ')} aria-label={`Insignele tale: ${user.badges.map((b) => b.title).join(', ')}`} onClick={() => go('/perks')}>★ {user.badges.length}</button>

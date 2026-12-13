@@ -1,5 +1,3 @@
-import { Card } from '../../design/Card';
-import { SimulatedBadge } from '../../design/SimulatedBadge';
 import { BackupNotice } from '../BackupNotice';
 import { useEffect, useRef, useState } from 'react';
 import { useCore } from '../App';
@@ -39,13 +37,12 @@ export function CoreStudio({ clipId, beforeSrc, glowRun, script, crewId, queued 
     const a = analyserFor(v);
     if (world) world.levelSource = () => levels(a).rms;
     v.volume = 0.85; v.currentTime = 0;
-    let active = true;
-    void v.play().catch(() => { if (active) { v.muted = true; void v.play().catch(() => undefined); } });
+    void v.play().catch(() => { v.muted = true; void v.play(); });
     const id = setTimeout(() => {
       setPhase('running');
       world?.dissolve(v, v.getBoundingClientRect(), () => setDissolved(true));
     }, 1300);
-    return () => { active = false; clearTimeout(id); v.pause(); };
+    return () => clearTimeout(id);
   }, [phase, world]);
 
   // agents -> moons
@@ -83,7 +80,7 @@ export function CoreStudio({ clipId, beforeSrc, glowRun, script, crewId, queued 
     void v.play().then(() => {
       if ('requestVideoFrameCallback' in v) (v as HTMLVideoElement & { requestVideoFrameCallback: (cb: () => void) => void }).requestVideoFrameCallback(() => go2());
       else setTimeout(go2, 120);
-    }).catch(go2);
+    });
     setTimeout(go2, 900);
   }, [state?.done, phase, world]);
 
@@ -103,7 +100,7 @@ export function CoreStudio({ clipId, beforeSrc, glowRun, script, crewId, queued 
             const agent = k === 'render' ? null : AGENT[k === 'pow' ? script.cutter : k === 'plan' ? 'glow' : k];
             return (
               <div key={k} className={`step ${ph}`} style={{ ['--c' as string]: agent?.color ?? 'var(--acc)' }}>
-                <span className="step-i">{ph === 'done' ? '✓' : i + 1}</span><span>{agent?.name ?? 'Randare'}</span>
+                <span className="step-i">{ph === 'done' ? '✓' : i + 1}</span><span>{agent?.name ?? 'RANDARE'}</span>
                 {ph === 'active' && <span className="step-bar"><span style={{ width: `${(state!.progress(k) * 100).toFixed(1)}%` }} /></span>}
               </div>
             );
@@ -112,8 +109,8 @@ export function CoreStudio({ clipId, beforeSrc, glowRun, script, crewId, queued 
         <div className="studio-ctl">
           {queued && <span role="status">În așteptare</span>}
           <span className="clock">{fmtT(t)}</span>
-          <button className={speed === 1 ? 'on' : ''} aria-pressed={speed === 1} onClick={() => setSpeed(1)}>×1</button>
-          <button className={speed === 2 ? 'on' : ''} aria-pressed={speed === 2} onClick={() => setSpeed(2)}>×2</button>
+          <button className={speed === 1 ? 'on' : ''} onClick={() => setSpeed(1)}>×1</button>
+          <button className={speed === 2 ? 'on' : ''} onClick={() => setSpeed(2)}>×2</button>
           <button className="skip" disabled={!glowRun.afterSrc} onClick={() => { before.current?.pause(); world?.setActive(null); world?.setBusy(0); onDone(); }}>Sari la rezultat →</button>
         </div>
       </div>
@@ -124,14 +121,14 @@ export function CoreStudio({ clipId, beforeSrc, glowRun, script, crewId, queued 
           <div className="phone"><video ref={before} src={beforeSrc || undefined} poster={local ? undefined : posterUrl(clipId.startsWith('fan_') ? clipId : 'fan_01')} playsInline loop crossOrigin="anonymous" /></div>
         </div>
         <div className="inside-card">
-          <span className="eyebrow">GLOW analizează clipul</span>
+          <span className="eyebrow">Clipul tău e în planetă</span>
           <AudioMeter />
-          <p>Sunetul și reacțiile tale ghidează montajul.</p>
+          <p>Planeta îți aude clipul. Fiecare țipăt o aprinde.</p>
         </div>
         <Findings script={script} state={state} />
       </aside>
 
-      <Card className="studio-right">
+      <aside className="studio-right glass">
         <Console script={script} state={state} glowRun={glowRun} />
         {glowRun.error && (
           <div className="run-error">
@@ -148,7 +145,7 @@ export function CoreStudio({ clipId, beforeSrc, glowRun, script, crewId, queued 
             </div>
           </div>
         )}
-      </Card>
+      </aside>
 
       {(sent || edl) && <Timeline sent={sent ?? undefined} edl={edl} script={script} state={state} />}
 
@@ -269,7 +266,7 @@ function Console({ script, state, glowRun }: { script: RunScript; state: St; glo
       <div className="console-head">
         <span className="eyebrow">Agenții la lucru{glowRun.input.event && <b className="run-event">{glowRun.input.event}</b>}</span>
         {glowRun.mode === 'backup' ? null : glowRun.mode === 'simulated'
-          ? <span title={glowRun.simulatedWhy ?? undefined}><SimulatedBadge /></span>
+          ? <span className="live simulated" title={glowRun.simulatedWhy ?? undefined}><i />simulat</span>
           : glowRun.error
             ? <span className="live stopped"><i />oprit</span>
             : <span className="live"><i />{glowRun.mode === 'live' ? 'live' : 'conectez'}</span>}
@@ -315,7 +312,7 @@ function Timeline({ sent, edl, script, state }: { sent?: SentData; edl?: Edl; sc
     <div className="timeline glass">
       {sent && <EmotionLane sent={sent} state={state} />}
       <div className="lane">
-        <span className="lane-k" style={{ color: cutter.color }}>Montaj<small>{cutter.name} · HOOK</small>{edl && powEvents > 0 && <small className="lane-n">{total.toFixed(1).replace('.', ',')} s · {count(edl.metrics.cuts, 'tăietură', 'tăieturi')}</small>}</span>
+        <span className="lane-k" style={{ color: cutter.color }}>MONTAJ<small>{cutter.name} · HOOK</small>{edl && powEvents > 0 && <small className="lane-n">{total.toFixed(1).replace('.', ',')} s · {count(edl.metrics.cuts, 'tăietură', 'tăieturi')}</small>}</span>
         <div className="lane-body edl">
           {edl?.segments.map((s, i) => {
             const on = i < powEvents;
@@ -351,7 +348,7 @@ function EmotionLane({ sent, state }: { sent: SentData; state: St }) {
   const speech = sent.mix_plan.filter((m) => m.ambient_gain_db);
   return (
     <div className="lane">
-      <span className="lane-k" style={{ color: AGENT.sent.color }}>Emoție<small>SENT</small></span>
+      <span className="lane-k" style={{ color: AGENT.sent.color }}>EMOȚIE<small>SENT</small></span>
       <div className="lane-body">
         <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
           <defs>

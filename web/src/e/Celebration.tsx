@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Card } from '../design/Card';
-import { SimulatedBadge } from '../design/SimulatedBadge';
+import { Hud } from './App';
 import { Mascot } from './mascot/Mascot';
 import { CRAB_PNG } from './mascot/stage';
 import { errorCopy } from '../shared/errors';
@@ -55,20 +54,20 @@ export function Celebration({ perks, level, onDone }: { perks: UnlockedPerk[]; l
   }, [onDone]);
   return (
     <div className="celebration" role="dialog" aria-modal="true" aria-labelledby="celebration-title">
-      <Card heading={`Nivel: ${level}`} className="celebration-panel">
-        <h2 id="celebration-title" className="title-m">{perks.length === 1 ? 'Ai deblocat un beneficiu!' : `Ai deblocat ${perks.length} beneficii!`}</h2>
+      <Hud title="Perks" code={`Nivel: ${level}`} className="celebration-panel">
+        <h2 id="celebration-title" className="title-m">{perks.length === 1 ? 'Ai deblocat o stea nouă!' : `Ai deblocat ${perks.length} stele noi!`}</h2>
         <ul className="celebration-list">
           {perks.map((perk) => (
             <li key={perk.perk_id}>
               <i className={`celebration-star ${perk.demo ? 'demo' : ''}`} aria-hidden="true" />
-              <b>{perk.title}</b>{perk.demo && <SimulatedBadge />}
+              <b>{perk.title}</b>{perk.demo && <em className="perk-tag demo">DEMO</em>}
               <button className="btn-o" disabled={state === 'working'} onClick={() => void share(perk)}>Distribuie</button>
             </li>
           ))}
         </ul>
         {state !== 'idle' && state !== 'working' && <p className="post-note" role="status">{state}</p>}
         <button ref={close} className="btn" onClick={onDone}>Mai departe</button>
-      </Card>
+      </Hud>
       <Mascot mood="celebrate" zIndex={61} />
     </div>
   );

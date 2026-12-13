@@ -25,14 +25,14 @@ describe('ECHO recomandă', () => {
   it('proposes from the simulated data, applies after a confirmation, shows it active and SIMULAT, and reverts it', async () => {
     render(<Insights />);
     await screen.findByText(/Versiunea 0 · regulile de azi/, {}, wait);
-    expect(within(active()).queryByText('Simulat')).toBeNull();
+    expect(within(active()).queryByText('SIMULAT')).toBeNull();
     expect(within(active()).queryByRole('button', { name: 'Revino' })).toBeNull();
     expect(within(history()).getByText('Încă nu s-a aplicat nicio propunere.')).toBeTruthy();
 
     await click('Generează propunerea');
     const cards = document.querySelectorAll('.rec-card');
     expect(cards).toHaveLength(4);
-    for (const card of cards) expect(card.textContent).toContain('Simulat');
+    for (const card of cards) expect(card.textContent).toContain('SIMULAT');
     expect(cards[1].textContent).toContain('2 bătăi');   // shot_beats is never proposed (BE-27): today's value, no n
     expect(cards[1].textContent).toContain('Grupuri comparate: sub 1 s · 1–2 s · 2–4 s · peste 4 s');
     expect(cards[1].textContent).not.toContain('clipuri ·');
@@ -47,7 +47,7 @@ describe('ECHO recomandă', () => {
     await click('Da, aplică');
     await within(active()).findByText(/Versiunea 1/, {}, wait);
     expect(screen.getByRole('status').textContent).toBe('Versiunea 1 e activă: fiecare montaj nou o folosește.');
-    expect(within(active()).getByText('Simulat')).toBeTruthy();
+    expect(within(active()).getByText('SIMULAT')).toBeTruthy();
     expect(within(active()).getByText(/Aplicată de Ana la/)).toBeTruthy();
     expect(within(history()).getByText('ACTIVĂ')).toBeTruthy();
     expect(document.querySelector('.rec-card')).toBeNull();

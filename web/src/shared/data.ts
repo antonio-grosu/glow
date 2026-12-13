@@ -9,8 +9,7 @@ export interface Agent {
   does: string;         // one line: what it does
   color: string;        // default accent (concepts may re-skin)
   pipeline: boolean;    // part of the main SYNC -> SENT -> POW -> HOOK run
-  ambient: string[];    // what it is doing when no clip is being edited (agents are always alive); simulated:
-                        // the sign-in labels these lines with one SimulatedBadge (Login.tsx, .ambient-sim)
+  ambient: string[];    // what it is doing when no clip is being edited (agents are always alive)
   stat: { label: string; value: string; simulated?: boolean };
 }
 
@@ -32,7 +31,7 @@ export const AGENTS: Agent[] = [
   { id: 'director', name: 'DIRECTOR', title: 'Regizorul', does: 'Taie highlight-uri din camerele oficiale.', color: '#ff5a3c', pipeline: false,
     ambient: ['Bibliotecă: 38 de momente oficiale', 'Pyro la 00:26:08 · dronă'], stat: { label: 'momente', value: '38', simulated: true } },
   { id: 'echo', name: 'ECHO', title: 'Ecou', does: 'Învață ce stil de montaj aduce vizualizări. (date simulate)', color: '#2ee6c5', pipeline: false,
-    ambient: ['Hook cu țipăt: +38% vizualizări', 'Tăieturi de 1,6 s merg cel mai bine'], stat: { label: 'învățat din', value: '12,4K clipuri', simulated: true } },
+    ambient: ['Hook cu țipăt: +38% vizualizări (simulat)', 'Tăieturi de 1,6 s merg cel mai bine (simulat)'], stat: { label: 'învățat din', value: '12,4K clipuri', simulated: true } },
 ];
 export const AGENT = Object.fromEntries(AGENTS.map((a) => [a.id, a])) as Record<AgentId, Agent>;
 export const PIPELINE: AgentId[] = ['sync', 'sent', 'pow', 'hook'];

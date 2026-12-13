@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { LINES } from '../../shared/mascot-copy';
 import type { MyPerks, UnlockedPerk } from '../../shared/perks';
 import { setState } from '../../shared/store';
-import { forgetMascotMemory, markSeen } from './prefs';
+import { forgetMascotMemory } from './prefs';
 
 // the crab itself is three.js (no WebGL in jsdom): a stand-in that shows its mood and glow level
 vi.mock('./Mascot', async (importOriginal) => {
@@ -56,102 +56,67 @@ afterEach(() => {
 });
 afterAll(() => vi.restoreAllMocks());
 
+const PERKS = '<section class="perks-panel"><div class="sky"></div></section>';
+
 describe('MascotHost: where Glow appears', () => {
-  it('comes to Clipurile mele with its first tip, standing, and leaves when the screen turns to staff', async () => {
-    const root = app('clips', '<section class="probes-legend"></section>');
+  it('comes to Perks once they load, and leaves when the screen turns to staff', async () => {
+    const root = app('perks', PERKS);
     render(<MascotHost />);
-    expect(await screen.findByText(LINES.tipClipsHere.text, {}, SLOW)).toBeTruthy();
-    expect(screen.getByTestId('crab').dataset.mood).toBe('idle');
+    expect(await screen.findByText(LINES.perksHello.text, {}, SLOW)).toBeTruthy();
     root.setAttribute('data-screen', 'staff');
     await waitFor(() => expect(glowSpot()).toBeNull());
   });
 
-  it('never appears on staff screens or the terms gate, and does once the screen is a fan screen', async () => {
+  it('never appears on Clipurile mele, an empty Crew or the result: Glow and its tips belong to Perks', async () => {
+    const root = app('clips', EMPTY_CLIPS);
+    render(<MascotHost />);
+    await frames();
+    expect(glowSpot()).toBeNull();            // the page is read as the host mounts; a spot would be there at once
+    root.setAttribute('data-screen', 'crew');
+    root.querySelector('main')!.innerHTML = '<section class="crew-panel"><p class="crew-empty">Încă nu ești în niciun crew.</p></section>';
+    await frames();
+    expect(glowSpot()).toBeNull();
+    root.setAttribute('data-screen', 'result');
+    root.setAttribute('data-result', '1');
+    root.querySelector('main')!.innerHTML = '<section class="result"><div class="pair"></div></section>';
+    await frames();
+    expect(glowSpot()).toBeNull();
+  });
+
+  it('never appears on staff screens or the terms gate, and does once the screen is Perks', async () => {
     const root = app('staff', '<section class="queue"></section>');
     render(<MascotHost />);
-    expect(glowSpot()).toBeNull();            // the page is read as the host mounts; a spot would be there at once
+    expect(glowSpot()).toBeNull();
     root.setAttribute('data-screen', 'terms');
     await frames();
     expect(glowSpot()).toBeNull();
-    root.setAttribute('data-screen', 'clips');  // the same watch does bring Glow to a fan screen
+    root.setAttribute('data-screen', 'perks');  // the same watch does bring Glow to Perks
+    root.querySelector('main')!.innerHTML = PERKS;
     await waitFor(() => expect(glowSpot()).not.toBeNull());
   });
 
   it('stays away while a dialog is open (the perks celebration), comes in once it closes, and leaves when one opens', async () => {
-    app('clips', '<section class="probes-legend"></section><div class="celebration" role="dialog" aria-modal="true"></div>');
+    app('perks', `${PERKS}<div class="celebration" role="dialog" aria-modal="true"></div>`);
     render(<MascotHost />);
     expect(glowSpot()).toBeNull();
     await frames();
     expect(glowSpot()).toBeNull();
     document.querySelector('.celebration')!.remove();
-    expect(await screen.findByText(LINES.tipClipsHere.text, {}, SLOW)).toBeTruthy();
+    expect(await screen.findByText(LINES.perksHello.text, {}, SLOW)).toBeTruthy();
 
     const leave = document.createElement('div');
-    leave.setAttribute('role', 'alertdialog');      // e.g. Crew's "Ieși din crew?" or PostLink's confirmation
+    leave.setAttribute('role', 'alertdialog');      // e.g. a confirmation
     document.querySelector('main')!.appendChild(leave);
     await waitFor(() => expect(glowSpot()).toBeNull());
   });
 
-  it("says what to do first on an empty Crew, and leaves once the fan is in a crew", async () => {
-    const root = app('crew', '<section class="crew-panel"><p class="crew-empty">Încă nu ești în niciun crew.</p><ul class="crew-list"></ul></section>');
+  it('offers "Arată-l pe Glow" on Perks after the fan hides it', async () => {
+    app('perks', PERKS);
     render(<MascotHost />);
-    expect(await screen.findByText(LINES.noCrew.text, {}, SLOW)).toBeTruthy();
-    root.querySelector('.crew-empty')!.remove();
-    root.querySelector('.crew-list')!.innerHTML = '<li><button>Gașca de la gard</button></li>';
-    await waitFor(() => expect(glowSpot()).toBeNull());
-  });
-});
-
-describe('MascotHost: an empty Clipurile mele', () => {
-  it('on a first run, says what to do first right after the tips, in the same bubble', async () => {
-    app('clips', EMPTY_CLIPS);
-    render(<MascotHost />);
-    expect(await screen.findByText(LINES.tipClipsHere.text, {}, SLOW)).toBeTruthy();
-    expect(screen.getByText('1 din 4')).toBeTruthy();
-    for (let i = 0; i < 3; i++) fireEvent.click(screen.getByRole('button', { name: 'Mai departe' }));
-    expect(screen.getByText(LINES.noClips.text)).toBeTruthy();
-    expect(screen.getByText('4 din 4')).toBeTruthy();
-  });
-
-  it('keeps Glow and its bubble while "Fără GLOW" hides the cards, and the "Toate" filter still counts 0', async () => {
-    markSeen('clips-tips');
-    const root = app('clips', EMPTY_CLIPS);
-    render(<MascotHost />);
-    expect(await screen.findByText(LINES.noClips.text, {}, SLOW)).toBeTruthy();
-    const spot = glowSpot(), crab = screen.getByTestId('crab');
-    root.querySelector('.cards')!.remove();                                    // "Fără GLOW": the followed posts instead
-    await frames();
-    expect(glowSpot()).toBe(spot);
-    expect(screen.getByTestId('crab')).toBe(crab);
-    expect(screen.getByText(LINES.noClips.text)).toBeTruthy();
-  });
-
-  it('never rebuilds Glow when the screen stops looking empty for a moment, and a closed hint stays closed', async () => {
-    markSeen('clips-tips');
-    const root = app('clips', `<section class="clips-panel">${EMPTY_CLIPS_CARD}</section><section class="probes-legend"></section>`);
-    const { unmount } = render(<MascotHost />);
-    expect(await screen.findByText(LINES.noClips.text, {}, SLOW)).toBeTruthy();
-    const spot = glowSpot(), crab = screen.getByTestId('crab');
-
-    root.querySelector('.cards')!.remove();                                    // e.g. reloading the list
-    await waitFor(() => expect(screen.queryByText(LINES.noClips.text)).toBeNull());
-    expect(glowSpot()).toBe(spot);
-    expect(screen.getByTestId('crab')).toBe(crab);
-    root.querySelector('.clips-panel')!.innerHTML = EMPTY_CLIPS_CARD;
-    expect(await screen.findByText(LINES.noClips.text)).toBeTruthy();          // not closed: it comes back
-
-    fireEvent.click(screen.getByRole('button', { name: 'Închide' }));
-    root.querySelector('.cards')!.remove();
-    await frames();
-    root.querySelector('.clips-panel')!.innerHTML = EMPTY_CLIPS_CARD;
-    await frames();
-    expect(screen.queryByText(LINES.noClips.text)).toBeNull();
-    expect(glowSpot()).toBe(spot);
-
-    unmount();                                                                 // the next visit, in the same tab
-    render(<MascotHost />);
-    await waitFor(() => expect(screen.getByTestId('crab')).toBeTruthy(), SLOW);
-    expect(screen.queryByText(LINES.noClips.text)).toBeNull();
+    expect(await screen.findByText(LINES.perksHello.text, {}, SLOW)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Ascunde-l pe Glow' }));
+    expect(await screen.findByRole('button', { name: 'Arată-l pe Glow' })).toBeTruthy();
+    expect(screen.queryByTestId('crab')).toBeNull();
   });
 });
 
@@ -198,21 +163,24 @@ describe('MascotHost: Perks and the glow level', () => {
   it('keeps the designed look while the level is unknown (demo, offline, nothing shown here yet)', async () => {
     setState({ user: { ...ANA, id: 'demo' } });
     vi.mocked(fetchMyPerks).mockRejectedValue(new Error('backend unavailable'));
-    app('clips', '<section class="probes-legend"></section>');
+    app('perks', PERKS);
     render(<MascotHost />);
     await screen.findByTestId('crab', {}, SLOW);
     expect(screen.getByTestId('crab').dataset.glow).toBeUndefined();   // no level: Mascot shows level 1, as designed
   });
 
-  it('keeps the last level while it asks again in a new place: the light never dips', async () => {
+  it('keeps the last level while it asks again on the next visit to Perks: the light never dips', async () => {
     setState({ user: ANA });
     vi.mocked(fetchMyPerks).mockResolvedValueOnce(unlocked(6)).mockReturnValueOnce(new Promise(() => {}));   // the 2nd never answers
-    const root = app('clips', '<section class="probes-legend"></section>');
+    const root = app('perks', PERKS);
     render(<MascotHost />);
     await waitFor(() => expect(screen.getByTestId('crab').dataset.glow).toBe('3'), SLOW);
-    root.setAttribute('data-screen', 'perks');
-    root.querySelector('main')!.innerHTML = '<section class="perks-panel"><div class="sky"></div></section>';
-    expect(await screen.findByText(LINES.perksHello.text, {}, SLOW)).toBeTruthy();
+    root.setAttribute('data-screen', 'clips');                         // away from Perks: no Glow
+    root.querySelector('main')!.innerHTML = '<section class="clips-panel"></section>';
+    await waitFor(() => expect(glowSpot()).toBeNull());
+    root.setAttribute('data-screen', 'perks');                         // and back
+    root.querySelector('main')!.innerHTML = PERKS;
+    await waitFor(() => expect(screen.getByTestId('crab')).toBeTruthy(), SLOW);
     expect(vi.mocked(fetchMyPerks)).toHaveBeenCalledTimes(2);
     expect(screen.getByTestId('crab').dataset.glow).toBe('3');        // not this device's stored 0 while it asks
   });
