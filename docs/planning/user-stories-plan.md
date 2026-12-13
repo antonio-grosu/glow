@@ -2358,8 +2358,8 @@ work (lists, numbers) and plain everywhere, so that I can review clips and read 
 - **Description:** ECHO turns the insights into a proposal of edit settings with evidence. A staff member applies it,
   and POW and HOOK read the active settings, inside the rules. Today's rules are version 0.
 - **Start from:** `glow/agents/echo.py`, `glow/echo_api.py`, `glow/style_params.py` (new: the active settings, with today's values as defaults), `glow/agents/pow.py` and `glow/agents/hook.py` (read the settings; coordinate with Antonio, who owns them), `glow/migrations/017_echo_params.sql` (new), `tests/test_echo_learning.py` (new)
-- **Migration `017_echo_params.sql`:** `echo_params(version PK, params JSON, evidence JSON, simulated, proposed_at, applied_by, applied_at, reverted_at)`;
-  version 0 is a row whose params `{}` mean every setting at today's value (`glow/style_params.py` is the only place those
+- **Migration `017_echo_params.sql`:** `echo_params(version PK, params JSON, evidence JSON, simulated, source, festival, proposed_at, applied_by, applied_at, reverted_at)`;
+  `source` / `festival` are the slice a proposal learned from (festival NULL = every festival; both NULL for version 0); version 0 is a row whose params `{}` mean every setting at today's value (`glow/style_params.py` is the only place those
   values are written). Added while building: `echo_params_log(seq, version, action apply|revert, user_id, at)`, every apply
   and revert, never changed: the audit and the history. The active version is that log replayed as a stack (apply pushes,
   unless the version is already active; revert pops; empty = version 0), so two staff applying the same version at once
@@ -2370,20 +2370,23 @@ work (lists, numbers) and plain everywhere, so that I can review clips and read 
   | Setting | Bounds | Read by | Version 0 | What it does |
   | --- | --- | --- | --- | --- |
   | `hook_order` | the kinds of moment HOOK knows | HOOK | `null`: the strongest moment that fits | the first listed kind with a moment that can open the clip opens it (the strongest of that kind); unlisted kinds after, by strength |
-  | `shot_beats` | 2–4 | POW | 2 | length of the scale shot (drone / crowd cam) at a drop, in beats |
-  | `target_duration_s` | 10–60 | POW | `null`: the fan's moments decide | each second POW's window is away from it costs 1.0 (more than any second of content brings), so the window aims at it; peaks are still never cut, HOOK adds 1–2 s |
-  | `official_share_at_drop` | 0–40%, never pushing the fan under 60% | POW | 0.40 (only the 60% rule limits it) | scale shots are left out, weakest drop first, until official cameras are at most this share; the stage cam over an unusable picture always stays; never adds official footage |
+  | `shot_beats` | 2–4 | POW | 2 | length of the scale shot (drone / crowd cam) at a drop, in beats. **Never proposed by ECHO** (see below) |
+  | `target_duration_s` | 10–60 | POW | `null`: the fan's moments decide | each second POW's window is away from it costs 1.0 (more than any second of content brings), so the window aims at it; it grows only through music or emotion, never through talking today's window leaves out (SENT's talking events); peaks are still never cut, HOOK adds 1–2 s |
+  | `official_share_at_drop` | 0–40%, never pushing the fan under 60% | POW | 0.40 (only the 60% rule limits it) | scale shots are left out, weakest drop first, until official cameras are at most this share; the ending on the fan is then decided again without them; the stage cam over an unusable picture always stays; never adds official footage |
 
-  From ECHO's buckets: shot length `< 1 s` → 2 beats, `1–2 s` → 3, `2–4 s` / `> 4 s` → 4 (at a nominal 120 BPM); clip
-  length `≤15 s` → 12 s, `15–30 s` → 22, `30–60 s` → 45, `> 60 s` → 60; official `0%` → 0, `1–20%` → 0.20, `21–40%` → 0.40.
+  From ECHO's buckets: clip length `≤15 s` → 12 s, `15–30 s` → 22, `30–60 s` → 45, `> 60 s` → 60; official `0%` → 0,
+  `1–20%` → 0.20, `21–40%` → 0.40. Shot length: no value. The evidence is the whole clip's average shot, which a longer
+  or shorter drone shot does not move (measured: `shot_beats` 3 made every synthetic phone's average shot longer), so
+  `shot_beats` stays at today's 2 in every proposal and its sentence says why. **Follow-up:** a setting that changes the
+  average shot (the number of cuts) needs its own card.
 
 - **Contract** (staff only):
 
   | Method · path | Request | Success | Errors |
   | --- | --- | --- | --- |
-  | `POST /api/staff/echo/proposals` | `{"source": "real" \| "simulated", "festival"}` | `201 {"version","params","evidence": [{"setting","value","groups","n","vs_overall","sentence"}],"simulated"}` | `409 not_enough_data`; `400 bad_source`; `400 unknown_festival`; `403` |
+  | `POST /api/staff/echo/proposals` | `{"source": "real" \| "simulated", "festival"}` | `201 {"version","params","evidence": [{"setting","value","groups","n","vs_overall","sentence"}],"simulated","source","festival"}` | `409 not_enough_data`; `400 bad_source`; `400 unknown_festival`; `403` |
   | `POST /api/staff/echo/proposals/{version}/apply` | – | `200 {"active": version}` | `404 not_found`; `403` |
-  | `POST /api/staff/echo/revert` | – | `200 {"active": previous}` | `409 nothing_to_revert`; `403` |
+  | `POST /api/staff/echo/revert` | optional `{"version": N}` | `200 {"active": previous}` | `409 nothing_to_revert`; `409 version_not_active` (+ `"active"`); `403` |
   | `GET /api/staff/echo/params` | – | `200 {"active": {...}, "history": [...]}` | `403` |
 
   Every run's `glow.json` records the settings version it used and whether it was simulated:
@@ -2393,9 +2396,15 @@ work (lists, numbers) and plain everywhere, so that I can review clips and read 
   `vs_overall` are the driving group's, both `null` for a setting that keeps today's value (its sentence says so). A
   group drives a value only with n ≥ 5 (and, on one festival's slice of the simulated data, the insights headline's 20 in
   and 20 outside) and `vs_overall` > 1; none for any setting → `409`. `source=real` has no rows yet → `409`.
-  `active` = `{"version","params","evidence","simulated","label","proposed_at","applied_at","applied_by": {"id","display_name"} | null}`;
-  `history` = every apply and revert, newest first: `{"version","action": "apply" | "revert","at","by": {"id","display_name"},"simulated","params"}`.
-  No email address anywhere. Applying version 0 is allowed (back to today's rules, revertible).
+  Only `"festival": null` or no `festival` means every festival; anything else must be a festival id (`400`). Every
+  sentence names the slice ("În datele simulate ale festivalului Galaxia, …" / "În datele simulate din toate
+  festivalurile, …"), and the slice is stored with the version.
+  `active` = `{"version","params","evidence","simulated","label","source","festival","proposed_at","applied_at","applied_by": {"id","display_name"} | null}`;
+  `history` = every apply and revert, newest first: `{"version","action": "apply" | "revert","at","by": {"id","display_name"},"simulated","source","festival","params"}`.
+  No email address anywhere. Applying version 0 is allowed (back to today's rules, revertible). A version number past
+  SQLite's range is `404`. **Revert:** the frontend (FE-22) sends `{"version": <the active version it shows>}`, so two
+  staff tapping "Revino" at once undo one version: the second gets `409 version_not_active` with the version that is
+  active now. A revert without a body still works (undoes whatever is active).
 - **Subtasks:**
   - [ ] `style_params.py`: the active settings with today's values as defaults; bounds enforced
   - [ ] Proposals from the insights: the best group per setting with n ≥ 5, a sentence per value, the simulated flag

@@ -3,13 +3,16 @@
 -- Every version of the settings POW and HOOK read. Version 0 is today's rules: params '{}' means every setting at the
 -- value glow/style_params.py gives it (V0), so the code stays the only place today's values are written. Versions 1, 2,
 -- ... are ECHO's proposals, stored complete, with their evidence (one plain sentence per value). simulated = 1: built
--- from the SIMULATED dataset, labelled SIMULAT wherever it shows. applied_by / applied_at: the latest time staff applied
--- this version; reverted_at: the latest time it was reverted (cleared when it is applied again).
+-- from the SIMULATED dataset, labelled SIMULAT wherever it shows. source and festival: the slice it learned from
+-- (festival NULL = every festival; both NULL for version 0, which learned nothing). applied_by / applied_at: the latest
+-- time staff applied this version; reverted_at: the latest time it was reverted (cleared when it is applied again).
 CREATE TABLE echo_params (
     version     INTEGER PRIMARY KEY,
     params      TEXT NOT NULL CHECK (json_valid(params)),
     evidence    TEXT NOT NULL CHECK (json_valid(evidence)),
     simulated   INTEGER NOT NULL CHECK (simulated IN (0, 1)),
+    source      TEXT CHECK (source IN ('real', 'simulated')),
+    festival    TEXT,
     proposed_at TEXT NOT NULL,
     applied_by  TEXT REFERENCES users (id),
     applied_at  TEXT,

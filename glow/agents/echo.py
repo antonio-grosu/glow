@@ -14,8 +14,9 @@
 4. propose(insights): ECHO learns (BE-27). Per edit setting (glow/style_params.py) the best group of its dimension, by
    vs_overall, among those that could make the headline (n >= min_n, as many outside it for a simulated festival slice)
    and beat the average clip; its bucket becomes the setting's value (tables below), with one Romanian sentence of
-   evidence, labelled SIMULAT for simulated data. A setting with no such group keeps today's value and says so. A group
-   under min_n never drives a value. ECHO only proposes: a staff member applies (glow/echo_api.py).
+   evidence that names the slice (source, festival), labelled SIMULAT for simulated data. A setting with no such group
+   keeps today's value and says so. A group under min_n never drives a value. shot_beats is never proposed (NOT_LEARNED).
+   ECHO only proposes: a staff member applies (glow/echo_api.py).
 
 The features are stored per clip: clips.finish (glow/clips.py) saves them in clips.edit_features when a run finishes,
 and the backfill fills the finished clips that have none.
@@ -73,10 +74,11 @@ DIMENSION_KEYS = [key for key, _, _ in DIMENSIONS]
 # BE-27: which dimension sets which edit setting, and what each group means as a value of it.
 SETTING_DIMENSION = {"hook_order": "hook_type", "shot_beats": "cut_len_bucket", "target_duration_s": "duration_bucket",
                      "official_share_at_drop": "official_bucket"}
-# Average shot length -> the scale shot at a drop, at a nominal 120 BPM (a beat = 0.5 s): 2 beats = 1 s, 3 = 1.5 s,
-# 4 = 2 s, so each bucket gets the length inside it, or the nearest the bounds (2-4 beats) allow.
-SHOT_BEATS_OF = {"< 1 s": 2, "1–2 s": 3, "2–4 s": 4, "> 4 s": 4}
-NOMINAL_BEAT_S = 0.5
+# Settings ECHO shows the evidence for but never changes. shot_beats: the evidence is the whole clip's average shot
+# (duration / (cuts + 1)), mostly the fan's long shots, and a longer or shorter drone shot at a drop does not move it
+# (measured: shot_beats 3 made every synthetic phone's average shot longer). A setting that changes the number of cuts
+# needs its own card; until then shot_beats stays at today's value in every proposal.
+NOT_LEARNED = ("shot_beats",)
 # Clip length -> POW's target for its window (the story); the middle of the bucket, leaving room for HOOK's 1-2 s,
 # inside the bounds (10-60 s)
 TARGET_S_OF = {"≤15 s": 12.0, "15–30 s": 22.0, "30–60 s": 45.0, "> 60 s": 60.0}
@@ -86,7 +88,7 @@ OFFICIAL_SHARE_OF = {"0%": 0.0, "1–20%": 0.20, "21–40%": 0.40}
 TODAY = {"hook_order": "cel mai puternic moment deschide clipul", "shot_beats": "cadrul larg de la drop ține 2 bătăi",
          "target_duration_s": "lungimea o dau momentele fanului",
          "official_share_at_drop": "camerele oficiale iau cel mult 40% din clip, cât lasă regula de 60% fan"}
-SETTING_LABEL = {"hook_order": "Deschiderea", "shot_beats": "Cadrul larg de la drop",
+SETTING_LABEL = {"hook_order": "Deschiderea", "shot_beats": "Lungimea cadrelor",
                  "target_duration_s": "Lungimea clipului", "official_share_at_drop": "Imaginile oficiale de la drop"}
 
 
@@ -314,31 +316,56 @@ def _times(x: float) -> str:
     return f"{x:.2f}".rstrip("0").rstrip(".").replace(".", ",")
 
 
-def _sentence(setting: str, value, best: dict, simulated: bool, labels: dict[str, str]) -> str:
-    """The evidence for one value, in plain Romanian: what performs, how much, on how many clips, what changes."""
-    tag = f"n = {best['n']}" + (f", {style_params.SIMULATED_LABEL}" if simulated else "")
+def slice_words(source: str, festival: str | None) -> str:
+    """Which clips a proposal learned from, as its sentences say it: "în datele simulate ale festivalului Galaxia"."""
+    data = "datele simulate" if source == "simulated" else "datele reale"
+    where = f"ale festivalului {festivals.BY_ID[festival].name}" if festival else "din toate festivalurile"
+    return f"în {data} {where}"
+
+
+def _sentence(setting: str, value, best: dict, ins: dict, labels: dict[str, str]) -> str:
+    """The evidence for one value, in plain Romanian: from which clips, what performs, how much, on how many clips,
+    what changes."""
+    tag = f"n = {best['n']}" + (f", {style_params.SIMULATED_LABEL}" if ins["simulated"] else "")
     more = f"au de {_times(best['vs_overall'])} ori mai multe vizualizări decât clipul obișnuit ({tag})"
+    where = slice_words(ins["source"], ins["festival"])
+    where = where[0].upper() + where[1:]
     label = best["label"]
     if setting == "hook_order":
         order = ", ".join(labels[k] for k in value)
-        return (f"Clipurile care încep cu {label} {more}. HOOK deschide întâi cu: {order}; "
+        return (f"{where}, clipurile care încep cu {label} {more}. HOOK deschide întâi cu: {order}; "
                 "celelalte momente după, de la cel mai puternic.")
-    if setting == "shot_beats":
-        longest = " (cel mai lung permis)" if best["value"] == "> 4 s" else ""
-        return (f"Clipurile cu cadre de {label} în medie {more}. Cadrul larg de la drop ține {value} bătăi{longest}, "
-                f"cam {_times(value * NOMINAL_BEAT_S)} s la 120 BPM.")
     if setting == "target_duration_s":
-        return (f"Clipurile de {label} {more}. POW țintește {_times(value)} s pentru povestea clipului "
-                "(HOOK mai adaugă 1–2 s în față).")
+        return (f"{where}, clipurile de {label} {more}. POW țintește {_times(value)} s pentru povestea clipului, "
+                "crescând doar prin muzică sau emoție, niciodată prin vorbit (HOOK mai adaugă 1–2 s în față).")
     if value == 0:
-        return (f"Clipurile fără imagini oficiale {more}. Fără cadre oficiale la drop; camera de scenă apare doar unde "
-                "imaginea fanului nu se poate folosi.")
-    return (f"Clipurile cu {label} imagini oficiale {more}. Cadrele oficiale de la drop iau cel mult "
+        return (f"{where}, clipurile fără imagini oficiale {more}. Fără cadre oficiale la drop; camera de scenă apare "
+                "doar unde imaginea fanului nu se poate folosi.")
+    return (f"{where}, clipurile cu {label} imagini oficiale {more}. Cadrele oficiale de la drop iau cel mult "
             f"{round(value * 100)}% din clip; fanul rămâne cel puțin 60%.")
 
 
+def _kept_sentence(setting: str, best: dict | None, ins: dict, lo: int, hi: int) -> str:
+    """The sentence of a setting that keeps today's value: no group to learn from, or (NOT_LEARNED) no way to act on it."""
+    where = slice_words(ins["source"], ins["festival"])
+    sizes = (f"cel puțin {lo} în grup și {ins['n_clips'] - hi} în afara lui" if hi < ins["n_clips"]
+             else f"cel puțin {lo}")
+    none = f"{where} niciun grup cu destule clipuri ({sizes}) nu bate clipul obișnuit"
+    if setting in NOT_LEARNED:
+        if best:
+            tag = f"n = {best['n']}" + (f", {style_params.SIMULATED_LABEL}" if ins["simulated"] else "")
+            seen = (f"{where}, clipurile cu cadre de {best['label']} în medie au de {_times(best['vs_overall'])} ori "
+                    f"mai multe vizualizări decât clipul obișnuit ({tag}), dar")
+        else:
+            seen = f"{none}, iar"
+        return (f"{SETTING_LABEL[setting]}: {seen} GLOW nu are încă o setare care să scurteze cadrele (cadrul larg de "
+                f"la drop nu schimbă lungimea medie a cadrelor), așa că rămâne valoarea de azi: {TODAY[setting]}.")
+    return f"{SETTING_LABEL[setting]}: {none}, așa că rămâne regula de azi: {TODAY[setting]}."
+
+
 def propose(ins: dict) -> dict:
-    """ECHO's proposal from insights() (see the module docstring, step 4): {"params", "evidence", "simulated"}.
+    """ECHO's proposal from insights() (see the module docstring, step 4):
+    {"params", "evidence", "simulated", "source", "festival"} (the slice it learned from: festival None = all).
 
     evidence: one item per setting, {"setting", "value", "groups" (the dimension's groups compared: value, label, n,
     vs_overall, low_sample), "n" and "vs_overall" (of the group that drives the value; null when today's value stays),
@@ -354,25 +381,23 @@ def propose(ins: dict) -> dict:
               and (key != "hook_type" or g["value"] in style_params.HOOK_KINDS)]
         ok.sort(key=lambda g: -g["vs_overall"])            # stable: on a tie, panel order
         compared = [{k: g[k] for k in ("value", "label", "n", "vs_overall", "low_sample")} for g in groups]
-        if not ok:
+        if not ok or setting in NOT_LEARNED:
             evidence.append({"setting": setting, "value": params[setting], "groups": compared, "n": None,
-                             "vs_overall": None,
-                             "sentence": f"{SETTING_LABEL[setting]}: niciun grup cu destule clipuri (cel puțin {lo}) "
-                                         f"nu bate clipul obișnuit, așa că rămâne regula de azi: {TODAY[setting]}."})
+                             "vs_overall": None, "sentence": _kept_sentence(setting, ok[0] if ok else None, ins, lo, hi)})
             continue
         best = ok[0]
-        value = {"hook_order": [g["value"] for g in ok], "shot_beats": SHOT_BEATS_OF.get(best["value"]),
-                 "target_duration_s": TARGET_S_OF.get(best["value"]),
+        value = {"hook_order": [g["value"] for g in ok], "target_duration_s": TARGET_S_OF.get(best["value"]),
                  "official_share_at_drop": OFFICIAL_SHARE_OF.get(best["value"])}[setting]
         params[setting] = value
         evidence.append({"setting": setting, "value": value, "groups": compared, "n": best["n"],
                          "vs_overall": best["vs_overall"],
-                         "sentence": _sentence(setting, value, best, ins["simulated"], hook_labels)})
+                         "sentence": _sentence(setting, value, best, ins, hook_labels)})
     if all(e["n"] is None for e in evidence):
         raise NotEnoughData(f"no group with at least {lo} clips beats the average clip, for any setting "
                             f"({ins['n_clips']} clips, source {ins['source']}"
                             + (f", festival {ins['festival']}" if ins["festival"] else "") + ")")
-    return {"params": style_params.check(params), "evidence": evidence, "simulated": ins["simulated"]}
+    return {"params": style_params.check(params), "evidence": evidence, "simulated": ins["simulated"],
+            "source": ins["source"], "festival": ins["festival"]}
 
 
 def rows_for(source: str) -> list[dict]:

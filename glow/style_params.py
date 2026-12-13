@@ -33,6 +33,15 @@ TARGET_DURATION_S = (10.0, 60.0)
 OFFICIAL_SHARE_AT_DROP = (0.0, 0.40)       # 1 - glow.edl.MIN_FAN_POV: the fan stays the spine of the clip
 V0 = {"hook_order": None, "shot_beats": 2, "target_duration_s": None, "official_share_at_drop": 0.40}
 SIMULATED_LABEL = "SIMULAT"
+MAX_VERSION = 2**63 - 1                    # SQLite's largest INTEGER: a larger version number names no version
+
+
+class NotActive(Exception):
+    """Revert named a version that is no longer the active one (someone else already reverted or applied)."""
+
+    def __init__(self, version: int, active: int):
+        super().__init__(f"version {version} is no longer active (active: {active})")
+        self.version, self.active = version, active
 
 
 class BadParams(ValueError):
@@ -107,6 +116,8 @@ def active_version(conn) -> int:
 
 
 def _row(conn, version: int) -> dict | None:
+    if not 0 <= version <= MAX_VERSION:
+        return None
     row = conn.execute("SELECT * FROM echo_params WHERE version = ?", (version,)).fetchone()
     if row is None:
         return None
@@ -128,13 +139,15 @@ def active() -> dict:
     return {"version": row["version"], "simulated": row["simulated"], "params": row["params"]}
 
 
-def store_proposal(conn, params: dict, evidence: list[dict], simulated: bool, now: datetime) -> int:
-    """Save a proposal as the next version (not applied). Returns its number."""
+def store_proposal(conn, params: dict, evidence: list[dict], simulated: bool, now: datetime,
+                   source: str | None = None, festival: str | None = None) -> int:
+    """Save a proposal as the next version (not applied), with the slice it learned from. Returns its number."""
     from glow import auth
 
-    cur = conn.execute("INSERT INTO echo_params (params, evidence, simulated, proposed_at) VALUES (?, ?, ?, ?)",
-                       (json.dumps(check(params)), json.dumps(evidence, ensure_ascii=False), int(simulated),
-                        auth.iso(now)))
+    cur = conn.execute("INSERT INTO echo_params (params, evidence, simulated, source, festival, proposed_at)"
+                       " VALUES (?, ?, ?, ?, ?, ?)",
+                       (json.dumps(check(params)), json.dumps(evidence, ensure_ascii=False), int(simulated), source,
+                        festival, auth.iso(now)))
     return cur.lastrowid
 
 
@@ -152,15 +165,18 @@ def apply(conn, version: int, user_id: str, now: datetime) -> int | None:
     return version
 
 
-def revert(conn, user_id: str, now: datetime) -> int | None:
+def revert(conn, user_id: str, now: datetime, version: int | None = None) -> int | None:
     """Make the version that was active before the current one active again; None when version 0 is active (nothing
-    to revert). Inside db.transaction()."""
+    to revert). version: the one the staff member means to undo; NotActive if it is no longer active, so two staff
+    reverting at once undo one version, not two. Inside db.transaction()."""
     from glow import auth
 
     stack = _stack(conn)
     if not stack:
         return None
     top = stack[-1]
+    if version is not None and version != top:
+        raise NotActive(version, top)
     conn.execute("INSERT INTO echo_params_log (version, action, user_id, at) VALUES (?, 'revert', ?, ?)",
                  (top, user_id, auth.iso(now)))
     conn.execute("UPDATE echo_params SET reverted_at = ? WHERE version = ?", (auth.iso(now), top))
@@ -178,12 +194,13 @@ def overview(conn) -> dict:
         v = versions.setdefault(e["version"], _row(conn, e["version"]))
         history.append({"version": e["version"], "action": e["action"], "at": e["at"],
                         "by": {"id": e["user_id"], "display_name": e["display_name"]},
-                        "simulated": v["simulated"], "params": v["params"]})
+                        "simulated": v["simulated"], "source": v["source"], "festival": v["festival"],
+                        "params": v["params"]})
     applied_by = None
     if row["applied_by"]:
         name = conn.execute("SELECT display_name FROM users WHERE id = ?", (row["applied_by"],)).fetchone()
         applied_by = {"id": row["applied_by"], "display_name": name["display_name"] if name else None}
     return {"active": {"version": row["version"], "params": row["params"], "evidence": row["evidence"],
                        "simulated": row["simulated"], "label": SIMULATED_LABEL if row["simulated"] else None,
-                       "proposed_at": row["proposed_at"], "applied_at": row["applied_at"], "applied_by": applied_by},
+                       "source": row["source"], "festival": row["festival"], "proposed_at": row["proposed_at"], "applied_at": row["applied_at"], "applied_by": applied_by},
             "history": history}
