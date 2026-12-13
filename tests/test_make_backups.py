@@ -343,6 +343,7 @@ def test_check_finds_a_backup_replaced_by_an_older_backup_command(repo, capsys):
     assert MB.main(["--check"]) == 0
     out = capsys.readouterr().out
     assert "OK       solo  (step 1-3)  demo/backup_render.mp4 + labelled copy" in out and "simulated" in out
+    assert "OK       choir (step 4)    demo/backup_choir.mp4 + labelled copy" in out
     assert out.strip().endswith("BACKUPS OK (3 warning(s))")                       # a bare sha: clean tree unknown
 
     (repo["demo"] / "backup_render.mp4").write_bytes(b"another edit")

@@ -23,7 +23,7 @@ there, or demo/backups.json cannot be read (nothing is run). --check exits 1 if 
 
 Honesty (CLAUDE.md §4.5): a backup is shown only labelled "înregistrare de rezervă", never as live; one made from the
 synthetic footage is "simulated": true, like the footage. Everything this writes is git-ignored. No API key needed.
-Only the standard library is imported at the top, so --check runs with any Python 3.10+.
+Only the standard library is imported at the top, so --check runs with any Python 3.9+ (macOS has one).
 """
 from __future__ import annotations
 
@@ -547,7 +547,7 @@ def check(manifest_path: Path) -> int:
         if commit and current and not same_commit(commit, current):
             warnings.append(f"{step}: made from {commit_label(commit, dirty)}, but this checkout is at {current[:7]}")
         if len(problems) == before:
-            print(f"OK       {step:<5} (step {e.get('demo_step', '?')})  {e['file']} + labelled copy, "
+            print(f"OK       {step:<5} {'(step ' + str(e.get('demo_step', '?')) + ')':<11} {e['file']} + labelled copy, "
                   f"{e['duration_s']} s, made {e['made_at']}, {'simulated' if e['simulated'] else 'REAL footage'}, "
                   f"{commit_label(commit, dirty)}")
     for line in problems:
