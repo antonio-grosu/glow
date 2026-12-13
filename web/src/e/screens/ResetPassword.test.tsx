@@ -10,7 +10,7 @@ import { Login } from './Login';
 import { ResetPassword } from './ResetPassword';
 
 // The screens' frame only: the 3D universe needs WebGL, which jsdom does not have.
-vi.mock('../App', () => ({ useUniverse: () => null, SkinSwitch: () => null, Hud: ({ children }: { children: ReactNode }) => <section>{children}</section> }));
+vi.mock('../App', () => ({ useUniverse: () => null, Hud: ({ children }: { children: ReactNode }) => <section>{children}</section> }));
 
 const STRONG = 'plaja-la-mare-2027';
 const typePassword = (value: string) => fireEvent.change(screen.getByLabelText('Parola nouă'), { target: { value } });
@@ -70,7 +70,7 @@ describe('Am uitat parola', () => {
     expect(screen.getByRole('heading', { name: 'Am uitat parola' })).toBeTruthy();
     expect(screen.getByLabelText('Email')).toHaveProperty('value', 'fan@glow.ro');
     fireEvent.click(screen.getByRole('button', { name: 'Înapoi la intrare' }));
-    expect(screen.getByRole('button', { name: 'Intră în cont' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Intră în univers' })).toBeTruthy();
   });
 });
 

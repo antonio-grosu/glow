@@ -67,15 +67,15 @@ describe('what is on screen, read from the page', () => {
 });
 
 describe('where Glow appears', () => {
-  it('shows on Clipurile mele, on Perks once loaded, on an empty Crew and on the result, also at the end of a studio run', () => {
-    expect(on('clips')).toBe('clips');
-    expect(on('clips', { empty: 'clips' })).toBe('clips');
+  it('shows on Perks once loaded, and only there (team decision, 13 Dec): not on Clipurile mele, Crew or the result', () => {
     expect(on('perks', { perksShown: true })).toBe('perks');
     expect(on('perks', { perksShown: true, empty: 'perks' })).toBe('perks');
     expect(on('perks', { perksShown: true, empty: 'perks-soon' })).toBe('perks');
-    expect(on('crew', { empty: 'crew' })).toBe('crew');
-    expect(on('result', { resultShown: true })).toBe('result');
-    expect(on('studio', { resultShown: true })).toBe('result');
+    expect(on('clips')).toBe(null);
+    expect(on('clips', { empty: 'clips' })).toBe(null);
+    expect(on('crew', { empty: 'crew' })).toBe(null);
+    expect(on('result', { resultShown: true })).toBe(null);
+    expect(on('studio', { resultShown: true })).toBe(null);
   });
 
   it('never shows signed out, during the session check, over the agents or a dialog, on staff, upload or a result not on screen yet', () => {

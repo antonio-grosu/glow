@@ -22,9 +22,9 @@ afterEach(() => { cleanup(); localStorage.clear(); vi.clearAllMocks(); });
 describe('CelebrationHost', () => {
   it('celebrates several new perks in one dialog, then never again once skipped', async () => {
     const { unmount } = render(<CelebrationHost userId="u_ana" />);
-    expect(await screen.findByRole('dialog', { name: 'Ai deblocat 2 beneficii!' })).toBeTruthy();
+    expect(await screen.findByRole('dialog', { name: 'Ai deblocat 2 stele noi!' })).toBeTruthy();
     expect(screen.getAllByRole('button', { name: 'Distribuie' })).toHaveLength(2);
-    expect(screen.getByText('Simulat')).toBeTruthy();
+    expect(screen.getByText('DEMO')).toBeTruthy();
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Mai departe' })));
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();

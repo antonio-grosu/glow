@@ -361,6 +361,9 @@ export class Universe {
   home: BodyId = 'beachplease';
   setShot(s: Shot, focus?: BodyId) { this.shot = s; this.focus = focus ?? this.home; }
   playIntro() { this.intro = { on: true, t: 0 }; this.camPos.set(-30, 70, 230); }
+  /** Called once when the intro's camera dive has landed (Login shows its panels only then). */
+  onIntroEnd: (() => void) | null = null;
+  get introPlaying() { return this.intro.on; }
   setActive(id: AgentId | null) { this.active = id; this.probes.forEach((p) => p.label.classList.toggle('is-active', p.id === id)); }
   setBusy(b: boolean) { this.busy = b; }
   setHoverClip(id: string | null) { this.hoverClip = id; }
@@ -484,7 +487,7 @@ export class Universe {
       const e = easeIO(this.intro.t);
       const start = new THREE.Vector3(-30, 70, 230);
       this.camPos.copy(start).lerp(T.pos, e); this.camLook.lerp(T.look, Math.min(1, e * 1.4));
-      if (this.intro.t >= 1) this.intro.on = false;
+      if (this.intro.t >= 1) { this.intro.on = false; this.onIntroEnd?.(); }
     } else {
       const ce = 1 - Math.exp(-dt * 1.6);
       this.camPos.lerp(T.pos, ce); this.camLook.lerp(T.look, 1 - Math.exp(-dt * 2.2));

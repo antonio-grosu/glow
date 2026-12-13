@@ -8,7 +8,7 @@ import { Login } from './Login';
 import { Markdown, Terms } from './Terms';
 
 // The screens' frame only: the 3D universe needs WebGL, which jsdom does not have.
-vi.mock('../App', () => ({ useUniverse: () => null, SkinSwitch: () => null, Hud: ({ children }: { children: ReactNode }) => <section>{children}</section> }));
+vi.mock('../App', () => ({ useUniverse: () => null, Hud: ({ children }: { children: ReactNode }) => <section>{children}</section> }));
 
 const V1 = '2026-12-12';
 const V2 = '2027-01-15';

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Card } from '../../design/Card';
-import { SimulatedBadge } from '../../design/SimulatedBadge';
+import { Hud } from '../App';
 import { FESTIVAL, type FestivalId } from '../../shared/data';
 import { errorCopy } from '../../shared/errors';
 import {
@@ -23,7 +22,7 @@ export function Perks({ perkId }: { perkId?: string }) {
   const festival = useStore((s) => s.festival);
   const userId = useStore((s) => s.user?.id ?? '');
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
-  const [view, setView] = useState<View>('list');
+  const [view, setView] = useState<View>('sky');
 
   const loadPerks = useCallback(async () => {
     setLoad({ kind: 'loading' });
@@ -51,14 +50,14 @@ export function Perks({ perkId }: { perkId?: string }) {
     <div className="perks">
       <div className="orbit-note">
         <span className="kicker">Perks · {FESTIVAL[festival].name}</span>
-        <h1 className="title-l">Beneficiile tale</h1>
-        <p>Postează clipuri GLOW și descoperă beneficiile festivalului.</p>
+        <h1 className="title-l">Cerul tău de festival</h1>
+        <p>Fiecare stea e un perk. Postezi clipuri GLOW, stelele se aprind.</p>
         {level && <LevelLine level={level} />}
       </div>
       {mine && stars.length > 0 && <Quests perks={load.kind === 'ready' ? load.perks : mine} festival={festival} />}
-      <Card heading="Perks" className="perks-panel">
+      <Hud title="Constelația ta" code={mine ? `${mine.unlocked.length} / ${stars.length}` : '…'} className="perks-panel">
         <div className="filters" role="group" aria-label="Afișare">
-          {([['sky', 'Hartă'], ['list', 'Listă']] as [View, string][]).map(([k, l]) => (
+          {([['sky', 'Constelație'], ['list', 'Listă']] as [View, string][]).map(([k, l]) => (
             <button key={k} className={view === k ? 'on' : ''} aria-pressed={view === k} onClick={() => setView(k)}>{l}</button>
           ))}
         </div>
@@ -71,10 +70,10 @@ export function Perks({ perkId }: { perkId?: string }) {
         )}
         {mine && !stars.length && <p className="crew-empty">Perks în curând.</p>}
         {mine && stars.length > 0 && !mine.unlocked.length && (
-          <p className="crew-empty">Încă nu ai beneficii deblocate. Postează un clip GLOW pe TikTok și leagă postarea. <button className="lnk" onClick={() => go('/clips')}>Clipurile mele</button></p>
+          <p className="crew-empty">Încă nu ai stele aprinse. Postează un clip GLOW pe TikTok și leagă postarea. <button className="lnk" onClick={() => go('/clips')}>Clipurile mele</button></p>
         )}
         {stars.length > 0 && (view === 'sky' ? <Sky stars={stars} selected={perkId} onOpen={open} /> : <PerkList perks={mine!} selected={perkId} onOpen={open} />)}
-      </Card>
+      </Hud>
       {unlocked && <UnlockedDetail key={unlocked.perk_id} perk={unlocked} level={level?.level.name ?? ''} />}
       {locked && <LockedDetail key={locked.perk_id} perk={locked} />}
     </div>
@@ -128,7 +127,7 @@ function UnlockedDetail({ perk, level }: { perk: UnlockedPerk; level: string }) 
   const { share, state: sharing } = useShareCard(level);
   const copy = () => { if (perk.code) navigator.clipboard.writeText(perk.code).then(() => setCopied('copied'), () => setCopied('manual')); };
   return (
-    <Card heading={perk.title} className="perk-detail">
+    <Hud title={perk.title} code={STATE_WORD[stateOf(perk)].toUpperCase()} className="perk-detail">
       <p>{perk.description}</p>
       {perk.effect && <p className="perk-active">{EFFECT_LINE[perk.effect]}</p>}
       {perk.code && (
@@ -136,7 +135,7 @@ function UnlockedDetail({ perk, level }: { perk: UnlockedPerk; level: string }) 
           <span>Codul tău</span>
           <b className={perk.used_at || perk.demo ? 'spent' : ''}>{perk.code}</b>
           {perk.used_at && <p className="perk-tag">folosit · {shortTime(perk.used_at)}</p>}
-          {!perk.used_at && perk.demo && <p className="perk-tag demo"><SimulatedBadge /> · nu poate fi folosit la festival până când festivalul aprobă perk-ul</p>}
+          {!perk.used_at && perk.demo && <p className="perk-tag demo">DEMO · nu poate fi folosit la festival până când festivalul aprobă perk-ul</p>}
           {!perk.used_at && !perk.demo && <button className="btn-o" onClick={copy}>Copiază codul</button>}
           {copied === 'copied' && <p role="status">Codul a fost copiat.</p>}
           {copied === 'manual' && <p role="status">Copiază codul de mai sus.</p>}
@@ -145,13 +144,13 @@ function UnlockedDetail({ perk, level }: { perk: UnlockedPerk; level: string }) 
       <button className="btn-o" disabled={sharing === 'working'} onClick={() => void share(perk)}>{sharing === 'working' ? 'Se pregătește poza…' : 'Distribuie'}</button>
       {sharing !== 'idle' && sharing !== 'working' && <p className="post-note" role="status">{sharing}</p>}
       {perk.from_clip_id && <button className="lnk" onClick={() => go(`/result/${perk.from_clip_id}`)}>Clipul care l-a deblocat</button>}
-    </Card>
+    </Hud>
   );
 }
 
 function LockedDetail({ perk }: { perk: LockedPerk }) {
   return (
-    <Card heading={perk.title} className="perk-detail">
+    <Hud title={perk.title} code="BLOCAT" className="perk-detail">
       <p>{perk.description}</p>
       <p className="perk-how">{howToUnlock(perk.rule)}</p>
       {perk.progress && (
@@ -161,7 +160,7 @@ function LockedDetail({ perk }: { perk: LockedPerk }) {
         </div>
       )}
       {needsTikTok(perk.rule) && <p className="perk-tag demo">necesită TikTok conectat · până atunci se deblochează doar ca DEMO</p>}
-    </Card>
+    </Hud>
   );
 }
 
@@ -178,11 +177,11 @@ function Quests({ perks, festival }: { perks: MyPerks; festival: FestivalId }) {
   const { quests, surprise } = questsOf(perks, festival, { tiktokConnected: false });
   if (!quests.length && !surprise) return null;
   return (
-    <Card heading="Cum deblochezi beneficii" className="quests-panel">
+    <Hud title="Misiunile serii" code={`${quests.length}`} className="quests-panel">
       <ol className="quests">
         {quests.map((quest) => <li key={quest.key}><b>{quest.text}</b><span>Deblochează: {quest.unlocks.join(', ')}</span></li>)}
       </ol>
       {surprise && <p className="post-note">Și o surpriză: echipa festivalului alege clipurile pe care le repostează.</p>}
-    </Card>
+    </Hud>
   );
 }

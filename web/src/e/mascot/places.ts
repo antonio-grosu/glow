@@ -72,9 +72,7 @@ export const sameScreen = (a: OnScreen, b: OnScreen) =>
 
 export function placeFor(s: OnScreen): GlowPlace | null {
   if (s.agentsShown || s.dialogShown) return null;                      // never over the studio's agents or a dialog
-  if (s.screen === 'clips') return 'clips';
+  // Glow and its tips belong to Perks only (team decision, 13 Dec): not on Clipurile mele, Crew or the result
   if (s.screen === 'perks' && s.perksShown) return 'perks';            // once the perks have loaded
-  if (s.screen === 'crew' && s.empty === 'crew') return 'crew';        // only the empty state: a crew's screen is busy
-  if ((s.screen === 'result' || s.screen === 'studio') && s.resultShown) return 'result';
   return null;
 }

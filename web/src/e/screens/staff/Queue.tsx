@@ -1,12 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Card } from '../../../design/Card';
-import { Button } from '../../../design/Button';
-import { Select } from '../../../design/Select';
-import { Badge } from '../../../design/Badge';
-import { Table } from '../../../design/Table';
-import { EmptyState } from '../../../design/EmptyState';
-import { SimulatedBadge } from '../../../design/SimulatedBadge';
-import './staff.css';
+import { Hud } from '../../App';
 import { BeforeAfter } from '../../BeforeAfter';
 import { titleOf, whenOf, whereOf } from '../../../shared/clips';
 import { FESTIVAL, FESTIVALS, type FestivalId } from '../../../shared/data';
@@ -84,66 +77,69 @@ export function Queue() {
   const queue = load.kind === 'ready' ? load.queue : null;
   const open = queue?.clips.find((c) => c.id === openId) ?? null;
   return (
-    <div className="staff-screen staff-design">
-      <Card heading="De revizuit" className="staff-panel">
-        {queue && <p className="staff-count"><span className="ds-num">{queue.open_count}</span> de revizuit</p>}
+    <div className="staff-screen">
+      <Hud title="De revizuit" code={queue ? `${queue.open_count} de revizuit` : '…'} className="staff-panel">
         <div className="staff-controls">
-          <div className="staff-filters" role="group" aria-label="Afișare">
+          <div className="filters" role="group" aria-label="Afișare">
             {([['queue', 'Clipurile mele'], ['workload', 'Echipa']] as [View, string][]).map(([k, l]) => (
-              <Button key={k} variant="secondary" aria-pressed={view === k} onClick={() => setView(k)}>{l}</Button>
+              <button key={k} className={view === k ? 'on' : ''} aria-pressed={view === k} onClick={() => setView(k)}>{l}</button>
             ))}
           </div>
           {view === 'queue' && (
             <>
-              <div className="staff-filters" role="group" aria-label="Stare">
+              <div className="filters" role="group" aria-label="Stare">
                 {STATUS_FILTERS.map(([k, l]) => (
-                  <Button key={l} variant="secondary" aria-pressed={filters.status === k} onClick={() => setFilters({ ...filters, status: k })}>{l}</Button>
+                  <button key={l} className={filters.status === k ? 'on' : ''} aria-pressed={filters.status === k} onClick={() => setFilters({ ...filters, status: k })}>{l}</button>
                 ))}
               </div>
-              <Select label="Festival" value={filters.festival ?? ''} onChange={(e) => setFilters({ ...filters, festival: (e.target.value || null) as FestivalId | null })}>
-                <option value="">Toate festivalurile</option>
-                {FESTIVALS.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-              </Select>
+              <label className="staff-select">
+                <span>Festival</span>
+                <select value={filters.festival ?? ''} onChange={(e) => setFilters({ ...filters, festival: (e.target.value || null) as FestivalId | null })}>
+                  <option value="">Toate festivalurile</option>
+                  {FESTIVALS.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                </select>
+              </label>
             </>
           )}
         </div>
         {view === 'workload' ? <Workload /> : (
           <div className="staff-body queue-body">
-            {load.kind === 'loading' && <div role="status"><EmptyState title="Se încarcă clipurile…" /></div>}
+            {load.kind === 'loading' && <p className="staff-note" role="status">Se încarcă clipurile…</p>}
             {load.kind === 'error' && (
               <div className="staff-note" role="alert">
-                <EmptyState title="Nu am putut încărca clipurile." action={<Button variant="secondary" onClick={() => void loadQueue(filters)}>Încearcă din nou</Button>}>{load.message}</EmptyState>
+                <p>Nu am putut încărca clipurile. {load.message}</p>
+                <button className="btn-o" onClick={() => void loadQueue(filters)}>Încearcă din nou</button>
               </div>
             )}
             {saveError && <p className="post-error" role="alert">{saveError}</p>}
             {queue && !queue.clips.length && (
-              <EmptyState title={filters.status === 'new' || !filters.status ? 'Niciun clip de revizuit · totul e la zi' : 'Niciun clip cu acest filtru.'} />
+              <p className="staff-note">{filters.status === 'new' || !filters.status ? 'Niciun clip de revizuit · totul e la zi' : 'Niciun clip cu acest filtru.'}</p>
             )}
             {queue && queue.clips.length > 0 && (
               <div className="queue-split">
-                <ul className="queue-list">
+                <ul className="crew-list queue-list">
                   {queue.clips.map((clip) => (
                     <li key={clip.id}>
                       <button className={clip.id === openId ? 'on' : ''} aria-current={clip.id === openId} onClick={() => setOpenId(clip.id)}>
                         <b>{titleOf(clip)}</b>
                         <span>{clip.fan_label} · {FESTIVAL[clip.festival as FestivalId]?.name ?? clip.festival} · {whenOf(clip)}</span>
-                        <Badge tone={statusOf(clip) === 'approved' ? 'success' : statusOf(clip) === 'rejected' ? 'error' : 'neutral'}>{STATUS_WORD[statusOf(clip)]}</Badge>
+                        <em className={`queue-status ${statusOf(clip)}`}>{STATUS_WORD[statusOf(clip)]}</em>
                       </button>
                     </li>
                   ))}
                   {queue.next && (
                     <li className="clips-more">
-                      <Button variant="secondary" disabled={more === 'loading'} onClick={() => void loadMore()}>{more === 'loading' ? 'Se încarcă…' : 'Mai multe'}</Button>
+                      <button className="btn-o" disabled={more === 'loading'} onClick={() => void loadMore()}>{more === 'loading' ? 'Se încarcă…' : 'Mai multe'}</button>
                       {more !== 'idle' && more !== 'loading' && <span role="alert">{more}</span>}
                     </li>
                   )}
                 </ul>
-                {open ? <ClipReview key={open.id} clip={open} onDecide={decide} /> : <EmptyState title="Alege un clip din listă." />}
+                {open ? <ClipReview key={open.id} clip={open} onDecide={decide} /> : <p className="staff-note">Alege un clip din listă.</p>}
               </div>
             )}
           </div>
         )}
-      </Card>
+      </Hud>
     </div>
   );
 }
@@ -159,20 +155,20 @@ function ClipReview({ clip, onDecide }: { clip: StaffClip; onDecide: (clipId: st
         <p><b>{clip.fan_label}</b> · {clip.fan_tiktok ? <>la repostare: <b>{clip.fan_tiktok}</b></> : 'fără TikTok legat: repostează fără @'}</p>
         <p>{whereOf(clip)} · {whenOf(clip)}{clip.caption && <> · „{clip.caption}”</>}</p>
         {clip.posts.map((post) => (
-          <p key={post.url}><a className="lnk" href={post.url} target="_blank" rel="noopener noreferrer">Postarea pe TikTok</a>{post.latest && <> · <span className="ds-num">{fmtViews(post.latest.views)}</span> vizualizări · <span className="ds-num">{fmtViews(post.latest.shares)}</span> distribuiri {post.source === 'simulated' && <SimulatedBadge />}</>}</p>
+          <p key={post.url}><a className="lnk" href={post.url} target="_blank" rel="noopener noreferrer">Postarea pe TikTok</a>{post.latest && <> · {fmtViews(post.latest.views)} vizualizări · {fmtViews(post.latest.shares)} distribuiri {post.source === 'simulated' && <em>simulat</em>}</>}</p>
         ))}
-        {clip.download_url && <a className="ds-button ds-button--secondary" href={clip.download_url} download>Descarcă</a>}
+        {clip.download_url && <a className="btn-o" href={clip.download_url} download>Descarcă</a>}
       </div>
       <div className="queue-decide">
-        <p><Badge tone={status === 'approved' ? 'success' : status === 'rejected' ? 'error' : 'neutral'}>
-          {STATUS_WORD[status]}</Badge>{clip.review && <> · {clip.review.by.display_name ?? 'staff'}</>}
+        <p className={`queue-status ${status}`}>
+          {STATUS_WORD[status]}{clip.review && <> · {clip.review.by.display_name ?? 'staff'}</>}
         </p>
         <label htmlFor="review-note">Notă (opțional)</label>
-        <textarea className="ds-input" id="review-note" value={note} rows={2} maxLength={MAX_NOTE_CHARS * 2} onChange={(e) => setNote(e.target.value)} />
+        <textarea id="review-note" value={note} rows={2} maxLength={MAX_NOTE_CHARS * 2} onChange={(e) => setNote(e.target.value)} />
         {problem && <p className="post-error" role="alert">{problem}</p>}
         <div className="crew-actions">
-          <Button disabled={!!problem || status === 'approved'} onClick={() => void onDecide(clip.id, 'approved', note)}>Aprobă pentru repostare</Button>
-          <Button variant="secondary" disabled={!!problem || status === 'rejected'} onClick={() => void onDecide(clip.id, 'rejected', note)}>Respinge</Button>
+          <button className="btn" disabled={!!problem || status === 'approved'} onClick={() => void onDecide(clip.id, 'approved', note)}>Aprobă pentru repostare</button>
+          <button className="btn-o" disabled={!!problem || status === 'rejected'} onClick={() => void onDecide(clip.id, 'rejected', note)}>Respinge</button>
         </div>
       </div>
     </section>
@@ -188,19 +184,19 @@ function Workload() {
     fetchWorkload().then((staff) => setLoad({ kind: 'ready', staff }), (error: unknown) => setLoad({ kind: 'error', message: errorCopy(error) }));
   }, []);
   useEffect(() => { pull(); }, [pull]);
-  if (load.kind === 'loading') return <div role="status"><EmptyState title="Se încarcă echipa…" /></div>;
-  if (load.kind === 'error') return <div className="staff-note" role="alert"><EmptyState title="Nu am putut încărca echipa." action={<Button variant="secondary" onClick={pull}>Încearcă din nou</Button>}>{load.message}</EmptyState></div>;
-  if (!load.staff.length) return <EmptyState title="Niciun coleg în echipă." />;
+  if (load.kind === 'loading') return <p className="staff-note" role="status">Se încarcă echipa…</p>;
+  if (load.kind === 'error') return <div className="staff-note" role="alert"><p>Nu am putut încărca echipa. {load.message}</p><button className="btn-o" onClick={pull}>Încearcă din nou</button></div>;
   return (
     <div className="staff-body">
-      <Table caption="Fiecare clip GLOW gata ajunge automat la colegul cu cele mai puține clipuri de revizuit.">
-        <thead><tr><th scope="col">Coleg</th><th scope="col">Stare</th><th scope="col" className="ds-num">De revizuit</th><th scope="col" className="ds-num">Revizuite</th></tr></thead>
+      <table className="ins-table">
+        <caption>Fiecare clip GLOW gata ajunge automat la colegul cu cele mai puține clipuri de revizuit.</caption>
+        <thead><tr><th scope="col">Coleg</th><th scope="col">Stare</th><th scope="col" className="num">De revizuit</th><th scope="col" className="num">Revizuite</th></tr></thead>
         <tbody>
           {load.staff.map((s) => (
-            <tr key={s.user_id}><th scope="row">{s.display_name ?? 'staff'}</th><td>{s.active ? 'activ' : 'inactiv'}</td><td className="ds-num">{s.open}</td><td className="ds-num">{s.reviewed}</td></tr>
+            <tr key={s.user_id}><th scope="row">{s.display_name ?? 'staff'}</th><td>{s.active ? 'activ' : 'inactiv'}</td><td className="num">{s.open}</td><td className="num">{s.reviewed}</td></tr>
           ))}
         </tbody>
-      </Table>
+      </table>
     </div>
   );
 }

@@ -1,12 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Card } from '../../../design/Card';
-import { Button } from '../../../design/Button';
-import { Select } from '../../../design/Select';
-import { Input } from '../../../design/Input';
-import { SimulatedBadge } from '../../../design/SimulatedBadge';
-import { EmptyState } from '../../../design/EmptyState';
-import { Badge } from '../../../design/Badge';
-import './staff.css';
+import { Hud } from '../../App';
 import { mocksOn } from '../../../shared/api';
 import { BADGE, badgeOf, whenOf } from '../../../shared/clips';
 import { canStart, choirOpenPath, choirRunPath, choirRunToFollow, coverageText, fetchChoirRuns, fetchCoverage, POLL_MS, runInProgress, runTitle, SECTIONS, whyNotText, type ChoirPart, type ChoirRun, type Coverage } from '../../../shared/choir';
@@ -42,20 +35,19 @@ export function Choir() {
   }, [festival, attempt]);
   const selected = load.state === 'ready' ? load.events.find((event) => event.id === eventId) : null;
   return (
-    <div className="staff-screen staff-design choir-screen">
-      <Card heading="CHOIR" className="staff-panel">
-        <p className="staff-count">Publicul, într-un clip · staff {mocksOn() && <SimulatedBadge />}</p>
+    <div className="staff-screen choir-screen">
+      <Hud title="CHOIR" code={mocksOn() ? 'SIMULAT · staff' : 'publicul, într-un clip · staff'} className="staff-panel">
         <div className="staff-controls">
-          <Select label="Festival" value={festival} onChange={(e) => setFestival(e.target.value as FestivalId)}>{FESTIVALS.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</Select>
-          {load.state === 'ready' && load.events.length > 0 && <Select label="Eveniment" value={eventId} onChange={(e) => setEventId(e.target.value)}>{load.events.map((event) => <option key={event.id} value={event.id}>{event.stage} · {event.night}</option>)}</Select>}
+          <label className="staff-select"><span>Festival</span><select value={festival} onChange={(e) => setFestival(e.target.value as FestivalId)}>{FESTIVALS.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
+          {load.state === 'ready' && load.events.length > 0 && <label className="staff-select"><span>Eveniment</span><select value={eventId} onChange={(e) => setEventId(e.target.value)}>{load.events.map((event) => <option key={event.id} value={event.id}>{event.stage} · {event.night}</option>)}</select></label>}
         </div>
         <div className="staff-body">
-          {load.state === 'loading' && <div role="status"><EmptyState title="Se încarcă evenimentele…" /></div>}
-          {load.state === 'error' && <div className="staff-note" role="alert"><EmptyState title="Nu am putut încărca evenimentele." action={<Button variant="secondary" onClick={() => setAttempt((a) => a + 1)}>Încearcă din nou</Button>}>{load.message}</EmptyState></div>}
-          {load.state === 'ready' && !load.events.length && <EmptyState title="Niciun eveniment." action={<a className="ds-button ds-button--secondary" href="#/staff/events">Evenimente</a>}>Adaugă un eveniment pentru a face un clip CHOIR.</EmptyState>}
+          {load.state === 'loading' && <p className="staff-note" role="status">Se încarcă evenimentele…</p>}
+          {load.state === 'error' && <div className="staff-note" role="alert"><p>{load.message}</p><button className="btn-o" onClick={() => setAttempt((a) => a + 1)}>Încearcă din nou</button></div>}
+          {load.state === 'ready' && !load.events.length && <p className="staff-note">Niciun eveniment. Adaugă unul în <a href="#/staff/events">Evenimente</a>.</p>}
           {selected && <EventChoir key={selected.id} event={selected} />}
         </div>
-      </Card>
+      </Hud>
     </div>
   );
 }
@@ -125,13 +117,14 @@ function EventChoir({ event }: { event: FestivalEvent }) {
   };
   return (
     <>
-      <Card className="choir-pick" heading="Același moment, din tot publicul.">
+      <div className="choir-pick">
+        <h2 className="title-m">Același moment, din tot publicul.</h2>
         <p>Alege partea din concert. CHOIR folosește doar telefoanele sincronizate și eligibile.</p>
         <div className="staff-controls">
-          <Select label="Alege partea" value={mode} onChange={(e) => setMode(e.target.value)} disabled={starting}><option value="section">Secțiune</option><option value="time">Interval din înregistrare</option></Select>
+          <label className="staff-select"><span>Alege partea</span><select value={mode} onChange={(e) => setMode(e.target.value)} disabled={starting}><option value="section">Secțiune</option><option value="time">Interval din înregistrare</option></select></label>
           {mode === 'section'
-            ? <Select label="Secțiune" value={section} onChange={(e) => setSection(e.target.value)} disabled={starting}>{SECTIONS.map((s) => <option value={s.id} key={s.id}>{s.name}</option>)}</Select>
-            : <><Input label="De la (m:ss)" value={from} onChange={(e) => setFrom(e.target.value)} disabled={starting} /><Input label="Până la (m:ss)" value={to} onChange={(e) => setTo(e.target.value)} disabled={starting} /></>}
+            ? <label className="staff-select"><span>Secțiune</span><select value={section} onChange={(e) => setSection(e.target.value)} disabled={starting}>{SECTIONS.map((s) => <option value={s.id} key={s.id}>{s.name}</option>)}</select></label>
+            : <><label className="staff-select"><span>De la (m:ss)</span><input value={from} onChange={(e) => setFrom(e.target.value)} disabled={starting} /></label><label className="staff-select"><span>Până la (m:ss)</span><input value={to} onChange={(e) => setTo(e.target.value)} disabled={starting} /></label></>}
         </div>
         <div className="choir-coverage" role="status">
           {!ready ? <p>Înregistrarea evenimentului nu este gata. Verifică <a href="#/staff/events">Evenimente</a>.</p>
@@ -140,16 +133,17 @@ function EventChoir({ event }: { event: FestivalEvent }) {
                 : !coverage ? <p>Verific telefoanele…</p>
                   : <><b>{coverageText(coverage)}</b>{whyNotText(coverage) && <p>{whyNotText(coverage)}</p>}</>}
         </div>
-        {coverageError && <Button variant="secondary" onClick={() => setAttempt((a) => a + 1)}>Verifică din nou</Button>}
-        <Button onClick={() => void start()} disabled={starting || (!working && (!ready || !part || !coverage || !canStart(coverage)))}>{starting ? 'Pornesc…' : working ? 'Urmărește clipul în lucru' : 'Fă clipul CHOIR'}</Button>
+        {coverageError && <button className="btn-o" onClick={() => setAttempt((a) => a + 1)}>Verifică din nou</button>}
+        <button className="btn" onClick={() => void start()} disabled={starting || (!working && (!ready || !part || !coverage || !canStart(coverage)))}>{starting ? 'Pornesc…' : working ? 'Urmărește clipul în lucru' : 'Fă clipul CHOIR'}</button>
         {startError && <p role="alert">{startError}</p>}
-      </Card>
-      <Card className="choir-runs" heading="Clipurile CHOIR ale evenimentului">
-        {listError && <div role="alert"><EmptyState title="Nu am putut încărca clipurile CHOIR." action={<Button variant="secondary" onClick={() => setAttempt((a) => a + 1)}>Reîncarcă lista</Button>}>{listError}</EmptyState></div>}
-        {!runs && !listError && <div role="status"><EmptyState title="Se încarcă lista…" /></div>}
-        {runs?.length === 0 && <EmptyState title="Niciun clip CHOIR încă." />}
-        <ul className="ev-list">{runs?.map((run) => <li className="ev-row" key={run.id}><div className="ev-head"><div className="ev-what"><b>{runTitle(run)}</b><span>{whenOf(run)} · <Badge tone={badgeOf(run) === 'ready' ? 'success' : badgeOf(run) === 'failed' ? 'error' : 'neutral'}>{BADGE[badgeOf(run)]}</Badge></span></div><div className="ev-actions"><Button variant="secondary" onClick={() => go(choirOpenPath(event.id, run))}>{badgeOf(run) === 'ready' ? 'Vezi clipul și creditele' : 'Urmărește'}</Button>{run.download_url && badgeOf(run) === 'ready' && <a className="ds-button ds-button--secondary" href={run.download_url} download>Descarcă</a>}</div></div></li>)}</ul>
-      </Card>
+      </div>
+      <section className="choir-runs" aria-label="Clipurile CHOIR ale evenimentului">
+        <h3>Clipurile CHOIR ale evenimentului</h3>
+        {listError && <div role="alert"><p>{listError}</p><button className="btn-o" onClick={() => setAttempt((a) => a + 1)}>Reîncarcă lista</button></div>}
+        {!runs && !listError && <p role="status">Se încarcă lista…</p>}
+        {runs?.length === 0 && <p>Niciun clip CHOIR încă.</p>}
+        <ul className="ev-list">{runs?.map((run) => <li className="ev-row" key={run.id}><div className="ev-head"><div className="ev-what"><b>{runTitle(run)}</b><span>{whenOf(run)} · {BADGE[badgeOf(run)]}</span></div><div className="ev-actions"><button className="btn-o" onClick={() => go(choirOpenPath(event.id, run))}>{badgeOf(run) === 'ready' ? 'Vezi clipul și creditele' : 'Urmărește'}</button>{run.download_url && badgeOf(run) === 'ready' && <a className="btn-o" href={run.download_url} download>Descarcă</a>}</div></div></li>)}</ul>
+      </section>
     </>
   );
 }
