@@ -154,6 +154,7 @@ def backfill() -> dict[str, int]:
     counts = {"filled": 0, "skipped": 0, "unreadable": 0}
     conn = db.connect()
     rows = conn.execute("SELECT id, run_dir FROM clips WHERE status = 'finished' AND ok = 1 AND edit_features IS NULL"
+                        " AND kind != 'choir'"   # BE-24: a CHOIR run is the festival's clip, not a fan's edit
                         f" AND {users.real_account('clips.user_id')} ORDER BY created_at, id").fetchall()   # BE-31
     for row in rows:
         run_dir = Path(row["run_dir"]) if Path(row["run_dir"]).is_absolute() else ROOT / row["run_dir"]

@@ -2294,12 +2294,35 @@ work (lists, numbers) and plain everywhere, so that I can review clips and read 
 
   | Method · path | Request | Success | Errors |
   | --- | --- | --- | --- |
-  | `GET /api/staff/events/{id}/choir/coverage?section=chorus` (or `from_s` and `to_s`) | – | `200 {"part", "phones": 6, "usable": 5, "why_not": null}` | `404`; `403` |
-  | `POST /api/staff/events/{id}/choir` | `{"part": {"section": "chorus"} \| {"from_s","to_s"}}` | `201 {"id": "<clip id>"}` | `404`; `409 not_enough_phones` (+ `why_not`); `409 choir_run_in_progress` (+ `id`); `403` |
-  | `GET /api/staff/events/{id}/choir` | – | `200 {"runs": [ClipSummary + {"part","credits": [{"fan_label","tiktok","seconds_on_screen"}]}]}` | `404`; `403` |
-  | `GET /api/runs/{id}/events`, `/files/{name}`, `GET /api/clips/{id}/download` | – | allowed for staff on CHOIR runs | – |
+  | `GET /api/staff/events/{id}/choir/coverage?section=chorus` (or `from_s` and `to_s`) | – | `200 {"part", "phones": 6, "usable": 5, "why_not": null, "why_not_code": null}` | `404`; `400 invalid_request`; `403` |
+  | `POST /api/staff/events/{id}/choir` | `{"part": {"section": "chorus"} \| {"from_s","to_s"}}` | `201 {"id": "<clip id>"}` | `404`; `400 invalid_request`; `409 not_enough_phones` (+ `why_not`, `why_not_code`); `409 choir_run_in_progress` (+ `id`); `403` |
+  | `GET /api/staff/events/{id}/choir` | – | `200 {"runs": [ClipSummary + {"part","credits": [{"fan_label","tiktok","seconds_on_screen"}],"left_out","error_code"}]}` | `404`; `403` |
+  | `GET /api/runs/{id}/events`, `/files/{name}`, `POST /api/runs/{id}/retry`, `GET /api/clips/{id}[/download\|/original\|/poster.jpg]` | – | allowed for every staff member on CHOIR runs; `404` to fans | – |
 
   Only fan clips whose owner accepted a terms version with the usage clause are used (Q21).
+
+  *Added while building (2026-12-13):* `part` in answers is `{"section","song","artist","from_s","to_s"}` (where the
+  part is on the master timeline; `section`, `song` and `artist` are `null` for a range). A `section` may come with an
+  optional `song` (query `&song=`, or in the body) when several songs have it; without it, CHOIR's own rule picks one.
+  `why_not_code`, as BE-11/BE-13's: `no_phones` ("No phone filmed the chorus of Talk"), `one_phone` ("Only one phone
+  filmed the chorus of Talk"), `too_few_usable` ("Only one of the 3 phones that filmed … can be used: <reasons>"); the
+  app maps the code to Romanian. `400 invalid_request`: a section the event's set list does not know (the detail lists
+  the ones it knows), a range that does not end after it starts, a missing part. In the list: `left_out` (plain lines:
+  clips still being edited, phones whose fan has not accepted the usage clause, …, counted, never named) and
+  `error_code` (`choir_not_possible` when CHOIR refused the phones, e.g. no beat heard in the part). `credits` is `[]`
+  until the run is finished. A failed run can be tried again by any staff member (`409 choir_run_in_progress` while
+  another run of the event is in progress).
+
+  *Privacy (review of PR #77, coordinator's decision following BE-15 and CLAUDE.md §4; the team can loosen it later):*
+  - `fan_label` in `credits` is the run's own: "Fan 1", "Fan 2", … in order of seconds on screen. It is never BE-15's
+    `Fan #<hash>`, so staff cannot tie a credit to that fan's clips in their review queue.
+  - `tiktok` is the `@handle` of a post the fan linked only when the account is verified as theirs (BE-08), as for
+    BE-15's `fan_tiktok`. A checked post only proves the video exists, so `tiktok` is `null` until BE-08's real connect
+    exists; the field stays in the contract.
+  - A fan who takes the usage clause back after the run: their raw video is no longer served
+    (`GET /api/clips/{id}/original` answers `404` and `before_url` is `null` when theirs is the run's "before"), and
+    they are dropped from `credits`. The rendered CHOIR clip stays as it is: whether a finished clip must be re-made or
+    withdrawn is the team's open question (Q21).
 - **Subtasks:**
   - [ ] Migration 016 (table rebuild, every row kept)
   - [ ] Coverage: the event's stored fan clips that cover the part, with SYNC `ok`, owners with the usage clause

@@ -327,3 +327,8 @@ Everything except the real server and GitHub's runner was run locally (BE-31, 13
 - `actionlint` reports no problem in `.github/workflows/deploy.yml`.
 
 Not tested yet: the workflow on GitHub and SSH to the real server (they wait for the deploy key, section 6).
+
+## 9. Demo backups
+
+The stage demo has a checked backup of every step in `demo/` (`scripts/make_backups.py`). How to make them, check them
+and copy them to this server: `docs/demo-runbook.md`.

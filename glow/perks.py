@@ -576,7 +576,8 @@ def after_refresh(post_ids: Iterable[str]) -> None:
 def after_run(clip_id: str) -> None:
     """Hook at the end of a run (glow/api.py): a finished, checked edit may reach N nights. Never raises."""
     try:
-        clip = db.connect().execute("SELECT user_id, status, ok FROM clips WHERE id = ?", (clip_id,)).fetchone()
+        clip = db.connect().execute("SELECT user_id, status, ok FROM clips WHERE id = ?"
+                                    " AND kind != 'choir'", (clip_id,)).fetchone()   # BE-24: no perks from CHOIR
     except Exception:
         logger.exception("perks not evaluated after run %s", clip_id)
         return
@@ -590,7 +591,8 @@ def with_priority(clip_ids: Sequence[str], now: datetime | None = None) -> set[s
         return set()
     rows = db.connect().execute(
         f"SELECT c.id FROM clips c JOIN users u ON u.id = c.user_id WHERE c.id IN ({', '.join('?' * len(clip_ids))})"
-        " AND u.priority_until > ?", (*clip_ids, iso(now or utc_now()))).fetchall()
+        " AND u.priority_until > ? AND c.kind != 'choir'",          # BE-24: a CHOIR run waits in the normal lane
+        (*clip_ids, iso(now or utc_now()))).fetchall()
     return {row["id"] for row in rows}
 
 

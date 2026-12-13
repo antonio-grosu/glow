@@ -140,6 +140,8 @@ glow/
   group_clips.py    # crew videos, no HTTP: add (20 max, no duplicate, 5 syncing per fan), SYNC job, overlaps, can_combine
   group_clips_api.py  # /api/groups/{id}/clips: upload, video, poster, delete; /timeline (BE-11)
   crew_runs.py      # crew edits, no HTTP (route: POST /api/groups/{id}/runs above): clips of kind crew, CREW job (BE-13)
+  choir_runs.py     # CHOIR runs, no HTTP: coverage of an event's part, start (BEGIN IMMEDIATE), clips of kind choir, CHOIR job (BE-24)
+  choir_api.py      # staff only: /api/staff/events/{id}/choir/coverage, start, the event's CHOIR list with credits (BE-24)
   perks.py          # perks (BE-09): catalogue data/perks.json, the trusted rules, evaluate() + hooks, codes, wallet
   perks_api.py      # GET /api/me/perks (unlocked + locked with progress); badges in GET /api/me
   perk_codes.py     # perk code rules, no database: normalise a typed code, valid/used/demo, redeem once, 30 checks a minute
@@ -157,11 +159,13 @@ glow/
 tests/              # pytest, run in Docker; sync_cases.py / look_cases.py build the hard cases
 docs/               # onboarding.md (start here), sent-yamnet.md (adding a model to SENT), tiktok-app-setup.md,
                     # planning/user-stories-plan.md (stories + tickets of the platform, section 12)
+                    # demo-runbook.md (the stage demo step by step: what to click, the backup for each step)
 scripts/
   use_synthetic_footage.py  # copies the synthetic concert into footage/ until we film our own
   make_echo_mock.py         # writes the SIMULATED data/echo_mock.csv (invented effects, documented at its top)
   deploy.sh                 # on the server: lock, note the commit, fetch + check out, build, up -d, /health, smoke test
   deploy_ssh.sh             # the deploy key's SSH forced command: runs deploy.sh with the ref the workflow sends
+  make_backups.py           # renders + checks a backup of every demo step into demo/, with backups.json (BE-28)
 web/                # upload page + live agent view
 footage/
   official/         # stage_cam.mp4, high_cam.mp4 (drone stand-in), reference audio
@@ -176,6 +180,7 @@ data/
 demo/
   fan_01.edl.json   # hand-written EDL of the demo edit
   backup_render.mp4 # pre-rendered backup in case live demo fails
+  backup_crew.mp4, backup_choir.mp4, backups.json, replay/  # the other backups, manifest, studio JSON (git-ignored)
 ```
 
 Reference audio: there is no mixing-desk recording. SYNC aligns every clip to the sound of an official camera (`reference_audio` in `footage/metadata.json`), and the method also works phone to phone (CREW, CHOIR). On the platform, a staff member uploads one long reference recording per event; `footage/metadata.json` describes the synthetic test event (section 12).
