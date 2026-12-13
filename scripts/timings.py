@@ -241,7 +241,8 @@ def one_run(flow: str, clips: list[Path], run_dir: Path, cache: str, n: int, opt
     steps_total = round(sum(seconds.values()), 2)
     video = ROOT / report["video"] if report.get("video") else None
     return {"run": n, "cache": cache, "wall_s": round(wall, 2), "steps_total_s": steps_total,
-            "other_s": round(wall - steps_total, 2), "cpu_s": round(cpu, 2), "seconds": seconds,
+            "other_s": round(max(0.0, wall - steps_total), 2),    # each step is rounded to 0.01 s: never below 0
+            "cpu_s": round(cpu, 2), "seconds": seconds,
             "edit_s": length_s(video), "ok": report.get("ok", False), "problems": report.get("problems", []),
             "error": error, "cache_stats": report.get("cache"), "load_before": before, "load_after": after,
             "busy": is_busy(before, after, opts.busy_load), "run_dir": show_path(run_dir)}
