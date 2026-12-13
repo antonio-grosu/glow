@@ -29,7 +29,8 @@ export interface ClipSummary {
   sync: { status: string; artist: string | null; song: string | null; section: string | null } | null;
   caption: string | null;
   poster_url: string | null;
-  before_url: string;
+  /** null: a crew edit none of whose videos is still in the crew. */
+  before_url: string | null;
   after_url: string | null;
   download_url: string | null;
   posts: Post[];

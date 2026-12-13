@@ -150,7 +150,7 @@ function ClipReview({ clip, onDecide }: { clip: StaffClip; onDecide: (clipId: st
   const status = statusOf(clip);
   return (
     <section className="queue-review" aria-label={`Clipul ${titleOf(clip)}`}>
-      {clip.after_url ? <BeforeAfter beforeSrc={clip.before_url} afterSrc={clip.after_url} beforeLabel="Înainte" afterLabel="După GLOW" /> : <p className="staff-note">Clipul nu are montaj.</p>}
+      {clip.after_url ? <BeforeAfter beforeSrc={clip.before_url ?? ''} afterSrc={clip.after_url} beforeLabel="Înainte" afterLabel="După GLOW" /> : <p className="staff-note">Clipul nu are montaj.</p>}
       <div className="queue-facts">
         <p><b>{clip.fan_label}</b> · {clip.fan_tiktok ? <>la repostare: <b>{clip.fan_tiktok}</b></> : 'fără TikTok legat: repostează fără @'}</p>
         <p>{whereOf(clip)} · {whenOf(clip)}{clip.caption && <> · „{clip.caption}”</>}</p>

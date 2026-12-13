@@ -4,8 +4,9 @@ import { useGlowRun, type RunStart } from '../../shared/backend';
 import { isPlaceholderClip, runOf, useServerClip } from '../../shared/clips';
 import { errorCopy } from '../../shared/errors';
 import { mediaUrl } from '../../shared/media';
-import { buildRun } from '../../shared/pipeline';
-import { go } from '../../shared/router';
+import { crewRunPath } from '../../shared/crewClips';
+import { buildRun, type ClipKind } from '../../shared/pipeline';
+import { go, hashQuery } from '../../shared/router';
 import { getState } from '../../shared/store';
 import { CoreStudio } from '../core/CoreStudio';
 import { Result } from './Result';
@@ -27,7 +28,7 @@ function LocalStudio(props: StudioProps) {
   const fileUrl = useMemo(() => ownFile && URL.createObjectURL(ownFile), [ownFile]);
   useEffect(() => () => { if (fileUrl) URL.revokeObjectURL(fileUrl); }, [fileUrl]);
   const beforeSrc = fileUrl ?? mediaUrl(isChoir ? 'fan_04' : clipId.startsWith('fan_') ? clipId : 'fan_01');
-  return <StudioRun {...props} beforeSrc={beforeSrc} clipName={ownFile?.name ?? `${clipId}.mp4`} follow={null} live={(run) => !isChoir && (!startInResult || run > 0)} />;
+  return <StudioRun {...props} beforeSrc={beforeSrc} clipName={ownFile?.name ?? `${clipId}.mp4`} follow={null} kind="solo" crewId={null} live={(run) => !isChoir && (!startInResult || run > 0)} />;
 }
 
 function FollowedStudio(props: StudioProps) {
@@ -35,7 +36,8 @@ function FollowedStudio(props: StudioProps) {
   const follow = useMemo(() => (found.state === 'found' ? runOf(found.clip) : null), [found]);
   if (found.state === 'loading') return null;
   if (found.state === 'found' && follow) {
-    return <StudioRun {...props} beforeSrc={found.clip.before_url} clipName={found.clip.original_name} follow={follow} live={() => true} />;
+    const crewId = found.clip.kind === 'crew' ? hashQuery(location.hash).get('crew') : null;
+    return <StudioRun {...props} beforeSrc={found.clip.before_url ?? ''} clipName={found.clip.original_name} follow={follow} kind={found.clip.kind} crewId={crewId} live={() => true} />;
   }
   return (
     <Hud title="Clip" code={found.state === 'error' ? 'EROARE' : '404'} className="clip-missing">
@@ -51,18 +53,22 @@ function FollowedStudio(props: StudioProps) {
  *  core   — the editing moment from A: the clip dissolves into the planet, the agent-moons work, the edit comes back out
  *  result — the edit lands in the "after" phone; we are back in the universe, the festival planet behind (concept E)
  */
-function StudioRun({ clipId, startInResult, onResult, onCore, beforeSrc, clipName, follow, live }: StudioProps & { beforeSrc: string; clipName: string; follow: RunStart | null; live: (run: number) => boolean }) {
+function StudioRun({ clipId, startInResult, onResult, onCore, beforeSrc, clipName, follow, kind, crewId, live }: StudioProps & { beforeSrc: string; clipName: string; follow: RunStart | null; kind: ClipKind; crewId: string | null; live: (run: number) => boolean }) {
   const uni = useUniverse();
   const core = useCore();
   const [stage, setStage] = useState<Stage>(startInResult ? 'result' : 'dive');
   const [run, setRun] = useState(0);
   const timers = useRef<number[]>([]);
   const isChoir = clipId === 'choir';
-  const glowRun = useGlowRun({ clipId, beforeSrc, clipName, attempt: run, live: live(run), follow });
-  const script = useMemo(() => buildRun(glowRun.input), [glowRun.input]);
+  const glowRun = useGlowRun({ clipId, beforeSrc, clipName, attempt: run, live: live(run), follow, kind });
+  const script = useMemo(() => buildRun(glowRun.input, kind), [glowRun.input, kind]);
   const rerun = () => { setRun((r) => r + 1); setStage('dive'); };
 
   useEffect(() => { onResult(stage === 'result'); }, [stage, onResult]);
+
+  useEffect(() => {
+    if (follow && glowRun.runId && glowRun.runId !== follow.id) go(crewRunPath('studio', glowRun.runId, crewId));
+  }, [follow, glowRun.runId, crewId]);
 
   // dive: fly into the star, the core fades in out of its light, then the universe stops rendering
   useEffect(() => {
@@ -89,9 +95,9 @@ function StudioRun({ clipId, startInResult, onResult, onCore, beforeSrc, clipNam
   return (
     <>
       {stage === 'dive' && <div className="warp-flash" key={run} />}
-      {stage === 'core' && <CoreStudio key={run} clipId={clipId} beforeSrc={beforeSrc} glowRun={glowRun} script={script} onDone={toResult} onRetry={rerun} />}
+      {stage === 'core' && <CoreStudio key={run} clipId={clipId} beforeSrc={beforeSrc} glowRun={glowRun} script={script} crewId={crewId} onDone={toResult} onRetry={rerun} />}
       {stage === 'result' && glowRun.afterSrc && (
-        <Result clipId={clipId} beforeSrc={beforeSrc} afterSrc={glowRun.afterSrc} downloadSrc={glowRun.downloadSrc} postClipId={glowRun.mode === 'live' && glowRun.finished ? glowRun.runId : null} results={script.results} isChoir={isChoir} simulated={glowRun.mode === 'simulated'} onRerun={rerun} />
+        <Result clipId={clipId} beforeSrc={beforeSrc} afterSrc={glowRun.afterSrc} downloadSrc={glowRun.downloadSrc} postClipId={glowRun.mode === 'live' && glowRun.finished ? glowRun.runId : null} results={script.results} isChoir={isChoir} kind={kind} crewId={crewId} simulated={glowRun.mode === 'simulated'} onRerun={rerun} />
       )}
     </>
   );

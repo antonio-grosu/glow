@@ -161,7 +161,7 @@ function ClipCard({ clip, i, onQueued, badge: creatorBadge }: { clip: ClipSummar
   const body = (
     <>
       {clip.poster_url && !posterBroken ? <img src={clip.poster_url} alt={`Cadru din ${title}`} onError={() => setPosterBroken(true)} /> : <span className="card-blank" />}
-      {badge !== 'failed' && <video ref={v} src={clip.after_url ?? clip.before_url} muted playsInline loop preload="none" />}
+      {badge !== 'failed' && <video ref={v} src={clip.after_url ?? clip.before_url ?? undefined} muted playsInline loop preload="none" />}
       <span className={`st ${BADGE_CLASS[badge]}`}>{BADGE[badge]}</span>
       {creatorBadge && <span className="card-badge" title={creatorBadge} aria-label={`Insignă: ${creatorBadge}`}>★</span>}
       <div className="ci">

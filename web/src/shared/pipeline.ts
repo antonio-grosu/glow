@@ -1,7 +1,8 @@
 /**
  * The GLOW run as the studio plays it: a timed script of the agents' work, built from their results. In a live run
  * the results arrive from the backend one agent at a time and the script never plays ahead of them (replayLimit);
- * in a simulated run they are the placeholder data. SYNC -> SENT -> POW -> HOOK -> render.
+ * in a simulated run they are the placeholder data. SYNC -> SENT -> POW -> HOOK -> render; a crew edit has CREW in
+ * POW's place, cutting between the friends' angles.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentId } from './data';
@@ -21,17 +22,27 @@ export interface RunEvent {
 
 export interface SyncInfo { status: 'ok' | 'unsure' | 'not_found'; artist: string | null; song: string | null; section: string | null; setTime: string | null; confidence: number }
 export interface HookInfo { caption: string; from: number; kind: string; strength: number }
-/** What the agents found so far. hook is null when HOOK found no moment to open with, undefined until HOOK has run. */
-export interface RunInput { event?: string; sync?: SyncInfo; sent?: SentData; edl?: Edl; hook?: HookInfo | null }
+/**
+ * What the agents found so far; undefined until the agent has run. hook is null when HOOK found no moment to open with.
+ * sync and sent are null when the agent ran but its answer cannot be read yet: a crew edit's SYNC and SENT results stay
+ * with each angle on the server until the edit is finished, then the soundtrack's are read.
+ */
+export interface RunInput { event?: string; sync?: SyncInfo | null; sent?: SentData | null; edl?: Edl; hook?: HookInfo | null }
+
+export type ClipKind = 'solo' | 'crew';
+/** The agent that picks the shots: POW for a fan's own clip, CREW for a crew edit. */
+export type Cutter = 'pow' | 'crew';
 
 export interface RunScript {
+  cutter: Cutter;
   events: RunEvent[];
   windows: Record<'glow' | 'sync' | 'sent' | 'pow' | 'hook' | 'render', [number, number]>;
   total: number;
   results: {
-    sync?: SyncInfo;
-    sent?: { peaks: SentPeak[]; ducked: number };
+    sync?: SyncInfo | null;
+    sent?: { peaks: SentPeak[]; ducked: number } | null;
     pow?: { cuts: number; fanPov: number; officials: string[] };
+    crew?: { cuts: number; angles: string[] };
     hook?: HookInfo | null;
   };
 }
@@ -43,20 +54,24 @@ export const MOMENT: Record<string, string> = {
   scream_drop: 'țipătul de la drop', scream: 'țipătul', singing_chorus: 'refrenul cântat', singing: 'cântatul', cheering: 'uralele',
 };
 
-export function buildRun({ sync, sent, edl, hook }: RunInput): RunScript {
+export function buildRun({ sync, sent, edl, hook }: RunInput, clipKind: ClipKind = 'solo'): RunScript {
+  const cutter: Cutter = clipKind === 'crew' ? 'crew' : 'pow';
+  const crew = cutter === 'crew';
   const ev: RunEvent[] = [];
-  const add = (at: number, agent: AgentId, kind: RunKind, text: string, data?: Record<string, unknown>) => ev.push({ at, agent, kind, text, data });
+  const add: Add = (at, agent, kind, text, data) => { ev.push({ at, agent, kind, text, data }); };
 
-  add(0.0, 'glow', 'start', 'Am primit clipul');
-  add(0.6, 'glow', 'log', 'Trimit clipul la agenți: SYNC → SENT → POW → HOOK');
+  add(0.0, 'glow', 'start', crew ? 'Am primit unghiurile crew-ului' : 'Am primit clipul');
+  add(0.6, 'glow', 'log', crew ? 'Trimit unghiurile la agenți: SYNC → SENT → CREW → HOOK' : 'Trimit clipul la agenți: SYNC → SENT → POW → HOOK');
 
-  add(W.sync[0], 'sync', 'start', 'Ascult clipul și caut momentul în concert');
+  add(W.sync[0], 'sync', 'start', crew ? 'Ascult fiecare unghi și caut momentul în concert' : 'Ascult clipul și caut momentul în concert');
   add(W.sync[0] + 1.5, 'sync', 'log', 'Corelez sunetul cu sunetul camerei de scenă…', { correlating: true });
   if (sync?.status === 'ok') {
     add(W.sync[0] + 3.0, 'sync', 'log', `Potrivire găsită: ${sync.setTime} în setul ${sync.artist}`);
     add(W.sync[1] - 0.3, 'sync', 'result', `${sync.artist} · «${sync.song}» · ${sync.section}`, { confidence: sync.confidence });
   } else if (sync) {
     add(W.sync[1] - 0.3, 'sync', 'result', sync.status === 'unsure' ? 'Nu sunt sigur unde e clipul în concert · fără camere oficiale' : 'Nu am găsit clipul în concert · rămâne doar unghiul tău', { confidence: sync.confidence });
+  } else if (sync === null) {
+    add(W.sync[1] - 0.3, 'sync', 'result', 'Unghiurile voastre, pe ceasul concertului');
   }
 
   add(W.sent[0], 'sent', 'start', 'Ascult emoția: țipete, refren cântat, energie');
@@ -65,8 +80,34 @@ export function buildRun({ sync, sent, edl, hook }: RunInput): RunScript {
     sent.peaks.forEach((p, i) => add(W.sent[0] + 0.8 + (span * (p.t / Math.max(1, sent.duration))), 'sent', 'log', peakLabel(p), { peak: i }));
     sent.mix_plan.filter((m) => m.ambient_gain_db).forEach((m) => add(W.sent[0] + 1.4, 'sent', 'log', `Vorbă în apropiere ${fmtT(m.start)}–${fmtT(m.end)} → ${m.ambient_gain_db} dB`));
     add(W.sent[1] - 0.3, 'sent', 'result', sent.peaks.length ? `${count(sent.peaks.length, 'moment', 'momente')} de emoție · nimic adăugat, doar mixat` : 'Nicio reacție puternică · sunetul rămâne cum e');
+  } else if (sent === null) {
+    add(W.sent[1] - 0.3, 'sent', 'result', 'Emoția fiecărui unghi · nimic adăugat');
   }
 
+  if (crew) addCrewShots(add, ev, edl);
+  else addPowShots(add, ev, edl);
+
+  addHookAndRender(add, edl, hook);
+
+  ev.sort((a, b) => a.at - b.at);
+  return {
+    cutter,
+    events: ev,
+    windows: { glow: [0, W.render[1]], sync: [...W.sync], sent: [...W.sent], pow: [...W.pow], hook: [...W.hook], render: [...W.render] },
+    total: W.render[1] + 0.2,
+    results: {
+      sync,
+      sent: sent && { peaks: sent.peaks, ducked: sent.mix_plan.filter((m) => m.ambient_gain_db).length },
+      pow: !crew && edl ? { cuts: edl.metrics.cuts, fanPov: edl.metrics.fan_pov_ratio, officials: Array.from(new Set(edl.segments.filter((s) => s.source.startsWith('official')).map((s) => camName(s.source)))) } : undefined,
+      crew: crew && edl ? { cuts: edl.metrics.cuts, angles: anglesOf(edl) } : undefined,
+      hook,
+    },
+  };
+}
+
+type Add = (at: number, agent: AgentId, kind: RunKind, text: string, data?: Record<string, unknown>) => void;
+
+function addPowShots(add: Add, ev: RunEvent[], edl: Edl | undefined) {
   add(W.pow[0], 'pow', 'start', 'Aleg unghiurile: tu rămâi vedeta, camerele oficiale arată scara');
   if (edl) {
     const segs = edl.segments;
@@ -77,7 +118,23 @@ export function buildRun({ sync, sent, edl, hook }: RunInput): RunScript {
     });
     add(W.pow[1] - 0.3, 'pow', 'result', `${count(edl.metrics.cuts, 'tăietură', 'tăieturi')} · fanul în ${Math.round(edl.metrics.fan_pov_ratio * 100)}% din clip`);
   }
+}
 
+/** CREW's shots: every change of angle is a line, a shot that stays on the same angle only lights its segment. */
+function addCrewShots(add: Add, ev: RunEvent[], edl: Edl | undefined) {
+  add(W.pow[0], 'crew', 'start', 'Tai între unghiurile voastre, pe beat, pe sunetul unui singur telefon');
+  if (!edl) return;
+  const angles = anglesOf(edl);
+  const segs = edl.segments;
+  segs.forEach((s, i) => {
+    const at = W.pow[0] + 0.5 + (i / segs.length) * (W.pow[1] - W.pow[0] - 1.1);
+    if (i > 0 && s.source === segs[i - 1].source) ev.push({ at, agent: 'crew', kind: 'log', text: '', data: { seg: i, silent: true } });
+    else add(at, 'crew', 'log', `${fmtT(s.at_s)} → ${angleName(angles, s.source)}`, { seg: i });
+  });
+  add(W.pow[1] - 0.3, 'crew', 'result', `${count(edl.metrics.cuts, 'tăietură', 'tăieturi')} pe beat · ${count(angles.length, 'unghi', 'unghiuri')}`);
+}
+
+function addHookAndRender(add: Add, edl: Edl | undefined, hook: HookInfo | null | undefined) {
   add(W.hook[0], 'hook', 'start', 'Caut cea mai tare secundă pentru început');
   if (hook) {
     add(W.hook[0] + 0.8, 'hook', 'log', `Vârful: ${MOMENT[hook.kind] ?? hook.kind}, la ${fmtT(hook.from)} (${Math.round(hook.strength * 100)}%)`);
@@ -92,25 +149,17 @@ export function buildRun({ sync, sent, edl, hook }: RunInput): RunScript {
     add(W.render[0] + 0.6, 'glow', 'log', `Randez ${edl.output.width}×${edl.output.height} · ${edl.output.fps} fps`, { render: true });
   }
   add(W.render[1], 'glow', 'done', 'Gata. Clipul tău arată ca de festival — și sună ca tine.');
-
-  ev.sort((a, b) => a.at - b.at);
-  return {
-    events: ev,
-    windows: { glow: [0, W.render[1]], sync: [...W.sync], sent: [...W.sent], pow: [...W.pow], hook: [...W.hook], render: [...W.render] },
-    total: W.render[1] + 0.2,
-    results: {
-      sync,
-      sent: sent && { peaks: sent.peaks, ducked: sent.mix_plan.filter((m) => m.ambient_gain_db).length },
-      pow: edl && { cuts: edl.metrics.cuts, fanPov: edl.metrics.fan_pov_ratio, officials: Array.from(new Set(edl.segments.filter((s) => s.source.startsWith('official')).map((s) => camName(s.source)))) },
-      hook,
-    },
-  };
 }
+
+/** The fan sources the edit shows, in the order they first appear: a crew edit's angles. */
+export const anglesOf = (edl: Edl) => [...new Set(edl.segments.map((s) => s.source).filter((source) => source.startsWith('fan:')))];
+
+export const angleName = (angles: string[], source: string) => `Unghiul ${angles.indexOf(source) + 1}`;
 
 /** How far the script may play: just into the first agent whose result has not arrived yet, to the end once all have. */
 export function replayLimit({ sync, sent, edl, hook }: RunInput, finished: boolean): number {
-  if (!sync) return W.sync[0] + HOLD_S;
-  if (!sent) return W.sent[0] + HOLD_S;
+  if (sync === undefined) return W.sync[0] + HOLD_S;
+  if (sent === undefined) return W.sent[0] + HOLD_S;
   if (!edl) return W.pow[0] + HOLD_S;
   if (hook === undefined) return W.hook[0] + HOLD_S;
   if (!finished) return W.render[0] + HOLD_S;

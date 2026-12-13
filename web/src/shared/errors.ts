@@ -23,6 +23,7 @@ const COPY: Record<string, string> = {
   too_many_attempts: 'Prea multe încercări.',
   duplicate_clip: 'Videoclipul e deja în crew.',
   group_clip_limit: 'Un crew are cel mult 20 de videoclipuri.',
+  cannot_combine: 'Videoclipurile nu pot fi combinate încă.',
   not_yours: 'Doar cine a adăugat videoclipul îl poate șterge.',
   no_reference: 'Nu avem încă înregistrarea oficială pentru acest moment · încearcă mai târziu',
   bad_recorded_at: 'Ora la care ai filmat nu e validă.',
