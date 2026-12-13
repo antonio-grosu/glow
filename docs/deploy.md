@@ -66,6 +66,18 @@ uses your footage only". SYNC then finds nothing, so the edit uses the fan's own
 cameras. When an event's reference is ready, uploads use it as before. Set it to `"0"` to get `409 no_reference` back.
 The smoke test's upload needs either this switch or a ready reference.
 
+`ANTHROPIC_API_KEY` turns on GLOW's LLM planning step (`glow/planner.py`). `docker-compose.yml` takes it from the
+git-ignored `.env` file next to it (one line, `ANTHROPIC_API_KEY=…`, `chmod 600`) or from the shell that runs
+`docker compose`. Never commit it; `docker compose config` prints it, so don't run that where others can see. Without
+it every edit is planned by the rules and the run report says "plan: reguli". To check that it reaches the container
+(this prints only `True` or `False`):
+`docker compose run --rm glow python -c "import os; print(bool(os.environ.get('ANTHROPIC_API_KEY')))"`.
+
+`GLOW_PLAN_TIMEOUT_S` (optional, seconds) is how long the planning step may take per clip, every try included; empty or
+not a positive number means the default, 30 s. When it runs out, the edit is planned by the rules ("plan: reguli (no
+answer in time)"). Raise it on a machine where Claude's answer takes longer, e.g. `GLOW_PLAN_TIMEOUT_S=45` in the same
+env file. The tests ignore both variables.
+
 ## 3. Optional: the synthetic test footage
 
 The server has no footage: `/health` says `footage: 0 fan clips, 0 official cameras`. Until the test event has its

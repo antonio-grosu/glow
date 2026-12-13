@@ -1179,7 +1179,7 @@ CLAUDE.md §5 defines GLOW by it.
 
 **Non-functional**
 
-- Performance: the planning step adds at most 20 s per clip and keeps the whole run under 2 minutes (CLAUDE.md §7). On timeout, the rules' plan is used.
+- Performance: the planning step adds at most 30 s per clip (20 s until the real-API runs of 13 Dec 2026: Claude took 8.7–29.6 s) and keeps the whole run under 2 minutes (CLAUDE.md §7). On timeout, the rules' plan is used.
 - Cost: the fixed rules and schema are cached (prompt caching), and only the clip's compact facts change per request. Tokens and cost per clip are logged.
 - Privacy: no faces or images go to the LLM; the facts are numbers and labels. The server's API key lives in its git-ignored env file.
 - Honesty (CLAUDE.md §4.3): the LLM can only rearrange real footage and change gains within the validator's limits. It cannot add sound or footage.
