@@ -134,8 +134,9 @@ def _results(run_dir: Path, ok: bool) -> dict:
             "edit_features": json.dumps(features, ensure_ascii=False) if features else None}
 
 
-def finish(clip_id: str, run_dir: Path, report: dict) -> None:
-    """Save the orchestrator's report and the edit's results, and add the `finished` event, in one statement."""
+def finish(clip_id: str, run_dir: Path, report: dict, features: bool = True) -> None:
+    """Save the orchestrator's report and the edit's results, and add the `finished` event, in one statement.
+    features=False (a CHOIR run, BE-24: the festival's clip, not a fan's edit) stores no ECHO edit features."""
     failed_checks = [check["name"] for check in report.get("checks", []) if not check["ok"]]
     event = {"state": "finished", "ok": report["ok"], "problems": report["problems"], "failed_checks": failed_checks,
              "seconds": report["seconds"]}
@@ -145,7 +146,7 @@ def finish(clip_id: str, run_dir: Path, report: dict) -> None:
         f" finished_at = :now, {APPEND_EVENT}"
         " WHERE id = :id",
         {"ok": int(report["ok"]), "problems": json.dumps(report["problems"], ensure_ascii=False),
-         "failed_checks": json.dumps(failed_checks), **_results(run_dir, report["ok"]), "now": _now(),
+         "failed_checks": json.dumps(failed_checks), **_results(run_dir, report["ok"] and features), "now": _now(),
          "event": json.dumps(event, ensure_ascii=False), "id": clip_id})
 
 
@@ -176,11 +177,13 @@ def requeue_unfinished() -> list[str]:
 
 def get_readable(clip_id: str, user: dict) -> dict | None:
     """The clip if this user may read it: its owner, or the staff member it is assigned to (glow/assign.py) while its
-    fan still lets the festival use it; else None (also when it does not exist), so the API answers 404 for all."""
+    fan still lets the festival use it, or any staff member for a CHOIR run (BE-24); else None (also when it does not
+    exist), so the API answers 404 for all."""
     from glow import assign   # here, not at the top: the import block is BE-14's
 
     return _decoded(db.connect().execute(
-        "SELECT * FROM clips WHERE id = :id AND (user_id = :user OR (assigned_to = :user AND :role = 'staff'"
+        "SELECT * FROM clips WHERE id = :id AND (user_id = :user OR (kind = 'choir' AND :role = 'staff')"  # BE-24
+        " OR (assigned_to = :user AND :role = 'staff'"
         f" AND {assign.consent('clips.user_id')}))",
         {"id": clip_id, "user": user["id"], "role": user["role"], **assign.consent_params()}).fetchone())
 

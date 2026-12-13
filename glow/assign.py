@@ -30,7 +30,8 @@ from glow import auth, db, terms
 REVIEW_STATUSES = ("new", "approved", "rejected")
 DECISIONS = ("approved", "rejected")
 WAITING = ("c.status = 'finished' AND c.ok = 1 AND c.assigned_to IS NULL AND c.review_status = 'new'"
-           " AND NOT (c.kind = 'crew' AND c.group_id IS NULL)")   # BE-13: a crew edit whose crew was deleted: nobody's
+           " AND NOT (c.kind = 'crew' AND c.group_id IS NULL)"    # BE-13: a crew edit whose crew was deleted: nobody's
+           " AND c.kind != 'choir'")                              # BE-24: a CHOIR run is the festival's own clip
 NEXT_STAFF = """
     SELECT u.id FROM users u WHERE u.role = 'staff' AND u.active = 1 AND u.id != :owner
     ORDER BY (SELECT count(*) FROM clips c WHERE c.assigned_to = u.id AND c.review_status = 'new'),
