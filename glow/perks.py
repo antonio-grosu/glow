@@ -48,7 +48,7 @@ from pathlib import Path
 from typing import TypeVar
 from zoneinfo import ZoneInfo
 
-from glow import db, festivals
+from glow import db, festivals, users
 from glow.auth import iso, utc_now
 from glow.perk_codes import CODE_ALPHABET, CODE_LENGTH
 
@@ -526,6 +526,8 @@ def evaluate(user_id: str, reason: str, now: datetime | None = None) -> list[Unl
     Idempotent and safe when two calls run at once: the facts are read and the rows written in one BEGIN IMMEDIATE
     transaction, so the second call waits and then finds the perks already there; the primary key stops a second row
     in any case."""
+    if users.is_test_account(user_id):   # BE-31: the smoke test's accounts never unlock anything
+        return []
     now = now or utc_now()
     new = []
     with db.transaction() as conn:

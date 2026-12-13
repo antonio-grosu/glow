@@ -14,7 +14,7 @@ import json
 import logging
 from pathlib import Path
 
-from glow import auth, db
+from glow import auth, db, users
 from glow.agents import echo
 from glow.errors import ApiError
 
@@ -141,7 +141,8 @@ def finish(clip_id: str, run_dir: Path, report: dict) -> None:
              "seconds": report["seconds"]}
     db.connect().execute(
         "UPDATE clips SET status = 'finished', ok = :ok, problems = :problems, failed_checks = :failed_checks,"
-        " duration_s = :duration_s, sync = :sync, hook_caption = :hook_caption, edit_features = :edit_features,"
+        " duration_s = :duration_s, sync = :sync, hook_caption = :hook_caption,"
+        f" edit_features = CASE WHEN {users.real_account('clips.user_id')} THEN :edit_features END,"   # BE-31
         f" finished_at = :now, {APPEND_EVENT}"
         " WHERE id = :id",
         {"ok": int(report["ok"]), "problems": json.dumps(report["problems"], ensure_ascii=False),

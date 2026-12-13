@@ -25,7 +25,7 @@ from __future__ import annotations
 import json
 import logging
 
-from glow import auth, db, terms
+from glow import auth, db, terms, users
 
 REVIEW_STATUSES = ("new", "approved", "rejected")
 DECISIONS = ("approved", "rejected")
@@ -47,8 +47,8 @@ logger = logging.getLogger("uvicorn.error").getChild("glow.assign")
 
 def consent(owner: str) -> str:
     """SQL that is 1 when the user in column `owner` (e.g. "c.user_id") lets the festival use their GLOW clips. Run it
-    with consent_params()."""
-    return CONSENT.format(owner=owner)
+    with consent_params(). A test account never does (BE-31, users.real_account): its clips never reach staff."""
+    return f"({CONSENT.format(owner=owner)} AND {users.real_account(owner)})"
 
 
 def consent_params() -> dict:
@@ -109,7 +109,8 @@ def _assign_waiting(conn) -> tuple[list[tuple[str, str]], int]:
         "UPDATE clips SET assigned_to = NULL, assigned_at = NULL WHERE assigned_to IS NOT NULL"
         f" AND review_status = 'new' AND NOT {consent('clips.user_id')}", params).rowcount
     if released:
-        logger.info("%d new clip(s) taken back from staff: their fans withdrew the usage clause", released)
+        logger.info("%d new clip(s) taken back from staff: their fans withdrew the usage clause or are test accounts",
+                    released)
     made, waiting = [], 0
     for clip in conn.execute(f"SELECT c.id, c.user_id FROM clips c WHERE {WAITING} AND {consent('c.user_id')}"
                              " ORDER BY c.finished_at, c.created_at, c.id", params).fetchall():

@@ -7,9 +7,10 @@
 # Needs bash, curl and python3 only (ffmpeg is used when present). Every step prints PASS or FAIL with the HTTP code
 # and, on an error, the API's `code` and `detail`. Exits 1 if any step failed.
 #
-# It signs up a throwaway fan account (smoke+<timestamp>@example.com, a random password that is never printed) and
-# uploads a 4-second test pattern with a 440 Hz tone (no people): the server keeps both, like any other account and
-# clip. Each run makes a new account.
+# It signs up a throwaway fan account (smoke+<timestamp>@smoke.glow.test, a random password that is never printed) and
+# uploads a 4-second test pattern with a 440 Hz tone (no people). The server keeps both, but as test data: an address
+# on smoke.glow.test is a test account (glow/users.py), so its clip never goes to staff, never unlocks perks and never
+# counts for ECHO. Each run makes a new account. scripts/deploy.sh runs it after every deploy.
 set -uo pipefail
 
 if [ $# -ne 1 ]; then
@@ -99,7 +100,7 @@ if [ "$CODE" = 200 ]; then
 else
     fail terms "$(why)"
 fi
-EMAIL="smoke+$(date -u +%Y%m%d%H%M%S)$RANDOM@example.com"
+EMAIL="smoke+$(date -u +%Y%m%d%H%M%S)$RANDOM@smoke.glow.test"   # a test account: glow/users.py is_test_email
 PASSWORD=$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')
 python3 - "$EMAIL" "$PASSWORD" "$TERMS_VERSION" >"$WORK/signup.json" <<'PY'
 import json, sys
@@ -109,7 +110,7 @@ call POST /api/auth/signup -H 'Content-Type: application/json' --data-binary "@$
 SIGNED_IN=0
 if [ "$CODE" = 201 ]; then
     SIGNED_IN=1
-    pass signup "user $(json "b['user']['id']") (smoke+…@example.com)"
+    pass signup "user $(json "b['user']['id']") (smoke+…@smoke.glow.test, a test account)"
 else
     fail signup "$(why)"
 fi
