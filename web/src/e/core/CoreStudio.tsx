@@ -112,8 +112,8 @@ export function CoreStudio({ clipId, beforeSrc, glowRun, script, crewId, queued 
         <div className="studio-ctl">
           {queued && <span role="status">În așteptare</span>}
           <span className="clock">{fmtT(t)}</span>
-          <button className={speed === 1 ? 'on' : ''} onClick={() => setSpeed(1)}>×1</button>
-          <button className={speed === 2 ? 'on' : ''} onClick={() => setSpeed(2)}>×2</button>
+          <button className={speed === 1 ? 'on' : ''} aria-pressed={speed === 1} onClick={() => setSpeed(1)}>×1</button>
+          <button className={speed === 2 ? 'on' : ''} aria-pressed={speed === 2} onClick={() => setSpeed(2)}>×2</button>
           <button className="skip" disabled={!glowRun.afterSrc} onClick={() => { before.current?.pause(); world?.setActive(null); world?.setBusy(0); onDone(); }}>Sari la rezultat →</button>
         </div>
       </div>
@@ -315,7 +315,7 @@ function Timeline({ sent, edl, script, state }: { sent?: SentData; edl?: Edl; sc
     <div className="timeline glass">
       {sent && <EmotionLane sent={sent} state={state} />}
       <div className="lane">
-        <span className="lane-k" style={{ color: cutter.color }}>MONTAJ<small>{cutter.name} · HOOK</small>{edl && powEvents > 0 && <small className="lane-n">{total.toFixed(1).replace('.', ',')} s · {count(edl.metrics.cuts, 'tăietură', 'tăieturi')}</small>}</span>
+        <span className="lane-k" style={{ color: cutter.color }}>Montaj<small>{cutter.name} · HOOK</small>{edl && powEvents > 0 && <small className="lane-n">{total.toFixed(1).replace('.', ',')} s · {count(edl.metrics.cuts, 'tăietură', 'tăieturi')}</small>}</span>
         <div className="lane-body edl">
           {edl?.segments.map((s, i) => {
             const on = i < powEvents;
@@ -351,7 +351,7 @@ function EmotionLane({ sent, state }: { sent: SentData; state: St }) {
   const speech = sent.mix_plan.filter((m) => m.ambient_gain_db);
   return (
     <div className="lane">
-      <span className="lane-k" style={{ color: AGENT.sent.color }}>EMOȚIE<small>SENT</small></span>
+      <span className="lane-k" style={{ color: AGENT.sent.color }}>Emoție<small>SENT</small></span>
       <div className="lane-body">
         <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
           <defs>

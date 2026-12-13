@@ -146,6 +146,15 @@ function TopBar({ screen, page }: { screen: string; page?: string }) {
   const user = useStore((s) => s.user);
   const demo = useStore((s) => s.demo);
   const leave = () => signOut(demo).then(() => go('/login'), () => go('/login'));
+  const nav = useRef<HTMLElement>(null);
+  // On a narrow screen the nav scrolls sideways: bring the current page's item into view (only the nav moves).
+  useEffect(() => {
+    const el = nav.current, on = el?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!el || !on) return;
+    const box = el.getBoundingClientRect(), item = on.getBoundingClientRect();
+    if (item.left < box.left) el.scrollLeft -= box.left - item.left;
+    else if (item.right > box.left + el.clientWidth) el.scrollLeft += item.right - box.left - el.clientWidth;
+  }, [screen, page, user?.role]);
   return (
     <header className="bar">
       <button className="brand" onClick={() => go('/clips')} aria-label="GLOW, clipurile mele">
@@ -153,12 +162,13 @@ function TopBar({ screen, page }: { screen: string; page?: string }) {
         <span className="brand-word">GLOW</span>
         <span className="brand-sub">{festival === 'beachplease' ? 'Beach, Please! 2027' : 'NIBIRU 2027'}</span>
       </button>
-      <nav className="nav" aria-label="Navigare principală">
+      <nav ref={nav} className="nav" aria-label="Navigare principală">
         {user?.role === 'staff'
-          ? STAFF_NAV.map(([k, l]) => <button key={k} className={page === k ? 'on' : ''} onClick={() => go(`/staff/${k}`)}>{l}</button>)
-          : ([['clips', 'Clipurile mele', '/clips'], ['upload', 'Clip nou', '/upload'], ['crew', 'Crew', '/crew'], ['perks', 'Perks', '/perks'], ['studio', 'Studio', '/studio/fan_01']] as const).map(([k, l, p]) => (
-            <button key={k} className={screen === k || (k === 'studio' && screen === 'result') ? 'on' : ''} onClick={() => go(p)}>{l}</button>
-          ))}
+          ? STAFF_NAV.map(([k, l]) => <button key={k} className={page === k ? 'on' : ''} aria-current={page === k ? 'page' : undefined} onClick={() => go(`/staff/${k}`)}>{l}</button>)
+          : ([['clips', 'Clipurile mele', '/clips'], ['upload', 'Clip nou', '/upload'], ['crew', 'Crew', '/crew'], ['perks', 'Perks', '/perks'], ['studio', 'Studio', '/studio/fan_01']] as const).map(([k, l, p]) => {
+            const on = screen === k || (k === 'studio' && screen === 'result');
+            return <button key={k} className={on ? 'on' : ''} aria-current={on ? 'page' : undefined} onClick={() => go(p)}>{l}</button>;
+          })}
       </nav>
       <button className="account-toggle" aria-expanded={accountOpen} aria-controls="account-controls" onClick={() => setAccountOpen((open) => !open)}>Cont și festival</button>
       <div id="account-controls" className="bar-right" data-open={accountOpen ? '1' : undefined}>

@@ -10,6 +10,14 @@ afterEach(() => { cleanup(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); sessionS
 const video = (name: string, bytes = 2048) => new File([new Uint8Array(bytes)], name, { type: 'video/mp4' });
 const drop = (files: File[]) => fireEvent.drop(screen.getByText('Trageți aici videoclipurile din aceeași seară').parentElement!, { dataTransfer: { files } });
 const sleep = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
+const QUEUED = 'În coadă · pornește când se eliberează un loc';
+/** With fake timers: move the clock (the mocks' latency, uploads and SYNC, and the page's polling all run on it). */
+const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+/** With fake timers: advance in small steps until `check` passes, at most `maxMs` of virtual time; no real waiting. */
+async function advanceUntil(check: () => boolean, maxMs: number, stepMs = 100) {
+  for (let t = 0; t < maxMs && !check(); t += stepMs) await advance(stepMs);
+  expect(check()).toBe(true);
+}
 
 describe('CrewVideos', () => {
   it("shows the friends' placed videos, their overlap and the combine button", async () => {
@@ -50,16 +58,24 @@ describe('CrewVideos', () => {
     expect(crewTimelineRequests()).toBe(settled);
   }, 25000);
 
-  it('sends at most 5 videos for SYNC at once and queues the rest until a place is free', async () => {
-    render(<CrewVideos crewId="g_rand01" />);
-    await screen.findByText(/Niciun videoclip încă/, {}, { timeout: 3000 });
-    drop(['a', 'b', 'c', 'd', 'e', 'f'].map((name) => video(`${name}.mp4`)));
-    expect(screen.getAllByText('În coadă · pornește când se eliberează un loc').length).toBe(6);
-    await waitFor(() => expect(screen.getAllByRole('progressbar').length).toBe(5), { timeout: 3000 });
-    expect(screen.getAllByText('În coadă · pornește când se eliberează un loc').length).toBe(1);
-    await waitFor(() => expect(screen.getAllByText('Nu l-am găsit în concert').length).toBe(6), { timeout: 15000 });
-    expect(screen.queryByRole('alert')).toBeNull();
-  }, 25000);
+  it('sends at most 5 videos for SYNC at once and queues the rest until a place is free, without flashing the queue', async () => {
+    vi.useFakeTimers();   // deterministic under load: only the virtual clock moves (FE-09)
+    try {
+      render(<CrewVideos crewId="g_rand01" />);
+      await advanceUntil(() => !!screen.queryByText(/Niciun videoclip încă/), 2000);
+      drop(['a', 'b', 'c', 'd', 'e', 'f'].map((name) => video(`${name}.mp4`)));
+      // until the fresh timeline says how many places are free, no row claims to be queued
+      expect(screen.getAllByText(/^[a-f]\.mp4$/).length).toBe(6);
+      expect(screen.queryAllByText(QUEUED).length).toBe(0);
+      await advanceUntil(() => screen.queryAllByRole('progressbar').length === 5, 2000, 50);
+      expect(screen.getAllByText(QUEUED).length).toBe(1);
+      await advanceUntil(() => screen.queryAllByText('Nu l-am găsit în concert').length === 6, 30000, 250);
+      expect(screen.queryAllByText(QUEUED).length).toBe(0);
+      expect(screen.queryByRole('alert')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("shows a friend's new video when the page becomes visible again, without their file name", async () => {
     render(<CrewVideos crewId="g_gard01" />);
