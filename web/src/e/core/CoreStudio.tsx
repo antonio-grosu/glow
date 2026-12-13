@@ -133,7 +133,7 @@ export function CoreStudio({ clipId, beforeSrc, glowRun, script, onDone, onRetry
           <div className="run-error">
             <b>GLOW nu a putut termina clipul</b>
             <p>{glowRun.error}</p>
-            {glowRun.errorDetail && <details className="run-error-detail"><summary>detalii</summary><code>{glowRun.errorDetail}</code></details>}
+            {import.meta.env.DEV && glowRun.errorDetail && <details className="run-error-detail"><summary>detalii</summary><code>{glowRun.errorDetail}</code></details>}
             <div className="run-error-actions">
               {glowRun.canRetry && <button className="btn-o" onClick={onRetry}>↻ Încearcă din nou</button>}
               <button className="btn-o" onClick={() => go('/upload')}>Alt clip</button>

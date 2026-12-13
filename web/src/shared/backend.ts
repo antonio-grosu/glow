@@ -47,7 +47,7 @@ export interface GlowRun {
   downloadSrc: string | null;
   runId: string | null;
   error: string | null;
-  /** The server's own words for a failed or unchecked edit (often English): for "detalii", never the main message. */
+  /** The server's own words for a failed or unchecked edit (English, may name server paths): console and dev-only "detalii", never the fan's message. */
   errorDetail: string | null;
   canRetry: boolean;
 }
